@@ -137,6 +137,8 @@ export interface ResponseScanResult {
 export interface ToolInput {
   body: string
   path?: string
+  /** Whether the body is an SSE stream. Read from the body when left out: JSON if it parses, SSE if a line holds an SSE field or comment; anything else throws. */
+  stream?: boolean
 }
 
 /** The MCP request checks on a request's tool definitions and returned tool results (#954). */
@@ -262,8 +264,19 @@ export async function createFirewall(config?: DeepPartial<Config>, options: Fire
     if (!parser) throw new Error(`createFirewall(): no parser reads the path ${p}`)
     return parser
   }
-  // An SSE body opens with an SSE field; anything else is read as JSON.
-  const isSse = (body: string) => /^\s*(?:event|data|id|retry):/.test(body)
+  // A response body as JSON or as an SSE stream, never guessed open (security
+  // review): the caller's flag when given; else JSON if it parses, SSE if a
+  // line holds an SSE field or comment; else an error. A leading BOM is dropped.
+  const readBody = (input: ToolInput): { sse: boolean; body: string } => {
+    const body = input.body.charCodeAt(0) === 0xfeff ? input.body.slice(1) : input.body
+    if (input.stream !== undefined) return { sse: input.stream, body }
+    try {
+      JSON.parse(body)
+      return { sse: false, body }
+    } catch { /* not JSON */ }
+    if (/(?:^|\n)(?::|(?:event|data|id|retry):)/.test(body)) return { sse: true, body }
+    throw new Error('createFirewall(): the response body is neither JSON nor SSE; pass stream to say which')
+  }
   const urlBlocks = (hostname: string, path: string) => urlClassifier.classifyDetailed(hostname, path).action === 'block'
 
   const events = new AsyncLocalStorage<Omit<BlockEvent, 'id' | 'timestamp'>[]>()
@@ -328,17 +341,21 @@ export async function createFirewall(config?: DeepPartial<Config>, options: Fire
       if (!mcp.isEnabled()) return { body: input.body, decisions: [] }
       const shape = (d: { toolName: string; action: 'block' | 'pass'; reason?: string | undefined; audit?: boolean | undefined }) =>
         ({ toolName: d.toolName, action: d.action, ...(d.reason ? { reason: d.reason } : {}), ...(d.audit ? { audit: true } : {}) })
-      if (isSse(input.body)) {
+      const read = readBody(input)
+      if (read.sse) {
         const gate = createSseGate(parser, mcp, input.path ?? DEFAULT_PATH)
-        const pushed = gate.push(input.body)
+        // The stream is whole, so its last event is closed here: every event
+        // is then decided inside push(), whose decisions are returned.
+        const pushed = gate.push(/\n\r?\n$/.test(read.body) ? read.body : read.body + '\n\n')
         return { body: pushed.forward + gate.flush(), decisions: pushed.decisions.map(shape) }
       }
-      const { decisions, blockedNames } = inspectJsonResponse(input.body, parser, mcp)
-      return { body: blockedNames.size ? rewriteBlockedJsonResponse(input.body, blockedNames) : input.body, decisions: decisions.map(shape) }
+      const { decisions, blockedNames } = inspectJsonResponse(read.body, parser, mcp)
+      return { body: blockedNames.size ? rewriteBlockedJsonResponse(read.body, blockedNames) : read.body, decisions: decisions.map(shape) }
     },
     scanToolCalls(input: ToolInput): ToolCallScanResult {
       const parser = parserFor(input.path)
-      const calls = isSse(input.body) ? extractToolCallsFromSse(input.body) : extractToolCallsFromJson(input.body, parser)
+      const read = readBody(input)
+      const calls = read.sse ? extractToolCallsFromSse(read.body) : extractToolCallsFromJson(read.body, parser)
       const out = new Map<number, ToolCallScanResult['calls'][number]>()
       const entry = (i: number) => {
         let e = out.get(i)

