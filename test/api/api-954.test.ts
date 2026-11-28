@@ -103,6 +103,19 @@ describe('createFirewall: tool guardrails (#954)', { timeout: 60_000 }, () => {
     expect(out.body).not.toContain('"name":"execute_command"')
   })
 
+  // The gate holds a tool call until its block closes; a stream that ends
+  // inside one is decided at the end, and that decision is reported too.
+  it('gateResponse reports the decision on a tool call the stream never closes', () => {
+    const open = [
+      // An execution tool is held until its command is whole, then judged.
+      ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'b', name: 'bash', input: {} } }],
+      ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"command":"rm -rf / --no-preserve-root"}' } }],
+    ].map(([event, data]) => `event: ${event as string}\ndata: ${JSON.stringify(data)}\n\n`).join('')
+    const out = fw.gateResponse({ body: open, stream: true })
+    expect(out.decisions).toContainEqual(expect.objectContaining({ toolName: 'bash', action: 'block' }))
+    expect(out.body).not.toContain('rm -rf')
+  })
+
   it('gateResponse takes an explicit stream flag, and refuses a body that is neither JSON nor SSE', () => {
     expect(fw.gateResponse({ body: blockedSse('', true), stream: true }).decisions).toContainEqual(expect.objectContaining({ action: 'block' }))
     expect(() => fw.gateResponse({ body: 'not a response at all' })).toThrow(/neither JSON nor SSE/)

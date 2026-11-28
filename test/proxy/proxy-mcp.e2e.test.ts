@@ -249,6 +249,13 @@ describe('Proxy MCP interception (E2E)', { timeout: 20000 }, () => {
           res.write(sse('content_block_stop', { index: 1 }))
           res.write(sse('message_delta', { delta: { stop_reason: 'tool_use' } }))
           res.end(sse('message_stop', {}))
+        } else if (scenario === 'sse-destructive-truncated') {
+          // #954: the stream ends inside the held call; it is decided at the
+          // end, and that block is recorded like any other.
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+          res.write(sse('message_start', { message: { id: 'msg_5', role: 'assistant' } }))
+          res.write(sse('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_t', name: 'Bash', input: {} } }))
+          res.end(sse('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: '{"command":"rm -rf /"}' } }))
         } else if (scenario === 'responses-untyped-exec' || scenario === 'responses-untyped-status') {
           // Codex through ChatGPT: a Responses stream with NO Content-Type,
           // the shell command inside the JavaScript input of `exec`.
@@ -514,6 +521,12 @@ describe('Proxy MCP interception (E2E)', { timeout: 20000 }, () => {
     const events = mcpEvents().filter((e) => e.action === 'blocked' && e.mcpTool === 'Bash')
     expect(events.length).toBeGreaterThan(0)
     expect(events[0].mcpRule).toContain('Category A')
+  })
+
+  it('records the block on a destructive call the stream ends inside (#954)', async () => {
+    const res = await send('/v1/messages', toolRequest('sse-destructive-truncated'))
+    expect(res.body).not.toContain('rm -rf')
+    expect(mcpEvents().filter((e) => e.action === 'blocked' && e.mcpTool === 'Bash').length).toBeGreaterThan(0)
   })
 
   // Live, Claude Code 2.1.314 sent `tools` only on the first request of a

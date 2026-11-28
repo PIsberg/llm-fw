@@ -2213,7 +2213,13 @@ export class ProxyServer {
               if (rest === null) { cutStream(EXFIL_CUT); return }
               forwardSse(rest)
             }
-            if (gate) { const tail = gate.flush(); if (tail) { res.write(tail); respBodyBytes += Buffer.byteLength(tail) } }
+            // finish(), not flush(): a call held to the end is decided here,
+            // and that decision is recorded like any other (#954).
+            if (gate) {
+              const tail = gate.finish()
+              this.reportGateDecisions(tail.decisions, tail.forward, req, hostname)
+              if (tail.forward) { res.write(tail.forward); respBodyBytes += Buffer.byteLength(tail.forward) }
+            }
             // Already streamed → audit only (cannot retract sent bytes); in
             // block mode the hold above already judged every line that opened
             // markup.
@@ -2389,8 +2395,9 @@ export class ProxyServer {
     if (mcpActive && parser) {
       const gate = createSseGate(parser, this.mcp, req.url ?? '')
       bytes += this.gateSse(gate, text, res, req, hostname)
-      const tail = gate.flush()
-      if (tail) { res.write(tail); bytes += Buffer.byteLength(tail) }
+      const tail = gate.finish()
+      this.reportGateDecisions(tail.decisions, tail.forward, req, hostname)
+      if (tail.forward) { res.write(tail.forward); bytes += Buffer.byteLength(tail.forward) }
     } else {
       res.write(Buffer.from(text, 'utf8'))
       bytes += Buffer.byteLength(text)

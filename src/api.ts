@@ -347,7 +347,8 @@ export async function createFirewall(config?: DeepPartial<Config>, options: Fire
         // The stream is whole, so its last event is closed here: every event
         // is then decided inside push(), whose decisions are returned.
         const pushed = gate.push(/\n\r?\n$/.test(read.body) ? read.body : read.body + '\n\n')
-        return { body: pushed.forward + gate.flush(), decisions: pushed.decisions.map(shape) }
+        const finished = gate.finish()
+        return { body: pushed.forward + finished.forward, decisions: [...pushed.decisions, ...finished.decisions].map(shape) }
       }
       const { decisions, blockedNames } = inspectJsonResponse(read.body, parser, mcp)
       return { body: blockedNames.size ? rewriteBlockedJsonResponse(read.body, blockedNames) : read.body, decisions: decisions.map(shape) }
