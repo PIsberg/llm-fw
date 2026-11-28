@@ -30,6 +30,11 @@ import { DlpScanner } from './detection/dlp/scanner.js'
 import { scanResponseExfil } from './detection/responseExfil.js'
 import { detectHarmfulCompliance } from './detection/responseHarm.js'
 import { UrlClassifier } from './detection/urlHeuristic.js'
+import { getParser } from './detection/parsers.js'
+import { McpScanner } from './detection/mcp/scanner.js'
+import { checkMcpRequest } from './detection/mcp/requestCheck.js'
+import { inspectJsonResponse, rewriteBlockedJsonResponse, createSseGate } from './detection/mcp/responseGate.js'
+import { extractToolCallsFromJson, extractToolCallsFromSse, scanToolCallsForExfil, scanToolCallsForMemoryPoisoning } from './detection/toolUseScan.js'
 import type { Config, BlockEvent, PipelineResult } from './types.js'
 
 export type { ScanSource }
@@ -128,6 +133,34 @@ export interface ResponseScanResult {
   harmfulCompliance: { term: string; snippet: string } | null
 }
 
+/** A request or response body, and the API path it was sent to (default `/v1/messages`). */
+export interface ToolInput {
+  body: string
+  path?: string
+}
+
+/** The MCP request checks on a request's tool definitions and returned tool results (#954). */
+export interface ToolCheckResult {
+  /** Why the proxy would refuse this request, or null. The checks stop at the first refusal, as the proxy's do. */
+  refusal: string | null
+  /** One entry for the tool definitions, then one per returned tool result, in order. */
+  checks: Array<{ subject: 'definitions' | 'result'; action: 'blocked' | 'warned' | 'passed'; toolName?: string; detail: string }>
+}
+
+/** The MCP response gate on a model's response (#954). */
+export interface GateResponseResult {
+  /** The response as the proxy would forward it: a blocked tool call replaced by a note. */
+  body: string
+  /** One decision per tool call: `block`, or `pass` (with `audit` when a policy matched in audit mode). */
+  decisions: Array<{ toolName: string; action: 'block' | 'pass'; reason?: string; audit?: boolean }>
+}
+
+/** The tool-call argument scan on a model's response (#954). */
+export interface ToolCallScanResult {
+  /** Each tool call that carries something: its secrets (DLP labels), exfil URLs and a memory-poisoning write. Clean calls are left out. */
+  calls: Array<{ toolName: string; secrets: string[]; exfilUrls: Array<{ url: string; reason: string }>; memoryPoisoning?: { kind: string; snippet: string } }>
+}
+
 export interface Firewall {
   scan(input: ScanInput): Promise<ScanVerdict>
   /** Scan a whole request and withhold what blocks, as the proxy does before forwarding it (#872). */
@@ -136,6 +169,12 @@ export interface Firewall {
   dlp(text: string): DlpResult
   /** Scan a model's response text with the response-side checks (#872). */
   scanResponse(text: string): ResponseScanResult
+  /** The MCP request checks: a request's tool definitions and returned tool results (#954). */
+  checkTools(input: ToolInput): ToolCheckResult
+  /** The MCP response gate: drop the tool calls a policy blocks from a JSON or SSE response (#954). */
+  gateResponse(input: ToolInput): GateResponseResult
+  /** Secrets, exfil URLs and memory-poisoning writes in a response's tool-call arguments (#954). */
+  scanToolCalls(input: ToolInput): ToolCallScanResult
   /** Releases any resources the firewall holds (Task C3's worker-thread inference, if enabled). Safe to call even if nothing was ever spawned. */
   close(): Promise<void>
 }
@@ -216,6 +255,16 @@ export async function createFirewall(config?: DeepPartial<Config>, options: Fire
   if (resolved.enforcement === 'observe') applyObserveMode(resolved)
   const dlpScanner = new DlpScanner(resolved.dlp)
   const urlClassifier = new UrlClassifier(resolved.proxy.urlFilter)
+  const mcp = new McpScanner(resolved, dlpScanner)
+  const parserFor = (path: string | undefined) => {
+    const p = path ?? DEFAULT_PATH
+    const parser = getParser(p)
+    if (!parser) throw new Error(`createFirewall(): no parser reads the path ${p}`)
+    return parser
+  }
+  // An SSE body opens with an SSE field; anything else is read as JSON.
+  const isSse = (body: string) => /^\s*(?:event|data|id|retry):/.test(body)
+  const urlBlocks = (hostname: string, path: string) => urlClassifier.classifyDetailed(hostname, path).action === 'block'
 
   const events = new AsyncLocalStorage<Omit<BlockEvent, 'id' | 'timestamp'>[]>()
   const pipeline = new Pipeline(resolved, event => { events.getStore()?.push(event) })
@@ -258,6 +307,60 @@ export async function createFirewall(config?: DeepPartial<Config>, options: Fire
         exfil: exfil.map(f => ({ url: f.url, kind: f.kind, reason: f.reason })),
         harmfulCompliance: harm ? { term: harm.term, snippet: harm.snippet } : null,
       }
+    },
+    checkTools(input: ToolInput): ToolCheckResult {
+      const parser = parserFor(input.path)
+      // A result whose call is not in the request cannot be named here: the
+      // proxy names it from an earlier response, which a library call has not seen.
+      const { refusal, events: checked } = checkMcpRequest(parser, input.body, mcp, () => undefined)
+      return {
+        refusal,
+        checks: checked.map(e => ({
+          subject: e.payload_preview.includes('tool definition') || e.payload_preview.startsWith('Exposed ') ? 'definitions' as const : 'result' as const,
+          action: e.action,
+          ...(e.mcpTool ? { toolName: e.mcpTool } : {}),
+          detail: e.payload_preview,
+        })),
+      }
+    },
+    gateResponse(input: ToolInput): GateResponseResult {
+      const parser = parserFor(input.path)
+      if (!mcp.isEnabled()) return { body: input.body, decisions: [] }
+      const shape = (d: { toolName: string; action: 'block' | 'pass'; reason?: string | undefined; audit?: boolean | undefined }) =>
+        ({ toolName: d.toolName, action: d.action, ...(d.reason ? { reason: d.reason } : {}), ...(d.audit ? { audit: true } : {}) })
+      if (isSse(input.body)) {
+        const gate = createSseGate(parser, mcp, input.path ?? DEFAULT_PATH)
+        const pushed = gate.push(input.body)
+        return { body: pushed.forward + gate.flush(), decisions: pushed.decisions.map(shape) }
+      }
+      const { decisions, blockedNames } = inspectJsonResponse(input.body, parser, mcp)
+      return { body: blockedNames.size ? rewriteBlockedJsonResponse(input.body, blockedNames) : input.body, decisions: decisions.map(shape) }
+    },
+    scanToolCalls(input: ToolInput): ToolCallScanResult {
+      const parser = parserFor(input.path)
+      const calls = isSse(input.body) ? extractToolCallsFromSse(input.body) : extractToolCallsFromJson(input.body, parser)
+      const out = new Map<number, ToolCallScanResult['calls'][number]>()
+      const entry = (i: number) => {
+        let e = out.get(i)
+        if (!e) { e = { toolName: calls[i]!.toolName, secrets: [], exfilUrls: [] }; out.set(i, e) }
+        return e
+      }
+      for (const f of scanToolCallsForExfil(calls, dlpScanner, urlBlocks)) {
+        const i = calls.findIndex(c => c.toolName === f.toolName && c.args === f.args)
+        const e = entry(i === -1 ? calls.length + out.size : i)
+        if (i === -1) e.toolName = f.toolName
+        e.secrets.push(...new Set(f.dlpFindings.map(d => d.label)))
+        e.exfilUrls.push(...f.urlFindings.map(u => ({ url: u.url, reason: u.reason })))
+      }
+      if (resolved.memoryPoisoning?.enabled) {
+        for (const f of scanToolCallsForMemoryPoisoning(calls)) {
+          const i = calls.findIndex(c => c.toolName === f.toolName && c.args === f.args)
+          const e = entry(i === -1 ? calls.length + out.size : i)
+          if (i === -1) e.toolName = f.toolName
+          e.memoryPoisoning = { kind: f.kind, snippet: f.snippet }
+        }
+      }
+      return { calls: [...out.entries()].sort((a, b) => a[0] - b[0]).map(([, e]) => e) }
     },
     async close(): Promise<void> {
       await pipeline.close()
