@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.11.127
+
+Unchanged from 2026.11.126: the MCP response gate reports the decisions it makes on what it still holds at a stream's end (#954); `responseGate.ts` is digested, no verdict changes.
+
 ## Result, ruleset 2026.11.126
 
 Unchanged from 2026.11.125: the opt-in classifiers read a window that runs past 512 real tokens in pieces (#951); the cheap pipeline this gate runs does not include them. The classifier preset on the Aya sample: 1,160 to 1,159 benign rows blocked.
