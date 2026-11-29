@@ -122,7 +122,7 @@ export async function stopRunningProxy(llmfwDir: string): Promise<void> {
 }
 
 const CA_NAME = 'llm-fw Local CA';
-const MAC_SECURITY = '/usr/bin/security';
+const MAC_SECURITY = systemTool('security', 'darwin');
 const MAC_KEYCHAIN = '/Library/Keychains/System.keychain';
 /** Copies of the CA a macOS delete loop removes at most: one per CA regeneration. */
 const MAX_MAC_COPIES = 50;
@@ -176,7 +176,7 @@ export function removeCaFromTrustStore(os: NodeJS.Platform = platform()): void {
     } else {
       const installed = '/usr/local/share/ca-certificates/llm-fw-ca.crt';
       if (fs.existsSync(installed)) fs.unlinkSync(installed);
-      execFileSync('/usr/sbin/update-ca-certificates', ['--fresh'], { stdio: 'ignore' });
+      execFileSync(systemTool('update-ca-certificates', 'linux'), ['--fresh'], { stdio: 'ignore' });
     }
     ok('CA removed from OS trust store');
   } catch {

@@ -15,6 +15,18 @@ import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { writePrivateFile } from '../privateFile.js';
 
+/**
+ * The command that adds the CA to the OS trust store, run as root or
+ * elevated, so every tool is named by its absolute path (#981, and
+ * GHSA-rhc4-5qxh-r96m for Windows). On Linux the file is copied into
+ * /usr/local/share/ca-certificates first.
+ */
+export function caInstallCommand(os: NodeJS.Platform, caCertPath: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] {
+  if (os === 'win32') return [systemTool('certutil', os, env), ['-addstore', '-f', 'Root', caCertPath]];
+  if (os === 'darwin') return [systemTool('security', os), ['add-trusted-cert', '-d', '-r', 'trustRoot', '-k', '/Library/Keychains/System.keychain', caCertPath]];
+  return [systemTool('update-ca-certificates', os), []];
+}
+
 /** True when the current process can modify the hosts file / OS port redirects. */
 export function isElevated(): boolean {
   if (platform() === 'win32') {
@@ -440,15 +452,10 @@ export async function run(args: string[]): Promise<void> {
   let caTrusted = false;
   try {
     const os = platform();
-    if (os === 'win32') {
-      execFileSync(systemTool('certutil'), ['-addstore', '-f', 'Root', caCertPath]);
-    } else if (os === 'darwin') {
-      // No shell (#863): the path came from LLM_FW_DIR and went into a command line.
-      execFileSync('security', ['add-trusted-cert', '-d', '-r', 'trustRoot', '-k', '/Library/Keychains/System.keychain', caCertPath]);
-    } else {
-      fs.copyFileSync(caCertPath, '/usr/local/share/ca-certificates/llm-fw-ca.crt');
-      execFileSync('update-ca-certificates');
-    }
+    if (os !== 'win32' && os !== 'darwin') fs.copyFileSync(caCertPath, '/usr/local/share/ca-certificates/llm-fw-ca.crt');
+    // No shell (#863): the path came from LLM_FW_DIR and goes into argv.
+    const [file, args] = caInstallCommand(os, caCertPath);
+    execFileSync(file, args);
     console.log('CA certificate installed to OS trust store.');
     caTrusted = true;
   } catch {
