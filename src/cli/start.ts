@@ -76,7 +76,7 @@ export function listenersToStart(config: Config): { proxy: boolean; dashboard: b
 
 /**
  * The dashboard link `start` prints (#976). Opened in a browser, ?token= is
- * traded for a session cookie. The token goes on the link only when a person
+ * kept by the page in sessionStorage. The token goes on the link only when a person
  * is reading the terminal: a service's output lands in a log (journald,
  * ~/Library/Logs) that may be readable by more than this user.
  */

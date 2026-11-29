@@ -882,6 +882,75 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   </div>
 </div>
 <script>
+// ── Sign-in (#976) ────────────────────────────────────────────────────────────
+// The dashboard asks for a token, the local one on this machine. It is kept in
+// sessionStorage, which belongs to this origin alone (scheme, host and port): a
+// cookie would also go to every other port on this host, another account's
+// listener among them. The link llm-fw start prints carries it as ?token=,
+// which is taken out of the address bar here.
+const LLM_FW_TOKEN = (function () {
+  try {
+    const u = new URL(location.href);
+    const t = u.searchParams.get('token');
+    if (t) {
+      sessionStorage.setItem('llm-fw-token', t);
+      u.searchParams.delete('token');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    }
+    return sessionStorage.getItem('llm-fw-token') || '';
+  } catch (_) { return ''; }
+})();
+// For what cannot carry a header: the event streams and the export download.
+function withToken(path) {
+  return LLM_FW_TOKEN ? path + (path.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(LLM_FW_TOKEN) : path;
+}
+function showSignIn() {
+  if (document.getElementById('sign-in')) return;
+  const bar = document.createElement('div');
+  bar.id = 'sign-in';
+  bar.setAttribute('role', 'alert');
+  bar.style.cssText = 'position:sticky;top:0;z-index:1000;padding:10px 16px;background:var(--surface-2, #333);color:inherit;border-bottom:1px solid var(--border, #555);display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+  const label = document.createElement('label');
+  label.htmlFor = 'sign-in-token';
+  label.textContent = LLM_FW_TOKEN
+    ? 'That token was refused. Paste the one in ~/.llm-fw/local-token (or the dashboard token), or open the link llm-fw status prints:'
+    : 'This dashboard asks for a token. Paste the one in ~/.llm-fw/local-token (or the dashboard token), or open the link llm-fw status prints:';
+  const input = document.createElement('input');
+  input.id = 'sign-in-token';
+  input.type = 'password';
+  input.autocomplete = 'off';
+  input.style.cssText = 'flex:1;min-width:18em';
+  const go = document.createElement('button');
+  go.type = 'button';
+  go.textContent = 'Sign in';
+  const submit = function () {
+    const v = input.value.trim();
+    if (!v) return;
+    try { sessionStorage.setItem('llm-fw-token', v); } catch (_) {}
+    location.reload();
+  };
+  go.addEventListener('click', submit);
+  input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') submit(); });
+  bar.append(label, input, go);
+  document.body.prepend(bar);
+}
+const nativeFetch = window.fetch.bind(window);
+window.fetch = function (input, init) {
+  const opts = Object.assign({}, init || {});
+  const url = typeof input === 'string' ? input : (input && input.url) || '';
+  if (url.charAt(0) === '/') {
+    const headers = new Headers(opts.headers || {});
+    if (LLM_FW_TOKEN && !headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + LLM_FW_TOKEN);
+    // Tells the server not to send a Basic challenge: this page asks itself.
+    headers.set('X-Llm-Fw-Page', '1');
+    opts.headers = headers;
+  }
+  return nativeFetch(input, opts).then(function (res) {
+    if (res.status === 401 && url.charAt(0) === '/') showSignIn();
+    return res;
+  });
+};
+
 // ── Tabs ──────────────────────────────────────────────────────────────────────
 function toggleTheme() {
   const root = document.documentElement;
@@ -1348,11 +1417,11 @@ function exportEvents() {
   if (since) p.set('since', new Date(since).toISOString());
   if (until) p.set('until', new Date(until).toISOString());
   p.set('format', document.getElementById('export-format').value);
-  window.location.href = '/api/events/export?' + p.toString();
+  window.location.href = withToken('/api/events/export?' + p.toString());
 }
 
 // ── SSE ───────────────────────────────────────────────────────────────────────
-const es = new EventSource('/events');
+const es = new EventSource(withToken('/events'));
 // Every (re)connect replays the server's whole buffer, so start from an empty
 // table: no duplicated rows after a dropped connection, and no rows left over
 // from before a restart whose "Mark false positive" the server cannot honour.
@@ -2480,7 +2549,7 @@ function drawChart() {
   document.getElementById('t-rps').textContent = chartData[chartHead % CHART_LEN].n;
 }
 
-const trafficEs = new EventSource('/traffic-events');
+const trafficEs = new EventSource(withToken('/traffic-events'));
 trafficEs.onmessage = e => { try { addTraffic(JSON.parse(e.data)); } catch(_) {} };
 
 setInterval(drawChart, 1000);

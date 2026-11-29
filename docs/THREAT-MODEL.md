@@ -96,9 +96,11 @@ way to build an open relay, and is the operator's decision.
   `/crl`.
 - **Enforced by:** a caller on this machine presents the local token, and
   only with a loopback `Host`; every other caller presents the dashboard token
-  (#976, `test/dashboard/local-token.test.ts`). A browser trades the token
-  for an HttpOnly, SameSite=Strict session cookie by opening `/?token=`; the
-  sessions live in memory. Every `POST` and `DELETE`, the playground's included, needs a JSON
+  (#976, `test/dashboard/local-token.test.ts`). The page itself holds no
+  data and loads without a token; it keeps the token in `sessionStorage`,
+  which is scoped to the dashboard's origin, port included (a cookie would go
+  to every port on the host, another account's listener among them), and
+  sends it on every call. Every `POST` and `DELETE`, the playground's included, needs a JSON
   content type and a same-origin request, and a body over 1 MiB (16 MiB for
   `/api/test`) is refused; the page carries `Content-Security-Policy: default-src 'none'`
   with `frame-ancestors 'none'` (`test/dashboard/csp.spec.ts`). `/ca.crt` and

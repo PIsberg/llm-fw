@@ -47,23 +47,18 @@ const AUTH_EXEMPT_PATHS = new Set(['/ca.crt', '/ca.pem', '/crl'])
 // Methods that read only. Every other one passes the CSRF guard first.
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-// Browser sessions minted by opening the page with ?token= (#976), kept in
-// memory, so a restart signs every browser out. Capped: each one is a bearer.
-const MAX_SESSIONS = 64
-
 /** The refusal. It names llm-fw: `start` asks the port who owns it (portOwner.ts) and reads this body. */
 const UNAUTHORIZED_BODY = JSON.stringify({
   error: 'authentication required',
   detail: 'llm-fw dashboard: on this machine, present the token in the local-token file of the llm-fw directory (Authorization: Bearer <token>, or open /?token=<token> in a browser); from elsewhere, the dashboard token.',
 })
 
-function cookieValue(req: http.IncomingMessage, name: string): string {
-  for (const part of (req.headers.cookie ?? '').split(';')) {
-    const eq = part.indexOf('=')
-    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim()
-  }
-  return ''
-}
+// The page itself is the same for everyone and holds no data: every event,
+// setting and payload comes through the API behind the gate. It is served
+// without a token so a browser can open it and sign in (#976): the page keeps
+// the token in sessionStorage, scoped to this origin, and sends it on each
+// call. A session cookie would have gone to every port on this host.
+const isPage = (method: string | undefined, path: string): boolean => (method === 'GET' || method === 'HEAD') && path === '/'
 
 // Credential primitives live in src/auth.ts so the dashboard, the forward
 // proxy and the gateway share one implementation. Re-exported here because
@@ -123,16 +118,6 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
     }
   }
 
-  // The cookie is named for the port: cookies ignore ports, so two instances
-  // on one host would otherwise overwrite each other's session.
-  const sessionCookie = `llm_fw_session_${config.dashboard.port}`
-  const sessions = new Set<string>()
-  const hasSession = (req: http.IncomingMessage): boolean => {
-    const id = cookieValue(req, sessionCookie)
-    if (!id) return false
-    for (const s of sessions) if (matchesToken(id, s)) return true
-    return false
-  }
   // The local token counts only for a caller that is on loopback AND names it
   // in Host, whatever the bind: a page that rebinds its domain to 127.0.0.1
   // arrives from loopback too (GHSA-c725-vwcm-h8rr).
@@ -142,8 +127,8 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
     (fromThisMachine(req) && matchesToken(presented, policy.localToken))
     || (policy.token !== '' && matchesToken(presented, policy.token))
   const isAuthorized = (req: http.IncomingMessage, url: URL, path: string): boolean => {
-    if (AUTH_EXEMPT_PATHS.has(path) || policy.open) return true
-    return acceptsToken(req, presentedToken(req, url)) || hasSession(req)
+    if (AUTH_EXEMPT_PATHS.has(path) || isPage(req.method, path) || policy.open) return true
+    return acceptsToken(req, presentedToken(req, url))
   }
 
   // Built from the URL filter as it is when the playground asks, not as it was
@@ -168,32 +153,14 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
     // Auth gate — loopback bypasses; non-loopback needs the token. 401 with a
     // Basic challenge so a remote browser is prompted natively.
     if (!isAuthorized(req, url, path)) {
+      // The page asks for the token itself (X-Llm-Fw-Page); a Basic challenge
+      // would put the browser's own dialog on top of it. Any other client is
+      // challenged, so curl -u and a browser opening an API URL still work.
       res.writeHead(401, {
         'Content-Type': 'application/json',
-        'WWW-Authenticate': 'Basic realm="llm-fw dashboard", charset="UTF-8"',
+        ...(req.headers['x-llm-fw-page'] ? {} : { 'WWW-Authenticate': 'Basic realm="llm-fw dashboard", charset="UTF-8"' }),
       })
       res.end(UNAUTHORIZED_BODY)
-      return
-    }
-
-    // Opening the page with ?token= (the link `llm-fw start` prints) trades
-    // the token for an HttpOnly session cookie and drops it from the address
-    // bar and the history (#976). The page's own fetches and its event stream
-    // then authenticate by the cookie; SameSite=Strict keeps other sites'
-    // requests from carrying it.
-    const queryToken = url.searchParams.get('token')
-    if (req.method === 'GET' && path === '/' && queryToken !== null && !policy.open && acceptsToken(req, queryToken)) {
-      const id = generateToken()
-      sessions.add(id)
-      if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.values().next().value as string)
-      url.searchParams.delete('token')
-      res.writeHead(303, {
-        Location: '/' + url.search,
-        'Set-Cookie': `${sessionCookie}=${id}; HttpOnly; SameSite=Strict; Path=/`,
-        'Cache-Control': 'no-store',
-        'Referrer-Policy': 'no-referrer',
-      })
-      res.end()
       return
     }
 

@@ -4,28 +4,40 @@ import { test, expect } from '@playwright/test'
 
 // #976: the dashboard asks a browser on this machine for the local token. The
 // rest of the suite sends it as a header (playwright.config.ts); this spec
-// drops the header and signs in the way a person does, with the ?token= link
-// llm-fw start prints, so the session cookie must carry the page's own calls.
+// drops the header and signs in the way a person does, so the page itself
+// must carry the token on its API calls and its event streams.
+const token = (): string => fs.readFileSync(path.join(process.env.LLM_FW_PLAYWRIGHT_DIR ?? '', 'local-token'), 'utf8').trim()
+
 test.describe('signing in with the local token (#976)', () => {
   test.use({ extraHTTPHeaders: {} })
 
-  test('the page is refused without the token', async ({ page }) => {
+  test('without the token the page loads and asks for it', async ({ page }) => {
     const res = await page.goto('/')
-    expect(res?.status()).toBe(401)
+    expect(res?.status()).toBe(200)
+    await expect(page.locator('#sign-in')).toBeVisible()
   })
 
-  test('the ?token= link signs the browser in, and the cookie carries the page\'s own API calls', async ({ page }) => {
-    const token = fs.readFileSync(path.join(process.env.LLM_FW_PLAYWRIGHT_DIR ?? '', 'local-token'), 'utf8').trim()
+  test('the ?token= link signs the page in, and leaves the token in neither the address nor a cookie', async ({ page }) => {
     const api: number[] = []
+    const streams: string[] = []
     page.on('response', r => { if (new URL(r.url()).pathname.startsWith('/api/')) api.push(r.status()) })
-    const res = await page.goto(`/?token=${token}`)
-    expect(res?.status()).toBe(200)
+    page.on('request', r => { const u = new URL(r.url()); if (u.pathname === '/events' || u.pathname === '/traffic-events') streams.push(u.search) })
+    await page.goto(`/?token=${token()}`)
     expect(page.url()).not.toContain('token=')
-    expect(await page.evaluate(async () => (await fetch('/api/events')).status)).toBe(200)
-    expect(api.length).toBeGreaterThan(0)
+    await expect.poll(() => api.length).toBeGreaterThan(0)
     expect(api.filter(s => s === 401)).toEqual([])
-    const cookies = await page.context().cookies()
-    expect(cookies.some(c => c.value === token)).toBe(false)
-    expect(cookies.find(c => c.name.startsWith('llm_fw_session_'))?.httpOnly).toBe(true)
+    await expect(page.locator('#sign-in')).toHaveCount(0)
+    expect(streams.length).toBeGreaterThan(0)
+    expect(streams.every(s => s.includes('token='))).toBe(true)
+    expect(await page.context().cookies()).toEqual([])
+  })
+
+  test('pasting the token into the sign-in bar signs the page in', async ({ page }) => {
+    await page.goto('/')
+    await page.locator('#sign-in-token').fill(token())
+    await page.locator('#sign-in button').click()
+    await page.waitForLoadState('domcontentloaded')
+    expect(await page.evaluate(async () => (await fetch('/api/events')).status)).toBe(200)
+    await expect(page.locator('#sign-in')).toHaveCount(0)
   })
 })

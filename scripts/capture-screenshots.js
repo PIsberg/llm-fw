@@ -10,7 +10,7 @@ const OUT = path.join(__dirname, '..', 'docs', 'images');
 
 const DASH_URL = 'http://localhost:7731';
 // The running llm-fw's per-user token (#976): opening the page with ?token=
-// signs this browser in with a session cookie.
+// signs this page in (it keeps the token in sessionStorage).
 const LOCAL_TOKEN = fs.readFileSync(path.join(process.env.LLM_FW_DIR || path.join(os.homedir(), '.llm-fw'), 'local-token'), 'utf8').trim();
 
 async function seed() {

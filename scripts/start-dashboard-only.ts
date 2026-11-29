@@ -43,7 +43,7 @@ for (const m of seed) {
 
 const fakePipeline = { run: async () => ({ action: 'pass' as const, stage: 'none' as const, score: 0, similarity: 0 }), init: async () => {} } as unknown as Pipeline
 
-// Opened with ?token=, the page trades it for a session cookie (#976).
+// Opened with ?token=, the page keeps the token and sends it on its API calls (#976).
 const localToken = randomBytes(24).toString('hex')
 const server = createDashboardServer(config, eventBus, fakePipeline, undefined, undefined, undefined, { localToken })
 server.listen(config.dashboard.port, () => {
