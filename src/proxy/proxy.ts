@@ -24,7 +24,6 @@ import { ChunkedDecoder } from './dechunk.js'
 import { SandboxDetector } from '../detection/sandbox.js'
 import { StringDecoder } from 'node:string_decoder'
 import { identifyService, matchesDomain, AI_PROVIDER_INTERCEPT_DOMAINS } from '../config/providers.js'
-import { RENDERED_KEYS } from '../detection/responseExfil.js'
 import { OutputModerationClassifier } from '../detection/outputClassifier.js'
 import { extractToolCallsFromSse, type ScannedToolCall } from '../detection/toolUseScan.js'
 import { MetricsRegistry } from '../dashboard/metrics.js'
@@ -41,11 +40,12 @@ import type { Duplex } from 'node:stream'
 import { decodeContentEncoding, UnsupportedEncoding } from './contentEncoding.js'
 import { isTokenCountRequest } from './tokenCount.js'
 import { bodyCap, decodeCap } from './bodyCap.js'
-import { canaryToken, injectCanary, CanaryWatch, CANARY_CUT, sseStreamText, sseEventText } from './canary.js'
+import { canaryToken, injectCanary, CanaryWatch, CANARY_CUT, sseStreamText } from './canary.js'
 import { TlsSessionCache } from './tlsSessions.js'
 import { UpstreamPool } from './upstreamPool.js'
 import { ExfilStreamHold } from './streamExfil.js'
 import { ResponseGuard, type ResponseScope } from './responseGuard.js'
+import { EventStreamForward } from './eventStreamForward.js'
 import { EventStreamReader, eventStreamException, eventStreamKind } from './eventStreamText.js'
 import { streamErrorEvent } from './streamError.js'
 import { getLlmFwDir } from '../config/paths.js'
@@ -1314,6 +1314,11 @@ export class ProxyServer {
 
   // Push streamed SSE text through the MCP gate, forward the (possibly filtered)
   // result to the agent, emit audit events, and return the bytes forwarded.
+  /** The response moderation classifier, shared with the gateway so its model loads once (#973). */
+  outputModeration(): OutputModerationClassifier {
+    return this.outputClassifier
+  }
+
   /** The request a response answers, for the shared response gates (#875). */
   private responseScope(req: http.IncomingMessage, hostname: string): ResponseScope {
     return { target: hostname, method: req.method ?? 'GET', path: req.url ?? '/', observing: this.config.enforcement === 'observe' }
@@ -1627,7 +1632,6 @@ export class ProxyServer {
       // The same hold over Bedrock event-stream frames (#948): whole frames
       // are held while their text opens markup, then forwarded or cut.
       let frameHold: ExfilStreamHold | null = null
-      let heldFrames: Buffer[] = []
       // A newline-delimited JSON stream (Cohere v1, #881), read by its MCP gate only.
       let lineStream = false
       let dechunker: ChunkedDecoder | null = null
@@ -1684,88 +1688,21 @@ export class ProxyServer {
         forwardSse(out)
       }
 
-      // Bedrock event-stream bytes, binary throughout (#882). Each frame is
-      // read first as the SSE text it stands for: kept for the end-of-stream
-      // scans, and watched for the canary, which cuts before the frame that
-      // completes it is forwarded (#906). Then the MCP gate decides what is
-      // forwarded, or, without it, every whole frame read so far goes out.
-      // Bytes the exfil frame hold releases go out; while it holds, they wait.
-      const writeFrames = (b: Buffer) => {
-        if (!b.length) return
-        if (heldOpen) { heldFrames.push(b); return }
-        const out = heldFrames.length ? Buffer.concat([...heldFrames, b]) : b
-        heldFrames = []
-        res.write(out)
-        respBodyBytes += out.length
-      }
-      let heldOpen = false
+      // Bedrock event-stream bytes (#882, #906, #948), forwarded in whole frames
+      // by EventStreamForward, shared with the gateway (#973).
+      let esForward: EventStreamForward | null = null
       const feedFrames = (bytes: Buffer) => {
-        if (cut || !esReader || !bytes.length) return
-        const read = esReader.push(bytes)
-        // Without the MCP gate, each frame is forwarded or held on its own.
-        const direct: Buffer[] = []
-        for (let i = 0; i < read.frames.length; i++) {
-          const text = read.sse[i]!
-          if (text && sseText.length < maxResp) sseText += text
-          if (text && watch?.push(text)) {
-            this.emitCanary(canaryBlocks, req, hostname)
-            if (canaryBlocks) {
-              // The frames before this one go out, unless the MCP gate decides
-              // what is forwarded or the exfil hold is holding: then not.
-              if (!binGate && !heldOpen) for (const raw of direct) { res.write(raw); respBodyBytes += raw.length }
-              cutStream(CANARY_CUT)
-              return
-            }
-          }
-          if (frameHold) {
-            const d = frameHold.feed(text ? sseEventText(text, RENDERED_KEYS) ?? '' : '')
-            if (d === 'cut') {
-              // Nothing held, nor this frame, goes out; what was released did.
-              if (!binGate) for (const raw of direct) { res.write(raw); respBodyBytes += raw.length }
-              heldFrames = []
-              cutStream(EXFIL_CUT)
-              return
-            }
-            if (!binGate) {
-              if (d === 'hold') {
-                for (const raw of direct) { res.write(raw); respBodyBytes += raw.length }
-                direct.length = 0
-                if (!heldOpen) heldOpen = true
-                heldFrames.push(read.frames[i]!.raw)
-              } else if (heldOpen) {
-                heldFrames.push(read.frames[i]!.raw)
-                heldOpen = false
-                const out = Buffer.concat(heldFrames)
-                heldFrames = []
-                res.write(out)
-                respBodyBytes += out.length
-              } else {
-                direct.push(read.frames[i]!.raw)
-              }
-              continue
-            }
-            heldOpen = d === 'hold'
-          } else if (!binGate) {
-            direct.push(read.frames[i]!.raw)
-          }
-        }
-        if (binGate) {
-          // The gate reads the same bytes and reports a frame it cannot read.
-          // Under the exfil hold, what it releases waits while markup is open.
-          const { forward, decisions } = binGate.push(bytes)
-          this.reportGateDecisions(decisions, '', req, hostname)
-          writeFrames(forward)
-          return
-        }
-        const forward = direct.length === 1 ? direct[0]! : Buffer.concat(direct)
-        if (forward.length) { res.write(forward); respBodyBytes += forward.length }
-        // A frame that cannot be read cannot be scanned, nor read by the
-        // client's SDK: what is past it is not forwarded.
-        if (read.error) {
-          log.warn(`unreadable Bedrock event stream from ${hostname}${urlForLog(req.url)}: ${read.error}`)
-          cutStream(`llm-fw cut this response: the event stream could not be read (${read.error})`)
+        if (cut || !esForward || !bytes.length) return
+        const stop = esForward.push(bytes)
+        if (!stop) return
+        if (stop.kind === 'canary') cutStream(CANARY_CUT)
+        else if (stop.kind === 'exfil') cutStream(EXFIL_CUT)
+        else {
+          log.warn(`unreadable Bedrock event stream from ${hostname}${urlForLog(req.url)}: ${stop.error}`)
+          cutStream(`llm-fw cut this response: the event stream could not be read (${stop.error})`)
         }
       }
+
 
       // Start writing the body in the chosen mode, from its first decoded bytes.
       const begin = (initial: Buffer) => {
@@ -1782,6 +1719,21 @@ export class ProxyServer {
           if (responseScanActive && this.gateMode(this.config.responseScan?.mode) === 'block') {
             frameHold = new ExfilStreamHold(text => this.runResponseExfilScan(text, req, hostname, true) !== null)
           }
+          esForward = new EventStreamForward({
+            reader: esReader!,
+            gate: binGate,
+            hold: frameHold,
+            write: (b) => { res.write(b); respBodyBytes += b.length },
+            report: (decisions) => this.reportGateDecisions(decisions, '', req, hostname),
+            // Kept for the end-of-stream scans, and watched for the canary,
+            // which cuts before the frame that completes it is forwarded.
+            onText: (text) => {
+              if (sseText.length < maxResp) sseText += text
+              if (!watch?.push(text)) return false
+              this.emitCanary(canaryBlocks, req, hostname)
+              return canaryBlocks
+            },
+          })
           res.writeHead(status, inspectedHeaders())
           feedFrames(initial)
         } else {
@@ -1973,21 +1925,9 @@ export class ProxyServer {
               this.emitCanary(canaryBlocks, req, hostname)
               if (canaryBlocks) { cutStream(CANARY_CUT); return }
             }
-            // Block mode's frame hold judges what it still holds (#948).
-            if (frameHold) {
-              if (!frameHold.finish()) { heldFrames = []; cutStream(EXFIL_CUT); return }
-              heldOpen = false
-            }
-            if (binGate) {
-              const tail = binGate.flush()
-              writeFrames(tail)
-            }
-            if (heldFrames.length) {
-              const out = Buffer.concat(heldFrames)
-              heldFrames = []
-              res.write(out)
-              respBodyBytes += out.length
-            }
+            // Block mode's frame hold judges what it still holds (#948); the
+            // gate and the hold release the rest.
+            if (esForward?.finish()) { cutStream(EXFIL_CUT); return }
             // Already streamed: the exfil, tool-call and harm scans audit,
             // as they do an SSE stream's (#906); in block mode the frame
             // hold above already judged every frame that opened markup.

@@ -80,10 +80,10 @@ way to build an open relay, and is the operator's decision.
   needs a loopback `Host` header, so a rebound browser page is not loopback
   (`isLoopbackHostHeader`, `src/auth.ts`). The response-side
   gates (MCP tool-call gate, exfil, tool-call arguments, harm) run on the
-  gateway's JSON answers and uncompressed SSE streams too (#875); Bedrock
-  event streams, Cohere line streams and untyped or compressed streams pass
-  through it unread (#973). The opt-in system-prompt canary runs on both
-  (#552).
+  gateway's answers too (#875, #973): JSON, SSE, Bedrock event streams,
+  Cohere v1 line streams and untyped answers. As on the proxy, a compressed stream, which neither surface reads
+  (the gateway asks for uncompressed answers). The opt-in system-prompt
+  canary runs on both (#552).
 
 ### Dashboard (`dashboard.port`, default 7731)
 

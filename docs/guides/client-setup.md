@@ -152,10 +152,11 @@ const client = new OpenAI({
 
 Since #875 the gateway runs the response-side defenses on JSON answers and
 uncompressed SSE streams: exfiltration URLs in the model's answer, blocklisted
-tool calls, harmful compliance, tool-use argument scanning. It does not read
-Bedrock's binary event streams, Cohere's line streams, or a stream with no
-content type or a compressed one (#973); those pass through as the provider
-sent them. If that matters for your use case, say so to the operator.
+tool calls, harmful compliance, tool-use argument scanning. Since #973 that
+includes Bedrock's binary event streams, Cohere's line streams and answers with
+no content type. The one shape it does not read is a compressed stream, which
+the proxy does not read either; the gateway asks providers for uncompressed
+answers, so it only meets one from a provider that compresses regardless.
 
 ### Refusals you may see
 
