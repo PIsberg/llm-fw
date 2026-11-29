@@ -214,6 +214,8 @@ export interface SsePushResult {
 export interface SseGate {
   push(text: string): SsePushResult
   flush(): string
+  /** flush(), with the decisions made deciding what was still held (#954). */
+  finish(): SsePushResult
 }
 
 interface EventResult { forward: string; decisions: ToolDecision[] }
@@ -274,9 +276,16 @@ abstract class BufferedSseGate implements SseGate {
    */
   protected drain(holding: () => boolean, release: () => EventResult): string {
     let out = ''
-    while (holding()) out += release().forward
+    while (holding()) {
+      const r = release()
+      out += r.forward
+      this.drained.push(...r.decisions)
+    }
     return out
   }
+
+  // The decisions drain() made, for finish() to report (#954).
+  private drained: ToolDecision[] = []
 
   push(text: string): SsePushResult {
     // Searched: the new chunk, after the last characters of what is pending.
@@ -328,13 +337,19 @@ abstract class BufferedSseGate implements SseGate {
    * call nobody checked.
    */
   flush(): string {
+    return this.finish().forward
+  }
+
+  finish(): SsePushResult {
     const rest = this.discarding ? '' : this.pending.join('')
     this.pending = []
     this.pendingBytes = 0
     this.tail = ''
     this.discarding = false
-    const tail = rest ? this.handleEvent(rest).forward : ''
-    return tail + this.releaseHeld()
+    this.drained = []
+    const tail = rest ? this.handleEvent(rest) : NOTHING
+    const forward = tail.forward + this.releaseHeld()
+    return { forward, decisions: [...tail.decisions, ...this.drained] }
   }
 
   /** A pass decision is reported once per tool name per response. */
@@ -1010,14 +1025,19 @@ export class CohereNdjsonToolGate implements SseGate {
   }
 
   flush(): string {
+    return this.finish().forward
+  }
+
+  finish(): SsePushResult {
     const rest = this.discarding ? '' : this.pending.join('')
     this.pending = []
     this.pendingBytes = 0
     this.discarding = false
     const out: string[] = []
-    if (rest) this.handleLine(rest, out, [])
-    if (this.held) this.decideHeld(null, out, [])
-    return out.join('')
+    const decisions: ToolDecision[] = []
+    if (rest) this.handleLine(rest, out, decisions)
+    if (this.held) this.decideHeld(null, out, decisions)
+    return { forward: out.join(''), decisions }
   }
 
   private handleLine(line: string, out: string[], decisions: ToolDecision[]): void {
