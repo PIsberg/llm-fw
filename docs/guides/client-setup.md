@@ -150,10 +150,12 @@ const client = new OpenAI({
 
 ### What the gateway does not cover
 
-Response-side defenses (exfiltration URLs in the model's answer, harmful
-compliance, tool-use argument scanning) run on the forward proxy only. The
-gateway scans requests and streams responses through untouched. If that matters
-for your use case, say so to the operator.
+Since #875 the gateway runs the response-side defenses on JSON answers and
+uncompressed SSE streams: exfiltration URLs in the model's answer, blocklisted
+tool calls, harmful compliance, tool-use argument scanning. It does not read
+Bedrock's binary event streams, Cohere's line streams, or a stream with no
+content type or a compressed one (#973); those pass through as the provider
+sent them. If that matters for your use case, say so to the operator.
 
 ### Refusals you may see
 

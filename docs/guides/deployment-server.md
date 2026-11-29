@@ -44,14 +44,16 @@ Everything downstream depends on this choice.
 | Works in CI, containers, serverless | no | yes |
 | Provider API keys held server-side | no | yes |
 | Request-side detection | yes | yes |
-| Response-side detection (exfiltration, harmful compliance, tool-use args) | yes | no, responses stream through unscanned |
+| Response-side detection (exfiltration, MCP tool-call gate, harmful compliance, tool-use args) | yes | JSON and uncompressed SSE answers (#875); Bedrock event streams, Cohere line streams, untyped and compressed streams pass unread (#973) |
 | System-prompt canary (`responseScan.canary`, opt-in) | yes | yes (#552) |
 | Covers non-LLM traffic (URL filter, host taint) | yes | no |
 | Per-tenant tokens and quotas | no | yes |
 
-Response-side scanning running on the proxy only is a real gap, not a
-simplification: the gateway forwards upstream bytes through untouched. If
-exfiltration filtering matters to you, the forward proxy is the mode that has it.
+The gateway reads the answers most SDKs get, JSON and SSE, with the proxy's own
+gates (#875). What it still forwards unread (Bedrock's `converse-stream` and
+`invoke-with-response-stream`, Cohere v1 streams, a stream with no content
+type or a compressed one) is a real gap, tracked in #973: if exfiltration
+filtering on those matters to you, the forward proxy is the mode that has it.
 
 Both listeners can run in the same process. `llm-fw start --standalone --gateway`
 is a valid and common combination: proxy-capable clients get full coverage,
