@@ -1,4 +1,3 @@
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,19 +21,19 @@ if (!process.env[DIR_ENV]) {
   fs.mkdirSync(dataDir, { recursive: true })
   process.env[DIR_ENV] = dataDir
 }
-// The server's per-user local token (#976), written before it starts so the
-// suite knows it: `start` keeps a token it finds rather than minting one.
-const tokenFile = path.join(dataDir, 'local-token')
-if (!fs.existsSync(tokenFile)) fs.writeFileSync(tokenFile, crypto.randomBytes(24).toString('hex') + '\n', { mode: 0o600 })
-const LOCAL_TOKEN = fs.readFileSync(tokenFile, 'utf8').trim()
+// The server's local token (#976), new on every start (#984): the global
+// setup reads it once the web server is up, and each worker's evaluation of
+// this file finds it in the environment.
+const LOCAL_TOKEN = process.env.LLM_FW_PLAYWRIGHT_TOKEN ?? ''
 
 export default defineConfig({
   testDir: 'test/dashboard',
   testMatch: '**/*.spec.ts',
+  globalSetup: './test/dashboard/playwright.setup.ts',
   use: {
     baseURL: `http://127.0.0.1:${DASHBOARD_PORT}`,
     headless: true,
-    extraHTTPHeaders: { Authorization: `Bearer ${LOCAL_TOKEN}` },
+    extraHTTPHeaders: LOCAL_TOKEN ? { Authorization: `Bearer ${LOCAL_TOKEN}` } : {},
   },
   webServer: {
     command: 'npx tsx src/cli/index.ts start',

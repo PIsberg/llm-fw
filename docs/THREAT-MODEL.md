@@ -26,7 +26,7 @@ in [SCORECARD.md](SCORECARD.md) and [FALSE-POSITIVES.md](FALSE-POSITIVES.md).
 | The CA private key | `<LLM_FW_DIR>/ca.key` | Installed in the OS trust store; whoever reads it can intercept every TLS connection the machine makes |
 | Provider API keys | the client's headers, or `LLM_FW_GATEWAY_KEY_<SLUG>` under gateway key custody | Spend on the operator's account; custody keeps them away from clients |
 | Gateway, proxy and dashboard tokens | config, environment, generated at start when a non-loopback bind needs one | Authorize use of the firewall and of the dashboard API |
-| The local token | `<LLM_FW_DIR>/local-token`, readable by its owner only | What a caller on this machine presents to the dashboard, and to a gateway that holds a provider key (#976) |
+| The local token | `<LLM_FW_DIR>/local-token`, readable by its owner only, new on every start (#984) | What a caller on this machine presents to the dashboard, and to a gateway that holds a provider key (#976) |
 | Prompts and tool output | in flight; the matched text of each event in the dashboard's in-memory event log; whole payloads in `audit.jsonl` and the audit webhook only when `audit.includePayloads` is on | Source code, documents and secrets pass through |
 | The verdict itself | the pipeline's result for each request | A wrong pass forwards an injection; a wrong block breaks a working agent |
 | Licence keys | `<LLM_FW_DIR>` | Informational only: no feature is gated on them |

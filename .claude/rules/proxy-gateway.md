@@ -24,7 +24,8 @@ one way to produce an open relay.
 
 Loopback trust is not anonymous on the dashboard, nor on a gateway that holds
 a provider key (#976): the caller presents the per-user local token
-(`src/localToken.ts`, `<LLM_FW_DIR>/local-token`, `AuthPolicy.localToken`),
+(`src/localToken.ts`, `<LLM_FW_DIR>/local-token`, `AuthPolicy.localToken`; a new one on
+every start, #984, so a token collected while llm-fw was down is worthless),
 since loopback carries no user identity and every account on the machine was
 the operator. `start` passes it to both. A caller that passes none gets a
 random one, so forgetting it locks loopback out rather than opening it; never

@@ -12,7 +12,7 @@ import { HeuristicScorer } from '../../src/detection/heuristic.js'
 import { detectIndirectInstruction } from '../../src/detection/indirectInstruction.js'
 import { SuppressionStore, suppressionKey } from '../../src/detection/suppressions.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
-import { loadOrCreateLocalToken } from '../../src/localToken.js'
+import { issueLocalToken } from '../../src/localToken.js'
 import type { BlockEvent, Config, WhitelistEntry } from '../../src/types.js'
 
 /**
@@ -62,7 +62,7 @@ describe('llm-fw fp', () => {
     bus = new EventBus(config.dashboard)
     suppressions = new SuppressionStore()
     // The CLI reads the local token from LLM_FW_DIR, as it does from a running llm-fw (#976).
-    server = createDashboardServer(config, bus, undefined as any, suppressions, undefined, undefined, { localToken: loadOrCreateLocalToken(dir) })
+    server = createDashboardServer(config, bus, undefined as any, suppressions, undefined, undefined, { localToken: issueLocalToken(dir) })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     const port = (server.address() as { port: number }).port
     fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({ dashboard: { port } }))
