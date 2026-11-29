@@ -15,7 +15,7 @@ import { parseDataUrl, summarizeOpaque } from '../detection/media.js'
 import { ocrImage, isOcrCandidate } from '../detection/ocr.js'
 import { UrlClassifier } from '../detection/urlHeuristic.js'
 import { DlpScanner } from '../detection/dlp/scanner.js'
-import { DASHBOARD_HTML } from './ui.js'
+import { DASHBOARD_HTML, NONCE_SLOT } from './ui.js'
 import { applySettings, persistSettings, readSettings, toPersistedPartial } from './settings.js'
 import { checkSameOrigin, DASHBOARD_BODY_LIMIT, persistOrRefuse, PLAYGROUND_BODY_LIMIT, queryLimit, readBody, writable } from './http.js'
 import { McpScanner } from '../detection/mcp/scanner.js'
@@ -281,19 +281,24 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
       // exactly that: nothing external can load even if markup ever slipped
       // past esc(), no site can frame the dashboard to click-jack its live
       // switches, and the favicon and SVG backgrounds stay data: URIs.
-      // 'unsafe-inline' is the price of inline on* handlers; 'unsafe-eval' is
-      // not granted. Pinned by dashboard.integration.test.ts (the header) and
-      // csp.spec.ts (the real page running under it).
+      // Scripts run only by a nonce fresh on every response (#978): the page
+      // has no inline on* handler, so markup that ever slipped past esc()
+      // cannot run, where 'unsafe-inline' let it, and same-origin script
+      // passes the CSRF guard. Styles keep 'unsafe-inline' (style attributes;
+      // no script runs from them). 'unsafe-eval' is not granted. Pinned by
+      // dashboard.integration.test.ts (the header) and csp.spec.ts (the real
+      // page running under it, and an injected handler that must not run).
+      const nonce = generateToken()
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy':
-          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+          `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; ` +
           "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
         'Referrer-Policy': 'no-referrer',
       })
-      res.end(DASHBOARD_HTML)
+      res.end(DASHBOARD_HTML.replaceAll(NONCE_SLOT, nonce))
       return
     }
 

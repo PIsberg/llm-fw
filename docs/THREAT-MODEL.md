@@ -109,7 +109,7 @@ way to build an open relay, and is the operator's decision.
   on the page reads the session but never the long-lived token. Every `POST` and `DELETE`, the playground's included, needs a JSON
   content type and a same-origin request, and a body over 1 MiB (16 MiB for
   `/api/test`) is refused; the page carries `Content-Security-Policy: default-src 'none'`
-  with `frame-ancestors 'none'` (`test/dashboard/csp.spec.ts`). `/ca.crt` and
+  with `frame-ancestors 'none'`, and scripts run only by a per-response nonce: the page has no inline `on*=` handler, so markup that slipped past `esc()` cannot run (#978, `test/dashboard/csp.spec.ts` injects one). `/ca.crt` and
   `/crl` are public by design: a client cannot present a token before it
   trusts the CA.
 
