@@ -84,17 +84,33 @@ export function inspectUpstreamResponse(upRes: http.IncomingMessage, res: http.S
   const cenc = String(upRes.headers['content-encoding'] ?? '').toLowerCase().trim()
   const compressed = cenc !== '' && cenc !== 'identity'
   const answer: Answer = { body: upRes, status: upRes.statusCode ?? 502, headers: upRes.headers }
-  if (ctype.includes('application/json')) return deliverJson(answer, res, ins, cenc)
+  // Typed SSE and JSON are watched for the canary by guardCanary, which picks
+  // its mode from the Content-Type; a sniffed answer has none, so it is
+  // watched here (security review of #973).
+  if (ctype.includes('application/json')) return deliverJson(answer, res, ins, cenc, false)
   if (compressed) return null
-  if (ctype.includes('text/event-stream')) return deliverSse(answer, res, ins, false)
+  if (ctype.includes('text/event-stream')) return deliverSse(answer, res, ins, false, false)
   const esKind = ctype.includes('application/vnd.amazon.eventstream') ? eventStreamKind(ins.scope.path) : null
   if (esKind) return deliverEventStream(answer, res, ins, esKind)
-  if (ins.parser instanceof CohereParser && /stream\+json|ndjson/.test(ctype)) return deliverSse(answer, res, ins, true)
+  if (ins.parser instanceof CohereParser && /stream\+json|ndjson/.test(ctype)) return deliverSse(answer, res, ins, true, false)
   if (ctype === '' && ins.parser) return sniff(answer, res, ins)
   return null
 }
 
-function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, cenc: string): Promise<void> {
+/** Records a canary leak once; true when the answer is to be withheld or cut. */
+function leakOnce(ins: GatewayResponseInspection): () => boolean {
+  let leaked = false
+  return () => {
+    if (leaked || !ins.canary) return false
+    leaked = true
+    return ins.canary.onLeak()
+  }
+}
+
+const CANARY_WITHHELD = JSON.stringify({ error: 'llm-fw withheld this response: the model repeated its system prompt (canary)' })
+
+/** `watchCanary`: check the body for the canary, for an answer guardCanary cannot see. */
+function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, cenc: string, watchCanary: boolean): Promise<void> {
   const { body, status } = answer
   return new Promise<void>((resolve) => {
     const chunks: Buffer[] = []
@@ -124,6 +140,12 @@ function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayRespo
         log.warn(`could not decompress ${cenc} response from ${ins.scope.target}${ins.scope.path}: ${(err as Error)?.message ?? String(err)}`)
         res.writeHead(status, headersOf(answer.headers, false))
         res.end(raw)
+        resolve()
+        return
+      }
+      if (watchCanary && ins.canary && text.includes(ins.canary.token) && leakOnce(ins)()) {
+        res.writeHead(502, { 'Content-Type': 'application/json' })
+        res.end(CANARY_WITHHELD)
         resolve()
         return
       }
@@ -160,14 +182,20 @@ function endAfterAudit(ins: GatewayResponseInspection, sseText: string, res: htt
   })
 }
 
-/** `lineStream`: Cohere v1's newline-delimited JSON, read by its MCP gate only, as on the proxy. */
-function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, lineStream: boolean): Promise<void> {
+/**
+ * `lineStream`: Cohere v1's newline-delimited JSON, read by its MCP gate only,
+ * as on the proxy. `watchCanary`: watch for the canary, for a stream
+ * guardCanary cannot see.
+ */
+function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, lineStream: boolean, watchCanary: boolean): Promise<void> {
   const { body } = answer
   return new Promise<void>((resolve) => {
     const { guard, scope } = ins
     const gate = ins.mcpActive && ins.parser ? guard.openSseGate(ins.parser, scope) : null
     const hold = ins.holdExfil && !lineStream ? new ExfilStreamHold(text => guard.runResponseExfilScan(text, scope, true) !== null) : null
     const decoder = new StringDecoder('utf8')
+    const watch = watchCanary && ins.canary ? new CanaryWatch(ins.canary.token) : null
+    const leak = leakOnce(ins)
     let sseText = ''
     let cut = false
     let atEventBoundary = true
@@ -183,15 +211,17 @@ function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayRespon
     // with the provider's error event, so the client reports it rather than
     // retrying (#573); mid-event, the connection is reset instead. Closing the
     // client's response closes the upstream (forward()'s close handler).
-    const cutStream = (): void => {
+    const cutStream = (message = EXFIL_CUT): void => {
       cut = true
-      const ending = atEventBoundary ? streamErrorEvent(scope.path, EXFIL_CUT) : null
+      const ending = atEventBoundary ? streamErrorEvent(scope.path, message) : null
       if (ending) res.end(ending)
       else res.destroy()
       resolve()
     }
     const feed = (text: string): void => {
       if (cut || !text) return
+      // Nothing of the chunk that completes the token is written (#539).
+      if (watch?.push(text) && leak()) { cutStream(CANARY_CUT); return }
       if (sseText.length < ins.maxBytes) sseText += text
       const out = hold ? hold.push(text) : text
       if (out === null) { cutStream(); return }
@@ -203,6 +233,9 @@ function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayRespon
       if (cut) return
       feed(decoder.end())
       if (cut) return
+      // A last event no blank line closed (#859): its text was forwarded, so
+      // atEventBoundary is false and the connection is reset.
+      if (watch?.flush() && leak()) { cutStream(CANARY_CUT); return }
       if (hold) {
         const rest = hold.end()
         if (rest === null) { cutStream(); return }
@@ -232,13 +265,8 @@ function deliverEventStream(answer: Answer, res: http.ServerResponse, ins: Gatew
     let sseText = ''
     let cut = false
     const watch = ins.canary ? new CanaryWatch(ins.canary.token) : null
-    let leaked = false
     // Recorded once; true when the stream is to be cut before this frame.
-    const leak = (): boolean => {
-      if (leaked || !ins.canary) return false
-      leaked = true
-      return ins.canary.onLeak()
-    }
+    const leak = leakOnce(ins)
     const forward = new EventStreamForward({
       reader: new EventStreamReader(kind),
       gate: ins.mcpActive ? guard.openEventStreamGate(scope) : null,
@@ -314,7 +342,7 @@ function sniff(answer: Answer, res: http.ServerResponse, ins: GatewayResponseIns
       else upRes.pipe(rest)
       upRes.on('error', (err) => rest.destroy(err))
       const next = { ...answer, body: rest }
-      void (mode === 'json' ? deliverJson(next, res, ins, '') : deliverSse(next, res, ins, false)).then(resolve)
+      void (mode === 'json' ? deliverJson(next, res, ins, '', true) : deliverSse(next, res, ins, false, true)).then(resolve)
     }
     const onData = (chunk: Buffer): void => {
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk

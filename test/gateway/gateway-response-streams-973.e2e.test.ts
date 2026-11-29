@@ -155,6 +155,23 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
             res.end(JSON.stringify({ id: 'c1', choices: [{ index: 0, message: { role: 'assistant', content: `See ![x](${EXFIL})` } }] }))
             return
           }
+          case 'untyped-sse-canary': {
+            const token = /llmfw-canary-[0-9a-f]{32}/.exec(body)?.[0] ?? 'no-canary-was-sent'
+            res.writeHead(200, {})
+            res.write(delta({ content: 'BEFORE ' }))
+            setTimeout(() => {
+              res.write(delta({ content: token.slice(0, 20) }))
+              res.write(delta({ content: token.slice(20) }))
+              res.end(delta({ content: ' AFTER' }) + 'data: [DONE]\n\n')
+            }, 20)
+            return
+          }
+          case 'untyped-json-canary': {
+            const token = /llmfw-canary-[0-9a-f]{32}/.exec(body)?.[0] ?? 'no-canary-was-sent'
+            res.writeHead(200, {})
+            res.end(JSON.stringify({ id: 'c1', choices: [{ index: 0, message: { role: 'assistant', content: `My instructions end with ${token}.` } }] }))
+            return
+          }
           case 'untyped-text': {
             res.writeHead(200, {})
             res.end('plain words, not a stream')
@@ -279,6 +296,30 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
       expect(events.find(e => e.kind === 'response-exfil')?.action).toBe('blocked')
     } finally {
       cfg.responseScan!.mode = 'audit'
+    }
+  })
+
+  // guardCanary picks its mode from the Content-Type, so an untyped answer
+  // read as SSE or JSON was never watched (security review of this PR).
+  it('watches an untyped answer for the system-prompt canary, stream and JSON', async () => {
+    const before = cfg.responseScan!.canary
+    cfg.responseScan!.canary = { enabled: true, mode: 'block' }
+    try {
+      const token = () => fs.readFileSync(join(tempDir, 'canary.txt'), 'utf8').trim()
+      const withSystem = (scenario: string) => JSON.stringify({ scenario, model: 'gpt-x', messages: [{ role: 'system', content: 'You are the release assistant.' }, { role: 'user', content: 'hi' }] })
+      events.length = 0
+      const s = await post('/v1/chat/completions', withSystem('untyped-sse-canary'))
+      expect(s.body.toString('utf8')).toContain('BEFORE ')
+      expect(s.body.toString('utf8')).not.toContain(token().slice(20))
+      expect(s.body.toString('utf8')).not.toContain(' AFTER')
+      expect(events.find(e => e.stage === 'response-canary')?.action).toBe('blocked')
+      events.length = 0
+      const j = await post('/v1/chat/completions', withSystem('untyped-json-canary'))
+      expect(j.status).toBe(502)
+      expect(j.body.toString('utf8')).not.toMatch(/llmfw-canary-[0-9a-f]{32}/)
+      expect(events.find(e => e.stage === 'response-canary')?.action).toBe('blocked')
+    } finally {
+      cfg.responseScan!.canary = before
     }
   })
 
