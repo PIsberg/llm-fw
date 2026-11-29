@@ -666,12 +666,15 @@ How llm-fw runs lean-ctx:
   `POST /v1/compress` endpoint, one result per call. Given a whole
   conversation, lean-ctx rewrites only the last three messages, so a result
   would change form as the conversation grows.
-- Before sending anything, llm-fw checks that every process listening on that
-  port is the lean-ctx it started (#982): the port is picked free and then
-  handed over, so another process could take it in between and receive every
-  shell result. It asks `netstat` on Windows and `lsof`, else `ss`,
-  elsewhere. If the port belongs to another process, or no tool can tell, the
-  module forwards results whole and logs why, as when lean-ctx is missing.
+- Before sending anything, llm-fw checks that the lean-ctx it started holds
+  `127.0.0.1` on that port itself, and that no other socket on the port belongs
+  to anyone else (#982): the port is picked free and then handed over, so
+  another process could take it in between and receive every shell result. No
+  other account can hold that address and port beside lean-ctx, and a socket
+  whose process the tool does not show counts as someone else's. It asks
+  `netstat` on Windows, `ss` (else `lsof`) on Linux and `lsof` on macOS. If the
+  check fails, or no tool can tell, the module forwards results whole and logs
+  why, as when lean-ctx is missing.
 - Its own data, config, state and cache folders under `<LLM_FW_DIR>/lean-ctx/`,
   a random token, and telemetry off (`DO_NOT_TRACK=1`,
   `LEAN_CTX_TELEMETRY=off`; lean-ctx sends telemetry by default). Of

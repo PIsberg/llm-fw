@@ -12,7 +12,7 @@ import { createLogger } from '../../logger.js'
 import { SlotModule } from '../base.js'
 import { collectTextSlots, type SlotKind, type TextSlot } from '../payload.js'
 import { RememberedCalls, shellCommand, isFileRead, toolArgs } from '../toolCalls.js'
-import { listeningPidsAsync } from '../../cli/portOwner.js'
+import { listenersAsync } from '../../cli/portOwner.js'
 
 const log = createLogger('lean-ctx')
 
@@ -162,13 +162,22 @@ class Sidecar {
    * missing.
    */
   private async ownsPort(): Promise<boolean> {
-    const pids = await listeningPidsAsync(this.port)
-    // Every listener, not one of them: a second socket on the same port (a
-    // process on 127.0.0.1:P beside lean-ctx on 0.0.0.0:P or [::]:P, which
-    // Windows allows) is where a request to 127.0.0.1 can land.
-    const mine = this.child.pid
-    if (mine !== undefined && pids !== null && pids.length > 0 && pids.every(pid => pid === mine)) return true
-    this.refuse(pids === null ? 'could not tell which process listens on its port (needs netstat, lsof or ss)' : `port ${this.port} is held by another process (${pids.join(', ') || 'unknown'})`)
+    const listeners = await listenersAsync(this.port)
+    const mine = this.child.pid ?? -1
+    // Two conditions. The process the module started holds 127.0.0.1:P
+    // itself, the address every request goes to: no other account can hold
+    // that address and port beside it, on Windows, Linux or macOS, whatever a
+    // tool can see. And no socket on the port that a tool shows belongs to
+    // anyone else, a line whose process the tool hides included: a second
+    // socket (127.0.0.1 beside [::]) is where a request can land.
+    const holds = listeners?.some(l => l.pid === mine && l.address === '127.0.0.1') === true
+    const foreign = listeners?.filter(l => l.pid !== mine) ?? []
+    if (mine > 0 && holds && foreign.length === 0) return true
+    this.refuse(listeners === null
+      ? 'could not tell which process listens on its port (needs netstat, ss or lsof)'
+      : foreign.length > 0
+        ? `port ${this.port} is also held by another process (${foreign.map(l => l.pid ?? 'unknown').join(', ')})`
+        : `lean-ctx does not hold 127.0.0.1:${this.port}`)
     return false
   }
 
