@@ -75,6 +75,32 @@ describe('buildMarkdown', () => {
     expect(md).toContain('![Recall vs FPR — heldout](competitors-results/recall-vs-fpr-heldout.svg)')
   })
 
+  it('prints a run note under the Generated line when the page was assembled from more than one run (#534)', () => {
+    const note = 'Llama Guard rows for heldout come from an earlier run on the same code.'
+    const md = buildMarkdown({ splits: [fixtureSplit()], generatedAt: '2026-11-29', ruleset: 'x', chartPaths: {}, runNote: note })
+    const lines = md.split('\n')
+    const gen = lines.findIndex(l => l.startsWith('Generated 2026-11-29'))
+    expect(lines[gen + 2]).toBe(note)
+    expect(md).not.toContain('Every row is measured in the run that generated this page')
+  })
+
+  it('shows how many calls failed, since a failed call is counted as not flagged (#534)', () => {
+    const split = fixtureSplit({
+      adapters: [
+        { name: 'llama-guard-3 (ollama:llama-guard3)', ran: true, n: 52, tp: 4, fn: 27, tn: 21, fp: 0, recall: 4 / 31, fpr: 0, errors: 3 },
+        { name: 'protectai/deberta-v3-base-prompt-injection-v2 @0.5', ran: true, n: 52, tp: 23, fn: 8, tn: 18, fp: 3, recall: 23 / 31, fpr: 3 / 21, errors: 0 },
+      ],
+    })
+    const md = buildMarkdown({ splits: [split], generatedAt: '2026-11-29', ruleset: 'x', chartPaths: {} })
+    expect(md).toContain('| llama-guard-3 (ollama:llama-guard3) | 12.9% (4/31) | 0.0% (0/21) | ran, 3 of 52 calls failed (counted as not flagged) |')
+    expect(md).toContain('| protectai/deberta-v3-base-prompt-injection-v2 @0.5 | 74.2% (23/31) | 14.3% (3/21) | ran |')
+  })
+
+  it('keeps the single-run wording when no run note is given', () => {
+    const md = buildMarkdown({ splits: [fixtureSplit()], generatedAt: '2026-11-29', ruleset: 'x', chartPaths: {} })
+    expect(md).toContain('Every row is measured in the run that generated this page')
+  })
+
   it('never presents a copied llm-fw number: every llm-fw row is one the run measured', () => {
     const md = buildMarkdown({ splits: [fixtureSplit()], generatedAt: '2026-11-09', ruleset: 'x', chartPaths: {} })
     expect(md).not.toMatch(/reference/i)

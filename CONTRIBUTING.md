@@ -171,7 +171,9 @@ Full details are in [`docs/TESTING.md`](docs/TESTING.md). In short:
   compare against third-party guardrails on the same held-out splits — useful
   context for a detection PR, not required to run for most contributions. It
   measures llm-fw's own presets in the same run and rewrites
-  `docs/BENCHMARK-COMPETITORS.md`; expect about an hour on a laptop CPU.
+  `docs/BENCHMARK-COMPETITORS.md`; expect about an hour on a laptop CPU, and
+  about 7 hours more with Llama Guard 3 pulled into a local Ollama (1.5 s a
+  row; aya-sample alone took 108 minutes).
 
 ## Documentation expectations
 

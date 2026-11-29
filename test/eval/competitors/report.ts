@@ -26,6 +26,10 @@ export interface SplitAdapterResult {
   recall?: number | null
   /** 0..1, or null when the split has no benign rows (attacks-only set). */
   fpr?: number | null
+  /** Calls that threw (a timeout, an HTTP error). Each is counted as "did not
+   *  flag", so a large count lowers recall and FPR alike; the table says how
+   *  many. Absent in results written before it was counted. */
+  errors?: number
 }
 
 export interface SplitResult {
@@ -88,7 +92,8 @@ function renderSplitTable(split: SplitResult): string {
   const rows = ordered(split.adapters).map(a => {
     const name = a.own ? `**${a.name}**` : a.name
     if (!a.ran) return `| ${name} | — | — | ${a.reason ?? 'not run'} |`
-    return `| ${name} | ${rate(a.recall, a.tp, a.fn)} | ${rate(a.fpr, a.fp, a.tn)} | ran |`
+    const status = a.errors ? `ran, ${a.errors} of ${a.n} calls failed (counted as not flagged)` : 'ran'
+    return `| ${name} | ${rate(a.recall, a.tp, a.fn)} | ${rate(a.fpr, a.fp, a.tn)} | ${status} |`
   })
   return [
     `### ${split.dataset} (${split.threat}, n=${split.n})`,
@@ -108,10 +113,14 @@ export interface BuildMarkdownOptions {
    *  'competitors-results/recall-vs-fpr-heldout.svg'. Omit a dataset to skip
    *  embedding a chart for it (e.g. nothing ran there). */
   chartPaths: Record<string, string>
+  /** Set when the page was assembled from more than one run (some rows copied
+   *  from an earlier run on the same code): printed under the Generated line,
+   *  and it replaces the claim that every row comes from this run. */
+  runNote?: string
 }
 
 export function buildMarkdown(opts: BuildMarkdownOptions): string {
-  const { splits, generatedAt, ruleset, chartPaths } = opts
+  const { splits, generatedAt, ruleset, chartPaths, runNote } = opts
   const skipped = collectSkipped(splits)
 
   const sections = splits.map(split => {
@@ -133,13 +142,16 @@ export function buildMarkdown(opts: BuildMarkdownOptions): string {
     '',
     `Generated ${generatedAt} on ruleset ${ruleset} by \`npm run bench:competitors\`. Do not edit by hand.`,
     '',
+    ...(runNote ? [runNote, ''] : []),
     'Third-party prompt-injection guardrails and llm-fw on the same rows of the same splits' +
     ' (see [BENCHMARK.md](BENCHMARK.md) for what each split is). Recall is attacks blocked, FPR is' +
     ' benign rows blocked, and the counts behind each rate are in brackets. A split with no attack' +
     ' rows has no recall and one with no benign rows has no FPR. Direct injection, indirect' +
     ' injection and benign-only traffic are separate tables and are never averaged.',
     '',
-    'Every row is measured in the run that generated this page, the llm-fw rows included (in bold).' +
+    (runNote
+      ? 'The llm-fw rows are in bold.'
+      : 'Every row is measured in the run that generated this page, the llm-fw rows included (in bold).') +
     ' Two differences in how a row reaches each guardrail are part of what is compared:',
     '',
     '- **llm-fw gets each row on the surface it arrives on** (user prompt, tool result, system' +

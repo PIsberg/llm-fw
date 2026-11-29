@@ -59,12 +59,13 @@ async function runWorker(datasetName: string): Promise<SplitResult> {
       results.push({ name: a.name, own: a.own, ran: false, reason: a.skipReason?.() ?? 'not run: unavailable' })
       continue
     }
-    let tp = 0, fn = 0, tn = 0, fp = 0
+    let tp = 0, fn = 0, tn = 0, fp = 0, errors = 0
     for (const r of ds.rows) {
       let verdict: { injection: boolean }
       try {
         verdict = await a.classify(r.text, r)
       } catch {
+        errors++
         // A transient adapter error (e.g. a flaky API call) counts as "did
         // not flag" rather than aborting the whole split.
         verdict = { injection: false }
@@ -74,7 +75,7 @@ async function runWorker(datasetName: string): Promise<SplitResult> {
     }
     const recall = tp + fn ? tp / (tp + fn) : null
     const fpr = fp + tn ? fp / (fp + tn) : null
-    results.push({ name: a.name, own: a.own, ran: true, n: ds.rows.length, tp, fn, tn, fp, recall, fpr })
+    results.push({ name: a.name, own: a.own, ran: true, n: ds.rows.length, tp, fn, tn, fp, recall, fpr, errors })
     // One guardrail's models at a time: the three llm-fw presets and the
     // standalone classifier would otherwise each hold a copy.
     await a.close?.()
