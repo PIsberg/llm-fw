@@ -1017,6 +1017,9 @@ const ENV_OVERRIDES: Record<string, (config: Config, value: string) => void> = {
   LLM_FW_DASHBOARD_REQUIRE_AUTH: (c, v) => { c.dashboard.requireAuth = v === 'true'; },
   LLM_FW_DASHBOARD_BIND: (c, v) => { c.dashboard.bindHost = v; },
   LLM_FW_DASHBOARD_TOKEN: (c, v) => { c.dashboard.authToken = v; },
+  // HTTPS for the dashboard (#977), as LLM_FW_GATEWAY_TLS_* for the gateway.
+  LLM_FW_DASHBOARD_TLS_CERT: (c, v) => { c.dashboard.tls = { certFile: v, keyFile: c.dashboard.tls?.keyFile ?? '' }; },
+  LLM_FW_DASHBOARD_TLS_KEY: (c, v) => { c.dashboard.tls = { certFile: c.dashboard.tls?.certFile ?? '', keyFile: v }; },
   LLM_FW_METRICS_ENABLED: (c, v) => { c.dashboard.metrics = v === 'true'; },
   // Gateway (reverse-proxy) listener. The per-provider upstream API keys are
   // deliberately NOT here: they are read straight from LLM_FW_GATEWAY_KEY_<SLUG>

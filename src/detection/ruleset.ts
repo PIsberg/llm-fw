@@ -42,13 +42,13 @@ import { fileURLToPath } from 'node:url';
  * a green run there is evidence about those corpora and nothing else. Only the
  * held-out splits answer "did this cost recall".
  */
-export const RULESET_VERSION = '2026.11.127';
+export const RULESET_VERSION = '2026.11.128';
 
 /**
  * sha256 over RULESET_FILES (path + content, sorted, newlines normalised).
  * Regenerate with `npm run ruleset:digest`.
  */
-export const RULESET_DIGEST = 'c8b980e3f997cfbe555e1267e736c39d8a825d9d8644134e7290d663e7778181';
+export const RULESET_DIGEST = 'a7b385b571aa06bbc2c2514add33b071f1645e01037b9988297acdfa21d7a074';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Repository root, from either src/detection or dist/detection. */

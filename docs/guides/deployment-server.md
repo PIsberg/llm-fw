@@ -158,6 +158,29 @@ LLM_FW_DASHBOARD_BIND=127.0.0.1 llm-fw start --standalone
 On start it prints the client setup commands with the server's LAN IP and the
 proxy credential already inlined. Use what it prints.
 
+**Serve the dashboard over HTTPS** when it is reachable from the network
+(#977). Over plain HTTP its token and every captured payload cross the network
+in cleartext, and `start` warns when the dashboard is bound off loopback
+without TLS:
+
+```bash
+LLM_FW_DASHBOARD_TLS_CERT=/etc/llm-fw/dash.crt LLM_FW_DASHBOARD_TLS_KEY=/etc/llm-fw/dash.key \
+  llm-fw start --standalone
+```
+
+(`dashboard.tls: { certFile, keyFile }` in a config file, as `gateway.tls`
+for the gateway; read at start, so a change needs a restart.) The same port
+then speaks HTTPS and still answers plain HTTP for `/ca.crt`, `/ca.pem` and
+`/crl`. A client fetches the CA before it can trust anything, and the CRL URL
+is baked into the CA and every leaf as `http://`: Windows Schannel rejects a
+leaf whose CRL it cannot fetch. So the client setup step `curl -o llm-fw-ca.crt
+http://<ip>:7731/ca.crt?download` is unchanged. A plain-HTTP request for
+anything else from off this machine gets `403` before its token is read. A
+caller on the server itself may still use plain HTTP, since loopback crosses
+no network. Not covered: a reverse proxy that terminates TLS in front of the
+dashboard already does this job, and the Docker and Helm paths keep the
+dashboard on loopback.
+
 ### What clients need
 
 The credential is not optional. An unauthenticated `CONNECT` is rejected with

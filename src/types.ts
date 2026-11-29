@@ -310,11 +310,18 @@ export interface DashboardConfig {
   // download endpoint are reachable from client machines.
   bindHost: string;
   // Shared secret required to access the dashboard from a NON-loopback address.
-  // Loopback (the operator on the same machine) always bypasses auth. When the
-  // dashboard is reachable remotely (bindHost not local) and no token is set, one
-  // is auto-generated at startup and logged, so a standalone dashboard is never
-  // left open. Override via LLM_FW_DASHBOARD_TOKEN.
+  // A caller on this machine presents the per-user local token instead (#976).
+  // When the dashboard is reachable remotely (bindHost not local) and no token
+  // is set, one is auto-generated at startup and logged, so a standalone
+  // dashboard is never left open. Override via LLM_FW_DASHBOARD_TOKEN.
   authToken?: string;
+  // Serve the dashboard over HTTPS with this certificate and key (#977), as
+  // gateway.tls does for the gateway; LLM_FW_DASHBOARD_TLS_CERT and
+  // LLM_FW_DASHBOARD_TLS_KEY. The same port still answers plain HTTP for
+  // /ca.crt, /ca.pem and /crl (a client fetches them before it trusts
+  // anything, and the CRL URL is baked into the CA as http) and for a caller
+  // on this machine; any other plain request is refused.
+  tls?: { certFile: string; keyFile: string };
   // Task C4 — Prometheus text-exposition scrape endpoint at GET /metrics
   // (same auth gate as every other dashboard route). Default true; behind a
   // flag so an operator can opt out. Also LLM_FW_METRICS_ENABLED.
