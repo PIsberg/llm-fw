@@ -26,6 +26,7 @@ in [SCORECARD.md](SCORECARD.md) and [FALSE-POSITIVES.md](FALSE-POSITIVES.md).
 | The CA private key | `<LLM_FW_DIR>/ca.key` | Installed in the OS trust store; whoever reads it can intercept every TLS connection the machine makes |
 | Provider API keys | the client's headers, or `LLM_FW_GATEWAY_KEY_<SLUG>` under gateway key custody | Spend on the operator's account; custody keeps them away from clients |
 | Gateway, proxy and dashboard tokens | config, environment, generated at start when a non-loopback bind needs one | Authorize use of the firewall and of the dashboard API |
+| The local token | `<LLM_FW_DIR>/local-token`, readable by its owner only | What a caller on this machine presents to the dashboard, and to a gateway that holds a provider key (#976) |
 | Prompts and tool output | in flight; the matched text of each event in the dashboard's in-memory event log; whole payloads in `audit.jsonl` and the audit webhook only when `audit.includePayloads` is on | Source code, documents and secrets pass through |
 | The verdict itself | the pipeline's result for each request | A wrong pass forwards an injection; a wrong block breaks a working agent |
 | Licence keys | `<LLM_FW_DIR>` | Informational only: no feature is gated on them |
@@ -39,7 +40,7 @@ in [SCORECARD.md](SCORECARD.md) and [FALSE-POSITIVES.md](FALSE-POSITIVES.md).
 | **A remote network client** | Connect to a listener that is bound beyond loopback | Present a token it was not given |
 | **A malicious repository in the working directory** | Plant files that a tool started there might read | Change the firewall's configuration (since 0.9.1), or have the CLI run a planted program in place of a Windows tool, `ollama` or lean-ctx (GHSA-rhc4-5qxh-r96m) |
 | **A hostile upstream response** | Return text, URLs or images that try to exfiltrate data | Change what the request side already decided |
-| **Another local account on the same machine** | Read files its ACLs allow | Read the user's `LLM_FW_DIR` |
+| **Another local account on the same machine** | Read files its ACLs allow; connect to every loopback listener, since loopback carries no user identity. The forward proxy, and a gateway that holds no provider key, serve it (with the user's settings, and its traffic lands in the user's dashboard) | Read the user's `LLM_FW_DIR`, so it cannot present the local token: the dashboard and a gateway holding provider keys refuse it (#976) |
 | **A gateway tenant** | Send any request its token allows, to the providers its tenant allows | Exceed its quota, use another tenant's identity, or read the dashboard |
 
 Out of scope: an attacker running as the same user as llm-fw (it can read
@@ -76,7 +77,10 @@ way to build an open relay, and is the operator's decision.
   path and never the host.
 - **Enforced by:** auth, then the tenant's provider allowlist, then quota,
   then the scan (`src/gateway/gateway.ts`). Key custody replaces every client
-  credential header and strips credential query parameters. Loopback trust
+  credential header and strips credential query parameters. Once the gateway
+  holds a provider key, a loopback caller presents the local token, so another
+  account on the machine cannot spend that key (#976,
+  `test/gateway/gateway-local-token.e2e.test.ts`). Loopback trust
   needs a loopback `Host` header, so a rebound browser page is not loopback
   (`isLoopbackHostHeader`, `src/auth.ts`). The response-side
   gates (MCP tool-call gate, exfil, tool-call arguments, harm) run on the
@@ -87,11 +91,14 @@ way to build an open relay, and is the operator's decision.
 
 ### Dashboard (`dashboard.port`, default 7731)
 
-- **Who reaches it:** the operator's browser.
+- **Who reaches it:** the operator's browser, and the operator's scripts with the local token.
 - **What crosses it:** the UI, the HTTP API, SSE, `/metrics`, `/ca.crt` and
   `/crl`.
-- **Enforced by:** loopback is exempt from the token only with a loopback
-  `Host`; every `POST` and `DELETE`, the playground's included, needs a JSON
+- **Enforced by:** a caller on this machine presents the local token, and
+  only with a loopback `Host`; every other caller presents the dashboard token
+  (#976, `test/dashboard/local-token.test.ts`). A browser trades the token
+  for an HttpOnly, SameSite=Strict session cookie by opening `/?token=`; the
+  sessions live in memory. Every `POST` and `DELETE`, the playground's included, needs a JSON
   content type and a same-origin request, and a body over 1 MiB (16 MiB for
   `/api/test`) is refused; the page carries `Content-Security-Policy: default-src 'none'`
   with `frame-ancestors 'none'` (`test/dashboard/csp.spec.ts`). `/ca.crt` and

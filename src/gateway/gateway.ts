@@ -13,7 +13,7 @@ import { DlpScanner } from '../detection/dlp/scanner.js';
 import { getParser } from '../detection/parsers.js';
 import { SandboxDetector } from '../detection/sandbox.js';
 import { explainBlock, explainGate } from '../detection/explain.js';
-import { resolveAuthPolicy, authorizeClient, credentialFromAuthHeader, tokenMatches, type AuthPolicy } from '../auth.js';
+import { resolveAuthPolicy, authorizeClient, credentialFromAuthHeader, generateToken, tokenMatches, type AuthPolicy } from '../auth.js';
 import { BUILTIN_PROVIDERS, resolveRoute, applyUpstreamAuth, stripCredentialQuery, upstreamHostHeader, type GatewayProvider, type GatewayRoute } from './routes.js';
 import { TenantRegistry, type Tenant } from './tenants.js';
 import { isObserving } from '../config/config.js';
@@ -131,8 +131,11 @@ export class GatewayServer {
   private guard: ResponseGuard;
 
   // `pipeline`, when given, is the caller's (cli/start.ts shares one, #863):
-  // this gateway neither initialises nor closes it.
-  constructor(config: Config, eventBus: EventBus, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, pipeline?: Pipeline, outputClassifier?: OutputModerationClassifier) {
+  // this gateway neither initialises nor closes it. `auth.localToken` is the
+  // per-user token a loopback caller presents when the gateway holds a
+  // provider key (#976); without one a random token is used, so a caller that
+  // forgets it gets a custody gateway that trusts no loopback caller.
+  constructor(config: Config, eventBus: EventBus, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, pipeline?: Pipeline, outputClassifier?: OutputModerationClassifier, auth: { localToken?: string } = {}) {
     this.config = config;
     this.eventBus = eventBus;
     this.metrics = metrics;
@@ -172,10 +175,16 @@ export class GatewayServer {
 
     this.tenants = new TenantRegistry(gw?.tenants);
 
+    // Under key custody a loopback caller spends the operator's provider key,
+    // so it presents the local token (#976): loopback carries no user
+    // identity, and every account on the machine was the operator. Without a
+    // custody key the caller brings its own key, and loopback stays token-free.
+    const custody = Object.keys(this.apiKeys).length > 0;
     this.authPolicy = resolveAuthPolicy({
       requireAuth: gw?.requireAuth,
       authToken: gw?.authToken,
       bindHost: gw?.bindHost,
+      localToken: custody ? (auth.localToken || generateToken()) : '',
     });
 
     const tls = gw?.tls;
@@ -530,8 +539,10 @@ export class GatewayServer {
     // A configured token counts even when the bind needs none: a caller whose
     // Host does not name loopback (a rebinding page, a reverse proxy on this
     // host) must present it, and it must then be stripped like any other.
+    // The local token is a firewall secret too (#976).
     const authIsInternal = !dedicated && (tenant !== null
-      || (this.authPolicy.token !== '' && tokenMatches(presented, this.authPolicy.token)));
+      || (this.authPolicy.token !== '' && tokenMatches(presented, this.authPolicy.token))
+      || (this.authPolicy.localToken !== '' && tokenMatches(presented, this.authPolicy.localToken)));
     const authorised = tenant !== null
       || authorizeClient(this.authPolicy, req.socket.remoteAddress, presented, req.headers.host);
     return { tenant, authIsInternal, authorised };

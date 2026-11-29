@@ -8,6 +8,7 @@ import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { createDashboardServer, DASHBOARD_HTML } from '../../src/dashboard/server.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 const ctx = { target: 'api.anthropic.com', method: 'POST', path: '/v1/messages', isLlmRequest: true, parser: null, sessionKey: 's1' }
 const body = (text: string) => JSON.stringify({ model: 'claude-opus-5-5', messages: [{ role: 'user', content: text }] })
@@ -22,7 +23,7 @@ describe('/api/prompts', () => {
     return new Promise((resolve, reject) => {
       const r = http.request({
         host: '127.0.0.1', port, method, path,
-        headers: { 'content-type': 'application/json', ...(payload ? { 'content-length': String(Buffer.byteLength(payload)) } : {}) },
+        headers: { ...LOCAL_AUTH, 'content-type': 'application/json', ...(payload ? { 'content-length': String(Buffer.byteLength(payload)) } : {}) },
       }, res => {
         let data = ''
         res.on('data', c => { data += c })
@@ -39,7 +40,7 @@ describe('/api/prompts', () => {
     process.env.LLM_FW_DIR = tempDir
     const config = structuredClone(DEFAULT_CONFIG) as Config
     mgr = new ModuleManager(config)
-    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, mgr)
+    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, mgr, LOCAL)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     port = (server.address() as { port: number }).port
   })
@@ -87,7 +88,7 @@ describe('/api/prompts', () => {
 
   it('refuses a clear from another origin', async () => {
     const res = await new Promise<number>((resolve, reject) => {
-      const r = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/prompts/clear', headers: { 'content-type': 'application/json', origin: 'http://evil.example' } },
+      const r = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/prompts/clear', headers: { ...LOCAL_AUTH, 'content-type': 'application/json', origin: 'http://evil.example' } },
         res => { res.resume(); resolve(res.statusCode ?? 0) })
       r.on('error', reject)
       r.end('{}')

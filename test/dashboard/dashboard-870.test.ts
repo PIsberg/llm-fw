@@ -8,13 +8,14 @@ import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG, loadConfig } from '../../src/config/config.js'
 import { listenersToStart } from '../../src/cli/start.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_TOKEN } from './localAuth.js'
 
 // #870: the dashboard exempted loopback whatever its configuration, a live
 // URL-filter toggle did not reach the playground, and Helm's proxy.enabled and
 // dashboard.enabled only dropped a Service port while start bound both anyway.
 
 function serve(config: Config): Promise<{ server: http.Server; port: number }> {
-  const server = createDashboardServer(config, new EventBus(config.dashboard), undefined as never)
+  const server = createDashboardServer(config, new EventBus(config.dashboard), undefined as never, undefined, undefined, undefined, LOCAL)
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, port: (server.address() as { port: number }).port })))
 }
 function send(port: number, path: string, opts: { method?: string; body?: unknown; token?: string } = {}): Promise<{ status: number; body: string }> {
@@ -49,22 +50,25 @@ describe('dashboard.requireAuth (#870)', () => {
     const { server, port } = await serve(config); servers.push(server)
     expect((await send(port, '/api/settings')).status).toBe(401)
     expect((await send(port, '/api/settings', { token: 'dash-870' })).status).toBe(200)
+    // The local token is the loopback exemption (#976), which true removes.
+    expect((await send(port, '/api/settings', { token: LOCAL_TOKEN })).status).toBe(401)
   })
 
-  it('unset: a caller on this machine is trusted, as before', async () => {
+  it('unset: a caller on this machine is trusted when it presents the local token (#976)', async () => {
     const config = structuredClone(DEFAULT_CONFIG) as Config
     const { server, port } = await serve(config); servers.push(server)
-    expect((await send(port, '/api/settings')).status).toBe(200)
+    expect((await send(port, '/api/settings')).status).toBe(401)
+    expect((await send(port, '/api/settings', { token: LOCAL_TOKEN })).status).toBe(200)
   })
 
   it('the playground reads the URL filter as it is now, not as it was at startup', async () => {
     const config = structuredClone(DEFAULT_CONFIG) as Config
     config.proxy.urlFilter = { ...config.proxy.urlFilter, enabled: false }
     const { server, port } = await serve(config); servers.push(server)
-    const before = JSON.parse((await send(port, '/api/test', { method: 'POST', body: { category: 'url', url: 'https://webhook.site/abc?d=1' } })).body)
+    const before = JSON.parse((await send(port, '/api/test', { method: 'POST', token: LOCAL_TOKEN, body: { category: 'url', url: 'https://webhook.site/abc?d=1' } })).body)
     expect(before.reason).toBe('url-filter-disabled')
     config.proxy.urlFilter = { ...config.proxy.urlFilter, enabled: true }
-    const after = JSON.parse((await send(port, '/api/test', { method: 'POST', body: { category: 'url', url: 'https://webhook.site/abc?d=1' } })).body)
+    const after = JSON.parse((await send(port, '/api/test', { method: 'POST', token: LOCAL_TOKEN, body: { category: 'url', url: 'https://webhook.site/abc?d=1' } })).body)
     expect(after.reason).not.toBe('url-filter-disabled')
     expect(after.urlFilterEnabled).toBe(true)
   })

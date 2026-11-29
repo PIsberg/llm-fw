@@ -31,6 +31,7 @@ import { MetricsRegistry } from '../../src/dashboard/metrics.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { Pipeline } from '../../src/detection/pipeline.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -40,7 +41,7 @@ import type { Config } from '../../src/types.js'
 async function req(server: http.Server, method: string, path: string): Promise<{ status: number; headers: http.IncomingMessage['headers']; body: string }> {
   const addr = server.address() as { port: number }
   return new Promise((resolve, reject) => {
-    const request = http.request({ hostname: '127.0.0.1', port: addr.port, path, method }, (res) => {
+    const request = http.request({ hostname: '127.0.0.1', port: addr.port, path, method, headers: LOCAL_AUTH }, (res) => {
       let data = ''
       res.setEncoding('utf8')
       res.on('data', (chunk) => { data += chunk })
@@ -57,9 +58,9 @@ async function req(server: http.Server, method: string, path: string): Promise<{
  * `.on('request', listener)` internally, so emitting the event directly
  * invokes the exact same handler without a real socket. This is the only way
  * to exercise a NON-loopback remoteAddress deterministically: a real test
- * client connecting to 127.0.0.1 is always loopback, which the dashboard's
- * auth gate always trusts (isLoopbackAddr), so a real-socket request could
- * never observe the "remote caller, no token" 401 path.
+ * client connecting to 127.0.0.1 is always loopback, where the dashboard's
+ * auth gate accepts the local token (#976), so a real-socket request could
+ * never observe the "remote caller, dashboard token" path.
  */
 function synthReq(server: http.Server, opts: { path: string; method?: string; headers?: Record<string, string>; remoteAddress?: string }): { status: number; headers: Record<string, string>; body: string } {
   const fakeReq = {
@@ -101,7 +102,7 @@ describe('GET /metrics — Prometheus scrape endpoint', () => {
     eventBus = new EventBus(DEFAULT_CONFIG.dashboard, metrics)
     pipeline = new Pipeline(DEFAULT_CONFIG)
     await pipeline.init()
-    server = createDashboardServer(DEFAULT_CONFIG, eventBus, pipeline, undefined, metrics)
+    server = createDashboardServer(DEFAULT_CONFIG, eventBus, pipeline, undefined, metrics, undefined, LOCAL)
 
     await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', () => resolve()) })
   })
@@ -155,7 +156,7 @@ describe('GET /metrics — Prometheus scrape endpoint', () => {
   it('returns 404 when config.dashboard.metrics is disabled', async () => {
     const disabledConfig: Config = { ...DEFAULT_CONFIG, dashboard: { ...DEFAULT_CONFIG.dashboard, metrics: false } }
     const disabledBus = new EventBus(disabledConfig.dashboard)
-    const disabledServer = createDashboardServer(disabledConfig, disabledBus, pipeline)
+    const disabledServer = createDashboardServer(disabledConfig, disabledBus, pipeline, undefined, undefined, undefined, LOCAL)
     await new Promise<void>((resolve) => { disabledServer.listen(0, '127.0.0.1', () => resolve()) })
     try {
       const res = await req(disabledServer, 'GET', '/metrics')
@@ -179,7 +180,7 @@ describe('GET /metrics — auth enforcement', () => {
     pipeline = new Pipeline(configWithToken)
     await pipeline.init()
     const eventBus = new EventBus(configWithToken.dashboard)
-    server = createDashboardServer(configWithToken, eventBus, pipeline)
+    server = createDashboardServer(configWithToken, eventBus, pipeline, undefined, undefined, undefined, LOCAL)
   })
 
   afterAll(() => { server.closeAllConnections() })
@@ -200,8 +201,8 @@ describe('GET /metrics — auth enforcement', () => {
     expect(res.body).toContain('# HELP llmfw_requests_total')
   })
 
-  it('always allows a loopback caller regardless of token', () => {
-    const res = synthReq(server, { path: '/metrics', remoteAddress: '127.0.0.1' })
-    expect(res.status).toBe(200)
+  it('allows a loopback caller that presents the local token, and refuses one that does not (#976)', () => {
+    expect(synthReq(server, { path: '/metrics', remoteAddress: '127.0.0.1', headers: { authorization: LOCAL_AUTH.Authorization } }).status).toBe(200)
+    expect(synthReq(server, { path: '/metrics', remoteAddress: '127.0.0.1' }).status).toBe(401)
   })
 })

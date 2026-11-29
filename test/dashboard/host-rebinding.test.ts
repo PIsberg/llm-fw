@@ -7,6 +7,7 @@ import { createDashboardServer } from '../../src/dashboard/server.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 // GHSA-c725-vwcm-h8rr. A page that rebinds its own domain to 127.0.0.1 is
 // same-origin with itself, so its requests carry `Host` and `Origin` for the
@@ -23,7 +24,7 @@ describe('dashboard: loopback trust needs a loopback Host', () => {
 
   const send = (path: string, opts: { host?: string; method?: string; body?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; body: string }> =>
     new Promise((resolve, reject) => {
-      const headers: Record<string, string> = { ...opts.headers }
+      const headers: Record<string, string> = { ...LOCAL_AUTH, ...opts.headers }
       if (opts.host !== undefined) headers.Host = opts.host
       if (opts.body) headers['Content-Type'] = 'application/json'
       const req = http.request({ host: '127.0.0.1', port, path, method: opts.method ?? 'GET', headers, setHost: opts.host === undefined }, res => {
@@ -40,7 +41,7 @@ describe('dashboard: loopback trust needs a loopback Host', () => {
     process.env.LLM_FW_DIR = tempDir
     config = structuredClone(DEFAULT_CONFIG) as Config
     config.dashboard.authToken = TOKEN
-    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any)
+    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, undefined, LOCAL)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     port = (server.address() as { port: number }).port
   })

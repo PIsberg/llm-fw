@@ -15,6 +15,7 @@ import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { UpstreamResolver } from '../../src/proxy/upstream.js'
 import { CertFactory } from '../../src/proxy/certs.js'
 import { issueUpstreamCert, trustCA } from './lib/tls-trust.js'
+import { LOCAL, LOCAL_AUTH } from '../dashboard/localAuth.js'
 
 // Mock the upstream DNS resolver to always point target hostnames to localhost
 vi.spyOn(UpstreamResolver.prototype, 'resolve').mockResolvedValue('127.0.0.1')
@@ -158,7 +159,7 @@ async function sendProxyRequest(
 // Helper: Make HTTP request to dashboard API
 async function queryDashboard(port: number, path: string): Promise<any> {
   return new Promise((resolve, reject) => {
-    http.get(`http://127.0.0.1:${port}${path}`, (res) => {
+    http.get(`http://127.0.0.1:${port}${path}`, { headers: LOCAL_AUTH }, (res) => {
       let data = ''
       res.on('data', chunk => { data += chunk })
       res.on('end', () => {
@@ -310,7 +311,7 @@ describe('Proxy End-to-End (E2E) Suite', { timeout: 20000 }, () => {
     // 6. Start the Dashboard Server
     const pipeline = (proxy as any).pipeline
     const modules = (proxy as any).modules
-    dashboard = createDashboardServer(testConfig, eventBus, pipeline, suppressions, undefined, modules)
+    dashboard = createDashboardServer(testConfig, eventBus, pipeline, suppressions, undefined, modules, LOCAL)
     await new Promise<void>(resolve => dashboard.listen(testConfig.dashboard.port, '127.0.0.1', () => resolve()))
   })
 
@@ -538,7 +539,7 @@ describe('Proxy End-to-End (E2E) Suite', { timeout: 20000 }, () => {
       const payload = JSON.stringify({ eventId: event.id })
       const req = http.request({
         hostname: '127.0.0.1', port: testConfig.dashboard.port, path: '/api/feedback', method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+        headers: { ...LOCAL_AUTH, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
       }, res => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)) })
       req.on('error', reject)
       req.end(payload)

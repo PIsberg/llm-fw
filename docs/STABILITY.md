@@ -20,7 +20,7 @@ Everything not listed is internal and may change in any release.
 | Dashboard operations routes | `src/dashboard/server.ts` | `/metrics`, `/ca.crt`, `/ca.pem`, `/crl`, `GET /api/status`. Fields may be added to `/api/status` |
 | Prometheus metrics | `src/dashboard/metrics.ts` ([Server deployment: monitoring](guides/deployment-server.md#health-checks-and-monitoring)) | Series names, types and label names |
 | Audit record | `src/dashboard/auditLog.ts` ([Server deployment: audit log](guides/deployment-server.md#audit-log-and-siem-export)) | The `audit.jsonl` line and the webhook batch. Every record carries `"schema": 1`; adding a field keeps it at 1, renaming or removing one raises it and is a major change |
-| Data directory | `<LLM_FW_DIR>`, default `~/.llm-fw` | File names and formats of `ca.crt`, `ca.key`, `ca.crl`, `config.json`, `audit.jsonl`, `suppressions.json`, `whitelist.json` and the licence files. A 1.x release reads what any earlier 1.x wrote |
+| Data directory | `<LLM_FW_DIR>`, default `~/.llm-fw` | File names and formats of `ca.crt`, `ca.key`, `ca.crl`, `config.json`, `local-token`, `audit.jsonl`, `suppressions.json`, `whitelist.json` and the licence files. A 1.x release reads what any earlier 1.x wrote |
 | Security defaults | [SECURITY.md](../SECURITY.md#security-relevant-defaults) | Loopback binds by default, auth inferred from the bind address, payloads kept out of the audit trail unless opted in. Loosening any of these is a major change |
 
 ### Variable names that differ from their config key

@@ -274,6 +274,7 @@ export function noteProjectConfig(dir: string): string | undefined {
 // stays, since losing it costs a purchase.
 const REMOVED_FILES: ReadonlyArray<readonly [string, string]> = [
   ['ca.crt', ''], ['ca.key', ''], ['ca.crl', ''], ['llm-fw.pid', ''], ['llm-fw.state.json', ''], ['llm-fw.stop', ''],
+  ['local-token', ''],
 ];
 const PURGED_FILES: ReadonlyArray<readonly [string, string]> = [
   ['config.json', 'your settings'],

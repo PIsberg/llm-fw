@@ -23,6 +23,7 @@ import { Pipeline } from '../../src/detection/pipeline.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { PLAYGROUND_EXAMPLES, type PlaygroundExample } from '../../src/dashboard/playgroundExamples.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 // The page's toTagChars(): printable ASCII to invisible Unicode Tag characters.
 const toTagChars = (s: string): string =>
@@ -68,7 +69,7 @@ describe('playground examples', () => {
     const config = JSON.parse(JSON.stringify(DEFAULT_CONFIG)) as Config
     pipeline = new Pipeline(config)
     await pipeline.init()
-    server = createDashboardServer(config, new EventBus(config.dashboard), pipeline)
+    server = createDashboardServer(config, new EventBus(config.dashboard), pipeline, undefined, undefined, undefined, LOCAL)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   }, 180_000)
@@ -87,7 +88,7 @@ describe('playground examples', () => {
   it.each(cases)('$name', async ({ category, e }) => {
     const res = await fetch(`${base}/api/test`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...LOCAL_AUTH, 'Content-Type': 'application/json' },
       body: JSON.stringify(requestFor(category, e)),
     })
     expect(res.status).toBe(200)

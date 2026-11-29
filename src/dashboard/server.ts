@@ -19,7 +19,7 @@ import { checkSameOrigin, DASHBOARD_BODY_LIMIT, persistOrRefuse, PLAYGROUND_BODY
 import { McpScanner } from '../detection/mcp/scanner.js'
 import { CommandScanner } from '../detection/mcp/commands.js'
 import { TRANSLATE_LANGUAGES, translateText } from './translate.js'
-import { credentialFromAuthHeader, isLoopbackAddr as isLoopback, isLoopbackHostHeader, resolveAuthPolicy, tokenMatches as matchesToken } from '../auth.js'
+import { credentialFromAuthHeader, generateToken, isLoopbackAddr as isLoopback, isLoopbackHostHeader, resolveAuthPolicy, tokenMatches as matchesToken } from '../auth.js'
 import { ModuleManager, TOKEN_ECONOMY_ID } from '../modules/registry.js'
 import { PromptMonitorModule } from '../modules/builtin/promptMonitor.js'
 import { readRuntimeState } from '../cli/runtimeState.js'
@@ -36,15 +36,34 @@ const PACKAGE_VERSION = ((): string => {
 })()
 
 // ── Dashboard authentication ──────────────────────────────────────────────────
-// The dashboard exposes captured payloads and (now) defense toggles, so it must
-// not be open when reachable from the network. Policy: the operator on the SAME
-// machine (loopback) always has access with zero config; any NON-loopback client
-// must present the shared token. Bootstrap endpoints that serve the public CA are
-// always open (a client needs the CA before it can trust anything).
+// The dashboard exposes captured payloads and defense toggles. A caller on this
+// machine (loopback, with a Host that names loopback) presents the per-user
+// local token (#976): loopback carries no user identity, so trusting it bare
+// served every account on the machine. Any other caller presents the shared
+// token. Bootstrap endpoints that serve the public CA are always open (a client
+// needs the CA before it can trust anything).
 const AUTH_EXEMPT_PATHS = new Set(['/ca.crt', '/ca.pem', '/crl'])
 
 // Methods that read only. Every other one passes the CSRF guard first.
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+// Browser sessions minted by opening the page with ?token= (#976), kept in
+// memory, so a restart signs every browser out. Capped: each one is a bearer.
+const MAX_SESSIONS = 64
+
+/** The refusal. It names llm-fw: `start` asks the port who owns it (portOwner.ts) and reads this body. */
+const UNAUTHORIZED_BODY = JSON.stringify({
+  error: 'authentication required',
+  detail: 'llm-fw dashboard: on this machine, present the token in the local-token file of the llm-fw directory (Authorization: Bearer <token>, or open /?token=<token> in a browser); from elsewhere, the dashboard token.',
+})
+
+function cookieValue(req: http.IncomingMessage, name: string): string {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const eq = part.indexOf('=')
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim()
+  }
+  return ''
+}
 
 // Credential primitives live in src/auth.ts so the dashboard, the forward
 // proxy and the gateway share one implementation. Re-exported here because
@@ -64,7 +83,13 @@ export function presentedToken(req: http.IncomingMessage, url: URL): string {
   return credentialFromAuthHeader(req.headers.authorization) || (url.searchParams.get('token') ?? '')
 }
 
-export function createDashboardServer(config: Config, eventBus: EventBus, pipeline: Pipeline, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager): http.Server {
+/**
+ * `opts.localToken` is the per-user token a loopback caller presents
+ * (src/localToken.ts). Without one, a random token nobody knows is used, so a
+ * caller that forgets to pass it gets a dashboard that trusts no loopback
+ * caller, never one that trusts all of them.
+ */
+export function createDashboardServer(config: Config, eventBus: EventBus, pipeline: Pipeline, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, opts: { localToken?: string } = {}): http.Server {
   const modManager = moduleManager ?? new ModuleManager(config)
   // Defaults to a private store (behaviorally an always-empty suppression
   // list) when the caller doesn't share one — e.g. tests that construct the
@@ -86,7 +111,8 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
   // caller, and unset requires it only off-host. Loopback trust still needs a
   // Host that names loopback: a page that rebinds its own domain to 127.0.0.1
   // arrives from loopback too (GHSA-c725-vwcm-h8rr).
-  const policy = resolveAuthPolicy({ requireAuth: config.dashboard.requireAuth, authToken: config.dashboard.authToken, bindHost: config.dashboard.bindHost })
+  // A loopback caller presents the local token as well (#976).
+  const policy = resolveAuthPolicy({ requireAuth: config.dashboard.requireAuth, authToken: config.dashboard.authToken, bindHost: config.dashboard.bindHost, localToken: opts.localToken || generateToken() })
   if (policy.open) {
     log.warn('dashboard authentication is OFF (dashboard.requireAuth=false): every caller that can reach it reads captured payloads and changes settings.')
   } else if (policy.required) {
@@ -97,13 +123,27 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
     }
   }
 
-  // Loopback is exempt only for a caller that is on loopback AND names it in
-  // Host, whatever the bind: the dashboard always checked both, where the
-  // shared authorizeClient trusts the bind for a listener that needs no token.
+  // The cookie is named for the port: cookies ignore ports, so two instances
+  // on one host would otherwise overwrite each other's session.
+  const sessionCookie = `llm_fw_session_${config.dashboard.port}`
+  const sessions = new Set<string>()
+  const hasSession = (req: http.IncomingMessage): boolean => {
+    const id = cookieValue(req, sessionCookie)
+    if (!id) return false
+    for (const s of sessions) if (matchesToken(id, s)) return true
+    return false
+  }
+  // The local token counts only for a caller that is on loopback AND names it
+  // in Host, whatever the bind: a page that rebinds its domain to 127.0.0.1
+  // arrives from loopback too (GHSA-c725-vwcm-h8rr).
+  const fromThisMachine = (req: http.IncomingMessage): boolean =>
+    policy.exemptLoopback && isLoopback(req.socket.remoteAddress) && isLoopbackHostHeader(req.headers.host)
+  const acceptsToken = (req: http.IncomingMessage, presented: string): boolean =>
+    (fromThisMachine(req) && matchesToken(presented, policy.localToken))
+    || (policy.token !== '' && matchesToken(presented, policy.token))
   const isAuthorized = (req: http.IncomingMessage, url: URL, path: string): boolean => {
     if (AUTH_EXEMPT_PATHS.has(path) || policy.open) return true
-    if (policy.exemptLoopback && isLoopback(req.socket.remoteAddress) && isLoopbackHostHeader(req.headers.host)) return true
-    return policy.token !== '' && matchesToken(presentedToken(req, url), policy.token)
+    return acceptsToken(req, presentedToken(req, url)) || hasSession(req)
   }
 
   // Built from the URL filter as it is when the playground asks, not as it was
@@ -132,7 +172,28 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
         'Content-Type': 'application/json',
         'WWW-Authenticate': 'Basic realm="llm-fw dashboard", charset="UTF-8"',
       })
-      res.end(JSON.stringify({ error: 'authentication required' }))
+      res.end(UNAUTHORIZED_BODY)
+      return
+    }
+
+    // Opening the page with ?token= (the link `llm-fw start` prints) trades
+    // the token for an HttpOnly session cookie and drops it from the address
+    // bar and the history (#976). The page's own fetches and its event stream
+    // then authenticate by the cookie; SameSite=Strict keeps other sites'
+    // requests from carrying it.
+    const queryToken = url.searchParams.get('token')
+    if (req.method === 'GET' && path === '/' && queryToken !== null && !policy.open && acceptsToken(req, queryToken)) {
+      const id = generateToken()
+      sessions.add(id)
+      if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.values().next().value as string)
+      url.searchParams.delete('token')
+      res.writeHead(303, {
+        Location: '/' + url.search,
+        'Set-Cookie': `${sessionCookie}=${id}; HttpOnly; SameSite=Strict; Path=/`,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      })
+      res.end()
       return
     }
 

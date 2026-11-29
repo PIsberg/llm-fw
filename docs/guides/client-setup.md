@@ -38,8 +38,13 @@ facts before you touch anything:
    Any firewall bound to something other than loopback requires one. There is
    no anonymous access to a remote llm-fw.
 
-If the firewall is on your own machine and bound to loopback, no token is
-needed and you can ignore every mention of one below.
+If the firewall is on your own machine and bound to loopback, the forward
+proxy needs no token and you can ignore every mention of one below. Two
+things on your own machine still ask for the **local token**, a per-user
+secret `llm-fw start` writes to `~/.llm-fw/local-token` (#976): the
+dashboard and its HTTP API, and a gateway that holds provider keys. Loopback
+carries no user identity, so without it every account on the machine could
+read your captured prompts. See [Authentication](#authentication).
 
 | Firewall runs | Mode | Read |
 | --- | --- | --- |
@@ -104,6 +109,27 @@ curl https://fw.example.com/openai/v1/chat/completions \
 `Authorization: Bearer <token>` also works, but prefer `X-Llm-Fw-Key`: it keeps
 the firewall credential and the provider credential in separate headers, which
 matters when the deployment is not holding provider keys for you.
+
+**A gateway on your own machine** needs no token while it holds no provider
+key: you bring your own. Once it holds one (`LLM_FW_GATEWAY_KEY_<SLUG>` or a
+provider's `apiKey`), a caller on this machine presents the local token, so
+another account cannot spend your key (#976). For Claude Code, that is
+`ANTHROPIC_CUSTOM_HEADERS="X-Llm-Fw-Key: $(cat ~/.llm-fw/local-token)"`, or
+`ANTHROPIC_AUTH_TOKEN` set to the token, which the gateway strips before the
+provider sees it.
+
+**The dashboard and its API on your own machine** take the local token as
+`Authorization: Bearer`, as the password of Basic, or as `?token=`:
+
+```bash
+curl -s -H "Authorization: Bearer $(cat ~/.llm-fw/local-token)" "http://127.0.0.1:7731/api/events?limit=50"
+```
+
+In a browser, open the link `llm-fw start` or `llm-fw status` prints
+(`http://127.0.0.1:7731/?token=...`): the dashboard trades the token for an
+HttpOnly session cookie and drops it from the address bar. Without it the
+browser asks for a user name (any) and a password (the token). `llm-fw fp`
+reads the token itself.
 
 ### Provider API keys
 

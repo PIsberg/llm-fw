@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:os';
 import { getLlmFwDir } from '../config/paths.js';
+import { loadOrCreateLocalToken, localTokenPath } from '../localToken.js';
 import { lanIPv4 } from '../config/net.js';
 import { watchForStopRequest } from './stopRequest.js';
 import { killPreviousInstance } from './stop.js';
@@ -71,6 +72,18 @@ export function isStandalone(args: string[]): boolean {
  */
 export function listenersToStart(config: Config): { proxy: boolean; dashboard: boolean; gateway: boolean } {
   return { proxy: config.proxy.enabled !== false, dashboard: config.dashboard.enabled !== false, gateway: config.gateway?.enabled === true }
+}
+
+/**
+ * The dashboard link `start` prints (#976). Opened in a browser, ?token= is
+ * traded for a session cookie. The token goes on the link only when a person
+ * is reading the terminal: a service's output lands in a log (journald,
+ * ~/Library/Logs) that may be readable by more than this user.
+ */
+export function localDashboardLink(port: number, token: string, dir: string, interactive = process.stdout.isTTY === true): string {
+  return interactive
+    ? `http://127.0.0.1:${port}/?token=${token}`
+    : `http://127.0.0.1:${port}  (open it with ?token= and the token in ${localTokenPath(dir)})`;
 }
 
 export function isGateway(args: string[]): boolean {
@@ -424,8 +437,12 @@ export async function run(args: string[] = []): Promise<void> {
   usageMeter = (modules.getModule('usage-meter') as UsageMeterModule | undefined) ?? null;
   usageMeter?.persistTo(join(getLlmFwDir(), 'usage-clients.json'));
   if (usageMeter) { const um = usageMeter; lifecycle.add('usage by client', () => um.flush()); }
+  // What a caller on this machine presents (#976): loopback carries no user
+  // identity, so trusting it bare served every account on the machine. Read
+  // after the CA setup above has locked the directory to this user.
+  const localToken = loadOrCreateLocalToken(llmfwDir);
   if (opens.dashboard) {
-    const dashboardServer = createDashboardServer(config, eventBus, pipeline, suppressions, metrics, modules);
+    const dashboardServer = createDashboardServer(config, eventBus, pipeline, suppressions, metrics, modules, { localToken });
     // A dashboard that cannot listen used to be an unhandled 'error' event (#863).
     dashboardServer.on('error', (err: NodeJS.ErrnoException) => {
       console.error(`Dashboard could not listen on ${config.dashboard.bindHost}:${config.dashboard.port}: ${err.message}`);
@@ -449,7 +466,7 @@ export async function run(args: string[] = []): Promise<void> {
   // the forward proxy rather than replacing it, so a team can migrate clients
   // to base_url one at a time instead of in a flag day.
   if (config.gateway?.enabled) {
-    gateway = new GatewayServer(config, eventBus, suppressions, metrics, modules, pipeline, proxy.outputModeration());
+    gateway = new GatewayServer(config, eventBus, suppressions, metrics, modules, pipeline, proxy.outputModeration(), { localToken });
     const gw = gateway;
     lifecycle.add('gateway', () => gw.stop());
     await gateway.init();
@@ -467,8 +484,11 @@ export async function run(args: string[] = []): Promise<void> {
       if (gateway.auth.generated) {
         console.log('    GENERATED for this run — set LLM_FW_GATEWAY_TOKEN to pin it.');
       }
+    } else if (gateway.auth.localToken) {
+      console.log(`  Callers on this machine present the token in ${localTokenPath(llmfwDir)}`);
+      console.log('    (X-Llm-Fw-Key or Authorization: Bearer): the gateway holds a provider key.');
     } else {
-      console.log('  ⚠ No client authentication (local-only bind).');
+      console.log('  No client token (local-only bind, no provider key held).');
     }
     const tenantIds = gateway.tenantIds;
     if (tenantIds.length) {
@@ -536,6 +556,7 @@ export async function run(args: string[] = []): Promise<void> {
     console.log(`llm-fw running in STANDALONE server mode.`);
     console.log(opens.proxy ? `  Proxy:      http://${ip}:${config.proxy.port}  (listening on ${config.proxy.bindHost}:${config.proxy.port})` : '  Proxy:      off (proxy.enabled is false)');
     console.log(opens.dashboard ? `  Dashboard:  http://${ip}:${config.dashboard.port}` : '  Dashboard:  off (dashboard.enabled is false)');
+    if (opens.dashboard) console.log(`    on this machine: ${localDashboardLink(config.dashboard.port, localToken, llmfwDir)}`);
     console.log('');
     console.log('  Configure each client machine:');
     console.log(`    1. Download & trust the CA cert:  http://${ip}:${config.dashboard.port}/ca.crt?download`);
@@ -573,7 +594,8 @@ export async function run(args: string[] = []): Promise<void> {
     } else {
       console.log('  Proxy:       off (proxy.enabled is false)');
     }
-    console.log(opens.dashboard ? `  Dashboard:   http://127.0.0.1:${config.dashboard.port}` : '  Dashboard:   off (dashboard.enabled is false)');
+    console.log(opens.dashboard ? `  Dashboard:   ${localDashboardLink(config.dashboard.port, localToken, llmfwDir)}` : '  Dashboard:   off (dashboard.enabled is false)');
+    if (opens.dashboard) console.log(`  API token:   ${localTokenPath(llmfwDir)} (scripts send it as Authorization: Bearer)`);
     // Local mode only: a standalone server's clients are other machines, and
     // its own trust store says nothing about theirs. Never fatal (#775).
     try {
