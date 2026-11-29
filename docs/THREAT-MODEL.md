@@ -97,10 +97,12 @@ way to build an open relay, and is the operator's decision.
 - **Enforced by:** a caller on this machine presents the local token, and
   only with a loopback `Host`; every other caller presents the dashboard token
   (#976, `test/dashboard/local-token.test.ts`). The page itself holds no
-  data and loads without a token; it keeps the token in `sessionStorage`,
-  which is scoped to the dashboard's origin, port included (a cookie would go
-  to every port on the host, another account's listener among them), and
-  sends it on every call. Every `POST` and `DELETE`, the playground's included, needs a JSON
+  data and loads without a token; it trades the token for a session
+  (`POST /api/session`: in memory, 12 hours, ended by a restart, never
+  minted from another session) and keeps only that in `sessionStorage`,
+  which is scoped to the dashboard's origin, port included. A cookie would go
+  to every port on the host, another account's listener among them; script
+  on the page reads the session but never the long-lived token. Every `POST` and `DELETE`, the playground's included, needs a JSON
   content type and a same-origin request, and a body over 1 MiB (16 MiB for
   `/api/test`) is refused; the page carries `Content-Security-Policy: default-src 'none'`
   with `frame-ancestors 'none'` (`test/dashboard/csp.spec.ts`). `/ca.crt` and

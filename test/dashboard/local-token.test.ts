@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import http from 'node:http'
 import fs from 'node:fs'
 import { join } from 'node:path'
@@ -30,7 +30,7 @@ describe('dashboard: loopback callers present the local token (#976)', () => {
       if (opts.host !== undefined) headers.Host = opts.host
       if (opts.body) {
         headers['Content-Type'] = 'application/json'
-        headers.Origin = `http://127.0.0.1:${port}`
+        if (!headers.Origin) headers.Origin = `http://127.0.0.1:${port}`
       }
       const req = http.request({ host: '127.0.0.1', port, path, method: opts.method ?? 'GET', headers, setHost: opts.host === undefined }, res => {
         let data = ''
@@ -117,6 +117,47 @@ describe('dashboard: loopback callers present the local token (#976)', () => {
     const res = await send(`/?token=${LOCAL}`)
     expect(res.headers['set-cookie']).toBeUndefined()
     expect((await send('/api/events', { headers: bearer(LOCAL) })).headers['set-cookie']).toBeUndefined()
+  })
+
+  const mint = async (headers: Record<string, string>, host?: string): Promise<Reply> =>
+    send('/api/session', { method: 'POST', body: '{}', headers, ...(host ? { host } : {}) })
+
+  it('trades the local token for a session that opens the dashboard, as a header and as ?token=', async () => {
+    const res = await mint(bearer(LOCAL))
+    expect(res.status).toBe(200)
+    const { session } = JSON.parse(res.body) as { session: string }
+    expect(session).toMatch(/^[0-9a-f]{48}$/)
+    expect(session).not.toBe(LOCAL)
+    expect((await send('/api/events', { headers: bearer(session) })).status).toBe(200)
+    expect((await send(`/api/events?token=${session}`)).status).toBe(200)
+  })
+
+  it('mints no session from a session, so a stolen one cannot be renewed', async () => {
+    const { session } = JSON.parse((await mint(bearer(LOCAL))).body) as { session: string }
+    expect((await mint(bearer(session))).status).toBe(403)
+  })
+
+  it('refuses a session minted from the local token when the Host is not loopback', async () => {
+    const { session } = JSON.parse((await mint(bearer(LOCAL))).body) as { session: string }
+    expect((await send('/api/events', { host: `evil.example:${port}`, headers: bearer(session) })).status).toBe(401)
+  })
+
+  it('mints nothing without a token, and nothing cross-origin', async () => {
+    expect((await mint({})).status).toBe(401)
+    const res = await send('/api/session', { method: 'POST', body: '{}', headers: { ...bearer(LOCAL), Origin: 'http://evil.example' } })
+    expect(res.status).toBe(403)
+    expect(res.body).not.toContain('session"')
+  })
+
+  it('ends a session after 12 hours', async () => {
+    const { session } = JSON.parse((await mint(bearer(LOCAL))).body) as { session: string }
+    const now = Date.now()
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now + 12 * 60 * 60 * 1000 + 1)
+    try {
+      expect((await send('/api/events', { headers: bearer(session) })).status).toBe(401)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('leaves the Basic challenge out for the page, which asks for the token itself', async () => {

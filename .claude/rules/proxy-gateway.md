@@ -29,10 +29,12 @@ since loopback carries no user identity and every account on the machine was
 the operator. `start` passes it to both. A caller that passes none gets a
 random one, so forgetting it locks loopback out rather than opening it; never
 make the absent token mean "trust loopback". The forward proxy keeps
-token-free loopback. The browser keeps the token in `sessionStorage` and sends
-it as a header (`?token=` on the event streams); never put it, or a session
-standing in for it, in a cookie: cookies ignore ports, so it would reach every
-listener on the host, another account's included (the first cut of #976 did). Pinned by `test/dashboard/local-token.test.ts` and
+token-free loopback. The page trades the token for a session (`POST /api/session`,
+never minted from another session) and keeps only that in `sessionStorage`,
+sent as a header (`?token=` on the event streams). Never put either in a
+cookie: cookies ignore ports, so it would reach every listener on the host,
+another account's included (the first cut of #976 did). Never keep the token
+itself in page script: it also opens a custody gateway. Pinned by `test/dashboard/local-token.test.ts` and
 `test/gateway/gateway-local-token.e2e.test.ts`; a dashboard test that is
 about something else sends `LOCAL_AUTH` from `test/dashboard/localAuth.ts`.
 

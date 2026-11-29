@@ -60,6 +60,15 @@ const UNAUTHORIZED_BODY = JSON.stringify({
 // call. A session cookie would have gone to every port on this host.
 const isPage = (method: string | undefined, path: string): boolean => (method === 'GET' || method === 'HEAD') && path === '/'
 
+// What the page holds instead of the token (#976): POST /api/session trades the
+// local or dashboard token for a random session, so script on the page (an XSS,
+// #978) can read only that, never the long-lived token that also opens a
+// custody gateway. Sessions live in memory, so a restart ends them; each lasts
+// SESSION_TTL_MS, a session cannot mint another, and one minted from the local
+// token counts only where the local token would.
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+const MAX_SESSIONS = 64
+
 // Credential primitives live in src/auth.ts so the dashboard, the forward
 // proxy and the gateway share one implementation. Re-exported here because
 // they were part of this module's surface before the move.
@@ -126,9 +135,20 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
   const acceptsToken = (req: http.IncomingMessage, presented: string): boolean =>
     (fromThisMachine(req) && matchesToken(presented, policy.localToken))
     || (policy.token !== '' && matchesToken(presented, policy.token))
+  const sessions = new Map<string, { local: boolean; expires: number }>()
+  const sessionFor = (req: http.IncomingMessage, presented: string): boolean => {
+    if (!presented) return false
+    const now = Date.now()
+    for (const [id, s] of sessions) {
+      if (s.expires <= now) { sessions.delete(id); continue }
+      if (matchesToken(presented, id)) return !s.local || fromThisMachine(req)
+    }
+    return false
+  }
   const isAuthorized = (req: http.IncomingMessage, url: URL, path: string): boolean => {
     if (AUTH_EXEMPT_PATHS.has(path) || isPage(req.method, path) || policy.open) return true
-    return acceptsToken(req, presentedToken(req, url))
+    const presented = presentedToken(req, url)
+    return acceptsToken(req, presented) || sessionFor(req, presented)
   }
 
   // Built from the URL filter as it is when the playground asks, not as it was
@@ -214,6 +234,25 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
 
     if (req.method === 'GET' && path === '/events') {
       eventBus.subscribe(res)
+      return
+    }
+
+    // The page trades the token for a session (see SESSION_TTL_MS). Only the
+    // token itself mints one: a session presented here is refused, so a stolen
+    // one cannot be renewed past its expiry.
+    if (req.method === 'POST' && path === '/api/session') {
+      const presented = presentedToken(req, url)
+      const local = fromThisMachine(req) && matchesToken(presented, policy.localToken)
+      if (!local && !(policy.token !== '' && matchesToken(presented, policy.token))) {
+        res.writeHead(403, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'a session is minted from the token, not from another session' }))
+        return
+      }
+      const id = generateToken()
+      sessions.set(id, { local, expires: Date.now() + SESSION_TTL_MS })
+      if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string)
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify({ session: id, expiresInMs: SESSION_TTL_MS }))
       return
     }
 

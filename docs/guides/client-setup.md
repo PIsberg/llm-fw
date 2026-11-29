@@ -126,10 +126,12 @@ curl -s -H "Authorization: Bearer $(cat ~/.llm-fw/local-token)" "http://127.0.0.
 ```
 
 In a browser, open the link `llm-fw start` or `llm-fw status` prints
-(`http://127.0.0.1:7731/?token=...`): the page keeps the token for that tab
-(`sessionStorage`, never a cookie, which would reach every port on the
-machine) and drops it from the address bar. Opened without it, the page asks
-for the token in a bar at the top. `llm-fw fp` reads the token itself.
+(`http://127.0.0.1:7731/?token=...`): the page drops the token from the
+address bar and trades it for a session that opens this dashboard only, for
+that tab, until llm-fw restarts or 12 hours pass (kept in `sessionStorage`,
+never a cookie, which would reach every port on the machine). Opened without
+it, the page asks for the token in a bar at the top. `llm-fw fp` reads the
+token itself.
 
 ### Provider API keys
 
