@@ -8,6 +8,7 @@ import { EventBus } from '../../src/dashboard/eventBus.js'
 import { ModuleManager } from '../../src/modules/registry.js'
 import { loadConfig } from '../../src/config/config.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 /**
  * The per-surface detection settings in the dashboard (#543). They existed in
@@ -26,7 +27,7 @@ describe('dashboard settings: per-surface detection', () => {
     return new Promise((resolve, reject) => {
       const r = http.request({
         host: '127.0.0.1', port, method, path,
-        headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) },
+        headers: { ...LOCAL_AUTH, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) },
       }, res => {
         let text = ''
         res.on('data', c => { text += c })
@@ -38,7 +39,7 @@ describe('dashboard settings: per-surface detection', () => {
   }
 
   async function serve(config: Config): Promise<void> {
-    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, new ModuleManager(config))
+    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, new ModuleManager(config), LOCAL)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     port = (server.address() as { port: number }).port
   }

@@ -882,6 +882,103 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   </div>
 </div>
 <script>
+// ── Sign-in (#976) ────────────────────────────────────────────────────────────
+// The dashboard asks for a token, the local one on this machine. The page never
+// keeps it: it trades it for a session (POST /api/session) that opens this
+// dashboard only and ends on a restart or after 12 hours, and keeps that in
+// sessionStorage, which belongs to this origin alone (scheme, host and port). A
+// cookie would also go to every other port on this host, another account's
+// listener among them. The link llm-fw start prints carries the token as
+// ?token=, which is taken out of the address bar before anything else runs.
+const LLM_FW_PENDING = (function () {
+  try {
+    const u = new URL(location.href);
+    const t = u.searchParams.get('token');
+    if (!t) return null;
+    u.searchParams.delete('token');
+    history.replaceState(null, '', u.pathname + u.search + u.hash);
+    // Back to '/' on this origin, whatever the path: the page is served at '/' only.
+    return { token: t, next: '/' + u.search + u.hash };
+  } catch (_) { return null; }
+})();
+const LLM_FW_SESSION = (function () { try { return sessionStorage.getItem('llm-fw-session') || ''; } catch (_) { return ''; } })();
+const nativeFetch = window.fetch.bind(window);
+function signInWith(token, next) {
+  return nativeFetch('/api/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token, 'X-Llm-Fw-Page': '1' },
+    body: '{}',
+  }).then(function (res) { return res.ok ? res.json() : null; }).then(function (body) {
+    if (body && body.session) {
+      try { sessionStorage.setItem('llm-fw-session', body.session); } catch (_) {}
+      location.replace(next);
+      return true;
+    }
+    return false;
+  }).catch(function () { return false; });
+}
+// For what cannot carry a header: the event streams and the export download.
+function withToken(path) {
+  return LLM_FW_SESSION ? path + (path.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(LLM_FW_SESSION) : path;
+}
+function showSignIn(refused) {
+  if (LLM_FW_PENDING || document.getElementById('sign-in')) return;
+  const bar = document.createElement('div');
+  bar.id = 'sign-in';
+  bar.setAttribute('role', 'alert');
+  bar.style.cssText = 'position:sticky;top:0;z-index:1000;padding:10px 16px;background:var(--surface-2, #333);color:inherit;border-bottom:1px solid var(--border, #555);display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+  const label = document.createElement('label');
+  label.htmlFor = 'sign-in-token';
+  label.textContent = (refused ? 'Signed out: llm-fw restarted, or the session ended. ' : 'This dashboard asks for a token. ')
+    + 'Paste the one in ~/.llm-fw/local-token (or the dashboard token), or open the link llm-fw status prints:';
+  const input = document.createElement('input');
+  input.id = 'sign-in-token';
+  input.type = 'password';
+  input.autocomplete = 'off';
+  input.style.cssText = 'flex:1;min-width:18em';
+  const go = document.createElement('button');
+  go.type = 'button';
+  go.textContent = 'Sign in';
+  const submit = function () {
+    const v = input.value.trim();
+    if (!v) return;
+    signInWith(v, '/' + location.search + location.hash).then(function (ok) {
+      if (!ok) { input.value = ''; label.textContent = 'That token was refused. Paste the one in ~/.llm-fw/local-token (or the dashboard token):'; }
+    });
+  };
+  go.addEventListener('click', submit);
+  input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') submit(); });
+  bar.append(label, input, go);
+  document.body.prepend(bar);
+}
+if (LLM_FW_PENDING) {
+  // The page reloads signed in; until then it opens no stream and sends no
+  // call, so nothing goes out without the session.
+  window.EventSource = function () { return { close: function () {}, addEventListener: function () {} }; };
+  signInWith(LLM_FW_PENDING.token, LLM_FW_PENDING.next).then(function (ok) {
+    if (!ok) { location.replace(LLM_FW_PENDING.next); }
+  });
+}
+window.fetch = function (input, init) {
+  const opts = Object.assign({}, init || {});
+  const url = typeof input === 'string' ? input : (input && input.url) || '';
+  if (LLM_FW_PENDING && url.charAt(0) === '/') return new Promise(function () {});
+  if (url.charAt(0) === '/') {
+    const headers = new Headers(opts.headers || {});
+    if (LLM_FW_SESSION && !headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + LLM_FW_SESSION);
+    // Tells the server not to send a Basic challenge: this page asks itself.
+    headers.set('X-Llm-Fw-Page', '1');
+    opts.headers = headers;
+  }
+  return nativeFetch(input, opts).then(function (res) {
+    if (res.status === 401 && url.charAt(0) === '/') {
+      try { sessionStorage.removeItem('llm-fw-session'); } catch (_) {}
+      showSignIn(LLM_FW_SESSION !== '');
+    }
+    return res;
+  });
+};
+
 // ── Tabs ──────────────────────────────────────────────────────────────────────
 function toggleTheme() {
   const root = document.documentElement;
@@ -1348,11 +1445,11 @@ function exportEvents() {
   if (since) p.set('since', new Date(since).toISOString());
   if (until) p.set('until', new Date(until).toISOString());
   p.set('format', document.getElementById('export-format').value);
-  window.location.href = '/api/events/export?' + p.toString();
+  window.location.href = withToken('/api/events/export?' + p.toString());
 }
 
 // ── SSE ───────────────────────────────────────────────────────────────────────
-const es = new EventSource('/events');
+const es = new EventSource(withToken('/events'));
 // Every (re)connect replays the server's whole buffer, so start from an empty
 // table: no duplicated rows after a dropped connection, and no rows left over
 // from before a restart whose "Mark false positive" the server cannot honour.
@@ -2480,7 +2577,7 @@ function drawChart() {
   document.getElementById('t-rps').textContent = chartData[chartHead % CHART_LEN].n;
 }
 
-const trafficEs = new EventSource('/traffic-events');
+const trafficEs = new EventSource(withToken('/traffic-events'));
 trafficEs.onmessage = e => { try { addTraffic(JSON.parse(e.data)); } catch(_) {} };
 
 setInterval(drawChart, 1000);

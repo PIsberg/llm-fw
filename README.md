@@ -296,7 +296,7 @@ set NODE_EXTRA_CA_CERTS=%USERPROFILE%\.llm-fw\ca.crt
 
 **Step 4 — Open the dashboard:**
 
-[http://localhost:7731](http://localhost:7731) — live blocked events, prompt playground, traffic charts.
+Open the link `llm-fw start` prints, `http://127.0.0.1:7731/?token=...` (`llm-fw status` prints it again): live blocked events, prompt playground, traffic charts. The token is a per-user secret in `~/.llm-fw/local-token`, so another account on the machine cannot read your traffic; scripts send it as `Authorization: Bearer` ([Client setup](docs/guides/client-setup.md#authentication)).
 
 **Stop:**
 

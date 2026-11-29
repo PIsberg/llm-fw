@@ -8,6 +8,7 @@ import { GatewayServer } from '../../src/gateway/gateway.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_TOKEN } from '../dashboard/localAuth.js'
 
 // The gateway screened the compressed bytes as text, so an injection in a
 // gzip or zstd request body reached the provider unscanned. It now decodes
@@ -22,7 +23,7 @@ describe('gateway: compressed request bodies are decoded before screening', { ti
   const post = (body: Buffer, encoding: string): Promise<number> => new Promise((resolve, reject) => {
     const req = http.request({
       host: '127.0.0.1', port: PORT, path: '/v1/chat/completions', method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Encoding': encoding, 'Content-Length': body.length },
+      headers: { 'x-llm-fw-key': LOCAL_TOKEN, 'Content-Type': 'application/json', 'Content-Encoding': encoding, 'Content-Length': body.length },
     }, res => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)) })
     req.on('error', reject)
     req.end(body)
@@ -52,7 +53,7 @@ describe('gateway: compressed request bodies are decoded before screening', { ti
         providers: { testprovider: { name: 'Test', host: '127.0.0.1', port: upstreamPort, protocol: 'http', auth: 'x-api-key', apiKey: 'k' } },
       },
     }
-    gateway = new GatewayServer(config, new EventBus(config.dashboard))
+    gateway = new GatewayServer(config, new EventBus(config.dashboard), undefined, undefined, undefined, undefined, undefined, LOCAL)
     await gateway.init()
     gateway.start()
   })

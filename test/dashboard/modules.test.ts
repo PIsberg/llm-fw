@@ -8,6 +8,7 @@ import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { createDashboardServer } from '../../src/dashboard/server.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 function enabledConfig(): Config {
   const config = structuredClone(DEFAULT_CONFIG) as Config
@@ -103,7 +104,7 @@ describe('/api/modules', () => {
     return new Promise((resolve, reject) => {
       const r = http.request({
         host: '127.0.0.1', port, method, path,
-        headers: { 'content-type': 'application/json', ...(body ? { 'content-length': String(Buffer.byteLength(body)) } : {}) },
+        headers: { ...LOCAL_AUTH, 'content-type': 'application/json', ...(body ? { 'content-length': String(Buffer.byteLength(body)) } : {}) },
       }, res => {
         let data = ''
         res.on('data', c => { data += c })
@@ -120,7 +121,7 @@ describe('/api/modules', () => {
     process.env.LLM_FW_DIR = tempDir
     config = structuredClone(DEFAULT_CONFIG) as Config
     mgr = new ModuleManager(config)
-    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, mgr)
+    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, mgr, LOCAL)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     port = (server.address() as { port: number }).port
   })

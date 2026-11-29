@@ -1,4 +1,5 @@
 // Minimal dashboard-only server for screenshotting — no proxy, no ML model.
+import { randomBytes } from 'node:crypto'
 import { createDashboardServer } from '../src/dashboard/server.js'
 import { EventBus } from '../src/dashboard/eventBus.js'
 import type { Pipeline } from '../src/detection/pipeline.js'
@@ -42,7 +43,9 @@ for (const m of seed) {
 
 const fakePipeline = { run: async () => ({ action: 'pass' as const, stage: 'none' as const, score: 0, similarity: 0 }), init: async () => {} } as unknown as Pipeline
 
-const server = createDashboardServer(config, eventBus, fakePipeline)
+// Opened with ?token=, the page keeps the token and sends it on its API calls (#976).
+const localToken = randomBytes(24).toString('hex')
+const server = createDashboardServer(config, eventBus, fakePipeline, undefined, undefined, undefined, { localToken })
 server.listen(config.dashboard.port, () => {
-  console.log(`Dashboard ready → http://127.0.0.1:${config.dashboard.port}`)
+  console.log(`Dashboard ready → http://127.0.0.1:${config.dashboard.port}/?token=${localToken}`)
 })

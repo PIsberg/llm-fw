@@ -111,8 +111,10 @@ cheapest way to get a config file in place.
 This is the step that most often gets skipped and always hurts later.
 
 Every listener infers its authentication requirement from its bind address
-(`resolveAuthPolicy` in `src/auth.ts`): bound to loopback, no token is required;
-bound anywhere else, a token becomes mandatory. If you have not configured one,
+(`resolveAuthPolicy` in `src/auth.ts`): bound to loopback, no shared token is required;
+bound anywhere else, a token becomes mandatory. A caller on the server itself
+still presents the per-user local token to the dashboard, and to a gateway that
+holds provider keys (#976): see below. If you have not configured one,
 llm-fw generates a 48-character token **per process** and prints it at startup.
 
 That generated token changes on every restart. Every client breaks on every
@@ -492,10 +494,14 @@ Shared behaviour worth knowing:
 
 - Tokens are compared by hashing both sides and using a constant-time compare,
   so a wrong length does not leak through timing.
-- **Loopback callers bypass the dashboard token** when their `Host` header names
-  loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`). Anyone with a
-  shell on the server, or any process on it, reads every captured payload and can
-  toggle defenses, unless `dashboard.requireAuth: true` (`LLM_FW_DASHBOARD_REQUIRE_AUTH=true`, #870) asks every caller, one on this machine too, for the token: set it when a sidecar or a local reverse proxy forwards with `Host: localhost`. `false` admits every caller and is logged as a warning. A loopback
+- **Loopback callers present the local token instead of the dashboard token**
+  when their `Host` header names loopback (`localhost`, `*.localhost`,
+  `127.0.0.0/8`, `[::1]`). `llm-fw start` writes it to
+  `<LLM_FW_DIR>/local-token`, readable by the account llm-fw runs as only (#976).
+  Before, any process on the server, under any account, read every captured
+  payload and could toggle defenses. Under key custody the gateway asks a
+  loopback caller for the same token. A process running as the llm-fw account
+  itself reads the file and is still trusted, unless `dashboard.requireAuth: true` (`LLM_FW_DASHBOARD_REQUIRE_AUTH=true`, #870) asks every caller, one on this machine too, for the token: set it when a sidecar or a local reverse proxy forwards with `Host: localhost`. `false` admits every caller and is logged as a warning. A loopback
   request with any other `Host` must present the token, which shuts out web pages
   that rebind their domain to `127.0.0.1` and means a reverse proxy on the same
   host must forward the token (set `LLM_FW_DASHBOARD_TOKEN`). The gateway applies
@@ -582,7 +588,8 @@ created readable by their owner only (0600 on POSIX): both can hold prompt text.
 and the same download is an API call behind the dashboard's auth:
 
 ```bash
-curl -o events.csv 'http://127.0.0.1:7731/api/events/export?since=2026-10-31&until=2026-11-01T12:00:00Z&kind=mcp,classifier&format=csv'
+curl -o events.csv -H "Authorization: Bearer $(cat ~/.llm-fw/local-token)" \
+  'http://127.0.0.1:7731/api/events/export?since=2026-10-31&until=2026-11-01T12:00:00Z&kind=mcp,classifier&format=csv'
 ```
 
 `since` and `until` are ISO 8601 dates or times, inclusive; `kind` is a comma

@@ -14,6 +14,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 import { join } from 'node:path'
 import { loadConfig } from '../config/config.js'
+import { isLocalBind } from '../auth.js'
+import { readLocalToken } from '../localToken.js'
 import type { TriageRow } from '../dashboard/triage.js'
 import type { BlockEvent } from '../types.js'
 
@@ -36,9 +38,13 @@ const WILDCARD = new Set(['0.0.0.0', '::', '[::]', ''])
 async function dashboard(): Promise<Dashboard> {
   const config = await loadConfig()
   const bind = config.dashboard.bindHost ?? '127.0.0.1'
-  // A wildcard bind listens on loopback too, where no token is needed.
+  // A wildcard bind listens on loopback too.
   const host = WILDCARD.has(bind) ? '127.0.0.1' : bind.replace(/^\[|\]$/g, '')
-  return { host, port: config.dashboard.port, ...(config.dashboard.authToken ? { token: config.dashboard.authToken } : {}) }
+  // On loopback the per-user local token (#976), unless requireAuth: true
+  // asks this machine for the dashboard token as well.
+  const local = isLocalBind(host) && config.dashboard.requireAuth !== true ? readLocalToken() : null
+  const token = local ?? config.dashboard.authToken
+  return { host, port: config.dashboard.port, ...(token ? { token } : {}) }
 }
 
 // node:http rather than fetch: setup persists HTTPS_PROXY, and a fetch that

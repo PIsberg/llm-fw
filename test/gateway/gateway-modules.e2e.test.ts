@@ -9,6 +9,7 @@ import { createDashboardServer } from '../../src/dashboard/server.js'
 import { ModuleManager } from '../../src/modules/registry.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH, LOCAL_TOKEN } from '../dashboard/localAuth.js'
 
 const TOKEN = 'gw-modules-test-token'
 const GATEWAY_PORT = 18205
@@ -33,6 +34,9 @@ function reqHttp(
         headers: {
           'content-type': 'application/json',
           ...(payload ? { 'content-length': String(Buffer.byteLength(payload)) } : {}),
+          // The local token (#976): Authorization for the dashboard, X-Llm-Fw-Key for the custody gateway.
+          ...LOCAL_AUTH,
+          'x-llm-fw-key': LOCAL_TOKEN,
           ...headers,
         },
       },
@@ -135,11 +139,11 @@ describe('Gateway & Dashboard Modules Live Session', { timeout: 30000 }, () => {
     eventBus = new EventBus(config.dashboard)
     moduleManager = new ModuleManager(config)
 
-    gateway = new GatewayServer(config, eventBus, undefined, undefined, moduleManager)
+    gateway = new GatewayServer(config, eventBus, undefined, undefined, moduleManager, undefined, undefined, LOCAL)
     await gateway.init()
     gateway.start()
 
-    dashboardServer = createDashboardServer(config, eventBus, undefined as any, undefined, undefined, moduleManager)
+    dashboardServer = createDashboardServer(config, eventBus, undefined as any, undefined, undefined, moduleManager, LOCAL)
     await new Promise<void>((resolve) => dashboardServer.listen(0, '127.0.0.1', () => resolve()))
     dashboardPort = (dashboardServer.address() as { port: number }).port
   })
@@ -429,6 +433,7 @@ def calculate(x):
           port: dashboardPort,
           method: 'GET',
           path: '/events',
+          headers: LOCAL_AUTH,
         },
         (res) => {
           let buffer = ''

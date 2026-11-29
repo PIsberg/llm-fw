@@ -8,6 +8,7 @@ import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { writeRuntimeState } from '../../src/cli/runtimeState.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 /**
  * #338: when the sinkhole is active every Node.js and native client on the
@@ -21,7 +22,7 @@ describe('GET /api/status', () => {
   let port = 0
 
   const get = (path: string): Promise<{ status: number; json: any }> => new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path }, res => {
+    http.get({ host: '127.0.0.1', port, path, headers: LOCAL_AUTH }, res => {
       let data = ''
       res.on('data', c => { data += c })
       res.on('end', () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(data) }))
@@ -33,7 +34,7 @@ describe('GET /api/status', () => {
     process.env.LLM_FW_DIR = tempDir
     const config = structuredClone(DEFAULT_CONFIG) as Config
     config.enforcement = 'observe'
-    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any)
+    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, undefined, LOCAL)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     port = (server.address() as { port: number }).port
   })

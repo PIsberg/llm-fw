@@ -11,6 +11,7 @@ import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { HeuristicScorer } from '../../src/detection/heuristic.js'
 import { detectIndirectInstruction } from '../../src/detection/indirectInstruction.js'
 import type { BlockEvent, Config } from '../../src/types.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 /**
  * #811: the false-positive triage step printed payload_preview, which starts
@@ -98,7 +99,7 @@ describe('GET /api/events/triage', () => {
   let blocked: BlockEvent
 
   const request = (method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> => new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path, method, headers: body ? { 'Content-Type': 'application/json' } : {} }, res => {
+    const req = http.request({ host: '127.0.0.1', port, path, method, headers: body ? { ...LOCAL_AUTH, 'Content-Type': 'application/json' } : LOCAL_AUTH }, res => {
       let data = ''
       res.on('data', c => { data += c })
       res.on('end', () => resolve({ status: res.statusCode ?? 0, text: data }))
@@ -115,7 +116,7 @@ describe('GET /api/events/triage', () => {
     const { id: _id, timestamp: _ts, ...rest } = INDIRECT
     blocked = bus.emit(rest)
     bus.emit({ ...rest, action: 'warned', suppressionKey: undefined })
-    server = createDashboardServer(config, bus, undefined as any, new SuppressionStore())
+    server = createDashboardServer(config, bus, undefined as any, new SuppressionStore(), undefined, undefined, LOCAL)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     port = (server.address() as { port: number }).port
   })

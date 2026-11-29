@@ -13,6 +13,7 @@
 import { chromium } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { DEFAULT_CONFIG } from '../src/config/config.js'
 import { EventBus } from '../src/dashboard/eventBus.js'
 import { Pipeline } from '../src/detection/pipeline.js'
@@ -32,7 +33,9 @@ const eventBus = new EventBus(config.dashboard)
 // Pipeline is only consulted by the dashboard's /api/test endpoint, which this
 // screenshot run never hits — so we deliberately skip the (slow) .init().
 const pipeline = new Pipeline(config, (p) => eventBus.emit(p))
-const server = createDashboardServer(config, eventBus, pipeline)
+// The page signs in with ?token=, as the link `llm-fw start` prints does (#976).
+const LOCAL_TOKEN = randomBytes(24).toString('hex')
+const server = createDashboardServer(config, eventBus, pipeline, undefined, undefined, undefined, { localToken: LOCAL_TOKEN })
 
 const base = { similarity: 0, target: 'api.anthropic.com', method: 'POST', path: '/v1/messages' }
 
@@ -78,7 +81,7 @@ async function main(): Promise<void> {
 
   const browser = await chromium.launch()
   const page = await browser.newPage({ viewport: { width: 1360, height: 760 }, deviceScaleFactor: 2 })
-  await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`http://127.0.0.1:${PORT}/?token=${LOCAL_TOKEN}`, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.event-row', { timeout: 10_000 })
   // Let the stat counters and chips settle.
   await page.waitForFunction(() => document.querySelectorAll('.event-row').length >= 6, { timeout: 10_000 })

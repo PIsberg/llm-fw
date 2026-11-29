@@ -9,6 +9,7 @@ import { ProxyServer } from '../../src/proxy/proxy.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { CertFactory } from '../../src/proxy/certs.js'
+import { LOCAL, LOCAL_AUTH } from '../dashboard/localAuth.js'
 
 // ---------------------------------------------------------------------------
 // Helper: send CONNECT and return the CONNECT-level HTTP status + body
@@ -62,7 +63,7 @@ async function sendConnect(
 // ---------------------------------------------------------------------------
 async function queryDashboard(port: number, path: string): Promise<any> {
   return new Promise((resolve, reject) => {
-    http.get(`http://127.0.0.1:${port}${path}`, (res) => {
+    http.get(`http://127.0.0.1:${port}${path}`, { headers: LOCAL_AUTH }, (res) => {
       let data = ''
       res.on('data', (c) => { data += c })
       res.on('end', () => { try { resolve(JSON.parse(data)) } catch { resolve(data) } })
@@ -120,7 +121,7 @@ describe('URL Filter E2E', { timeout: 15000 }, () => {
 
     // Dashboard needed for event log assertions
     const { createDashboardServer } = await import('../../src/dashboard/server.js')
-    dashboardServer = createDashboardServer(config, eventBus, (proxy as any).pipeline)
+    dashboardServer = createDashboardServer(config, eventBus, (proxy as any).pipeline, undefined, undefined, undefined, LOCAL)
     await new Promise<void>(resolve => dashboardServer.listen(DASHBOARD_PORT, '127.0.0.1', () => resolve()))
   })
 

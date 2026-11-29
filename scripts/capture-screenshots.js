@@ -1,5 +1,7 @@
 // Capture dashboard screenshots for README using Playwright
 import { chromium } from '@playwright/test';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +9,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(__dirname, '..', 'docs', 'images');
 
 const DASH_URL = 'http://localhost:7731';
+// The running llm-fw's per-user token (#976): opening the page with ?token=
+// signs this page in (it keeps the token in sessionStorage).
+const LOCAL_TOKEN = fs.readFileSync(path.join(process.env.LLM_FW_DIR || path.join(os.homedir(), '.llm-fw'), 'local-token'), 'utf8').trim();
 
 async function seed() {
   // Fire varied attack prompts through the proxy to populate events
@@ -45,7 +50,7 @@ async function seed() {
   const page = await ctx.newPage();
 
   // 1. Dashboard – Events tab with populated events
-  await page.goto(DASH_URL);
+  await page.goto(`${DASH_URL}/?token=${LOCAL_TOKEN}`);
   await page.waitForLoadState('domcontentloaded');
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(OUT, 'ss-01-dashboard-events.png'), fullPage: false });

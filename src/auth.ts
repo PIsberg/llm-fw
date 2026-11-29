@@ -128,6 +128,13 @@ export interface AuthPolicy {
   exemptLoopback: boolean;
   /** `requireAuth: false` set explicitly: every caller is admitted. */
   open: boolean;
+  /**
+   * What a loopback caller presents to be trusted (#976): the per-user local
+   * token, or '' when loopback is trusted without one (the forward proxy, a
+   * gateway that holds no provider key). Loopback carries no user identity,
+   * so without it every account on the machine is the operator.
+   */
+  localToken: string;
 }
 
 /**
@@ -145,17 +152,21 @@ export function resolveAuthPolicy(opts: {
   requireAuth?: boolean | undefined;
   authToken?: string | undefined;
   bindHost?: string | undefined;
+  /** The token a loopback caller must present; unset or '' trusts loopback without one. */
+  localToken?: string | undefined;
 }): AuthPolicy {
   const inferred = !isLocalBind(opts.bindHost);
   const required = opts.requireAuth ?? inferred;
   const configured = opts.authToken ?? '';
-  if (!required) return { required: false, token: configured, generated: false, exemptLoopback: true, open: opts.requireAuth === false };
+  const localToken = opts.localToken ?? '';
+  if (!required) return { required: false, token: configured, generated: false, exemptLoopback: true, open: opts.requireAuth === false, localToken };
   return {
     required: true,
     token: configured || generateToken(),
     generated: configured === '',
     exemptLoopback: opts.requireAuth === undefined,
     open: false,
+    localToken,
   };
 }
 
@@ -172,6 +183,7 @@ export function authorizeClient(
   hostHeader?: string,
 ): boolean {
   if (policy.open) return true;
-  if (policy.exemptLoopback && isLoopbackHostHeader(hostHeader) && (!policy.required || isLoopbackAddr(remoteAddress))) return true;
+  if (policy.exemptLoopback && isLoopbackHostHeader(hostHeader) && (!policy.required || isLoopbackAddr(remoteAddress))
+    && (policy.localToken === '' || tokenMatches(presented, policy.localToken))) return true;
   return policy.token !== '' && tokenMatches(presented, policy.token);
 }

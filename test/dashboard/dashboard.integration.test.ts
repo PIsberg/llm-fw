@@ -49,6 +49,7 @@ import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { Pipeline } from '../../src/detection/pipeline.js'
 import { SuppressionStore, suppressionLines } from '../../src/detection/suppressions.js'
+import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 // ---------------------------------------------------------------------------
 // Helper
@@ -68,8 +69,8 @@ async function req(
       path,
       method,
       headers: body
-        ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
-        : {},
+        ? { ...LOCAL_AUTH, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+        : LOCAL_AUTH,
     }
     const request = http.request(options, (res) => {
       let data = ''
@@ -104,7 +105,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     pipeline = new Pipeline(DEFAULT_CONFIG)
     await pipeline.init()
     suppressions = new SuppressionStore()
-    server = createDashboardServer(DEFAULT_CONFIG, eventBus, pipeline, suppressions)
+    server = createDashboardServer(DEFAULT_CONFIG, eventBus, pipeline, suppressions, undefined, undefined, LOCAL)
 
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => resolve())
@@ -355,7 +356,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
 
     const result = await new Promise<{ status: number; contentType: string }>((resolve, reject) => {
       const request = http.request(
-        { hostname: '127.0.0.1', port: addr.port, path: '/events', method: 'GET' },
+        { hostname: '127.0.0.1', port: addr.port, path: '/events', method: 'GET', headers: LOCAL_AUTH },
         (res) => {
           const status = res.statusCode ?? 0
           const contentType = res.headers['content-type'] ?? ''
@@ -423,7 +424,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     const addr = server.address() as { port: number }
     return new Promise((resolve, reject) => {
       const request = http.request(
-        { hostname: '127.0.0.1', port: addr.port, path, method: 'DELETE', headers: { 'Content-Type': 'application/json' } },
+        { hostname: '127.0.0.1', port: addr.port, path, method: 'DELETE', headers: { ...LOCAL_AUTH, 'Content-Type': 'application/json' } },
         (res) => {
           let data = ''
           res.setEncoding('utf8')
@@ -821,7 +822,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     const addr = server.address() as { port: number }
     return new Promise((resolve, reject) => {
       const request = http.request(
-        { hostname: '127.0.0.1', port: addr.port, path, method: 'POST', headers: { 'Content-Length': Buffer.byteLength(body), ...headers } },
+        { hostname: '127.0.0.1', port: addr.port, path, method: 'POST', headers: { ...LOCAL_AUTH, 'Content-Length': Buffer.byteLength(body), ...headers } },
         (res) => { res.resume(); res.on('end', () => resolve({ status: res.statusCode ?? 0 })) },
       )
       request.on('error', reject)
@@ -867,7 +868,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     const body = '{}'
     return new Promise((resolve, reject) => {
       const request = http.request(
-        { hostname: '127.0.0.1', port: addr.port, path, method, headers: { 'Content-Length': Buffer.byteLength(body), ...headers } },
+        { hostname: '127.0.0.1', port: addr.port, path, method, headers: { ...LOCAL_AUTH, 'Content-Length': Buffer.byteLength(body), ...headers } },
         (res) => { res.resume(); res.on('end', () => resolve({ status: res.statusCode ?? 0 })) },
       )
       request.on('error', reject)
@@ -936,7 +937,7 @@ describe('event export from the audit log (#862)', () => {
     fs.writeFileSync(`${file}.1`, [ev('a', 'mcp', '2026-11-01 08:00:00Z'), ev('b', 'dlp', '2026-11-01 09:00:00Z')].join('\n') + '\n')
     fs.writeFileSync(file, [ev('c', 'mcp', '2026-11-02 08:00:00Z'), '{"torn', ev('d', 'mcp', '2026-11-03 08:00:00Z')].join('\n') + '\n')
     const config = { ...DEFAULT_CONFIG, audit: { ...DEFAULT_CONFIG.audit, enabled: true, file } }
-    server = createDashboardServer(config as never, new EventBus(DEFAULT_CONFIG.dashboard), new Pipeline(DEFAULT_CONFIG), new SuppressionStore())
+    server = createDashboardServer(config as never, new EventBus(DEFAULT_CONFIG.dashboard), new Pipeline(DEFAULT_CONFIG), new SuppressionStore(), undefined, undefined, LOCAL)
     await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', () => resolve()) })
   })
 
@@ -949,7 +950,7 @@ describe('event export from the audit log (#862)', () => {
   function get(path: string): Promise<{ status: number; headers: http.IncomingHttpHeaders; trailers: NodeJS.Dict<string>; body: string }> {
     const addr = server.address() as { port: number }
     return new Promise((resolve, reject) => {
-      http.get({ hostname: '127.0.0.1', port: addr.port, path }, (res) => {
+      http.get({ hostname: '127.0.0.1', port: addr.port, path, headers: LOCAL_AUTH }, (res) => {
         let body = ''
         res.setEncoding('utf8')
         res.on('data', (c) => { body += c })

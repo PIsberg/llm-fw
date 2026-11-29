@@ -17,10 +17,26 @@ then standalone.
 
 ## Auth is inferred from the bind address
 
-`resolveAuthPolicy` in `src/auth.ts`: bound to loopback, no token required;
+`resolveAuthPolicy` in `src/auth.ts`: bound to loopback, no shared token required;
 bound anywhere else, a token is required and generated if not configured. An
 explicit `requireAuth: false` disables it even on a wildcard bind, which is the
 one way to produce an open relay.
+
+Loopback trust is not anonymous on the dashboard, nor on a gateway that holds
+a provider key (#976): the caller presents the per-user local token
+(`src/localToken.ts`, `<LLM_FW_DIR>/local-token`, `AuthPolicy.localToken`),
+since loopback carries no user identity and every account on the machine was
+the operator. `start` passes it to both. A caller that passes none gets a
+random one, so forgetting it locks loopback out rather than opening it; never
+make the absent token mean "trust loopback". The forward proxy keeps
+token-free loopback. The page trades the token for a session (`POST /api/session`,
+never minted from another session) and keeps only that in `sessionStorage`,
+sent as a header (`?token=` on the event streams). Never put either in a
+cookie: cookies ignore ports, so it would reach every listener on the host,
+another account's included (the first cut of #976 did). Never keep the token
+itself in page script: it also opens a custody gateway. Pinned by `test/dashboard/local-token.test.ts` and
+`test/gateway/gateway-local-token.e2e.test.ts`; a dashboard test that is
+about something else sends `LOCAL_AUTH` from `test/dashboard/localAuth.ts`.
 
 Rules that must not regress:
 

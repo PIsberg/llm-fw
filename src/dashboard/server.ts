@@ -19,7 +19,7 @@ import { checkSameOrigin, DASHBOARD_BODY_LIMIT, persistOrRefuse, PLAYGROUND_BODY
 import { McpScanner } from '../detection/mcp/scanner.js'
 import { CommandScanner } from '../detection/mcp/commands.js'
 import { TRANSLATE_LANGUAGES, translateText } from './translate.js'
-import { credentialFromAuthHeader, isLoopbackAddr as isLoopback, isLoopbackHostHeader, resolveAuthPolicy, tokenMatches as matchesToken } from '../auth.js'
+import { credentialFromAuthHeader, generateToken, isLoopbackAddr as isLoopback, isLoopbackHostHeader, resolveAuthPolicy, tokenMatches as matchesToken } from '../auth.js'
 import { ModuleManager, TOKEN_ECONOMY_ID } from '../modules/registry.js'
 import { PromptMonitorModule } from '../modules/builtin/promptMonitor.js'
 import { readRuntimeState } from '../cli/runtimeState.js'
@@ -36,15 +36,38 @@ const PACKAGE_VERSION = ((): string => {
 })()
 
 // ── Dashboard authentication ──────────────────────────────────────────────────
-// The dashboard exposes captured payloads and (now) defense toggles, so it must
-// not be open when reachable from the network. Policy: the operator on the SAME
-// machine (loopback) always has access with zero config; any NON-loopback client
-// must present the shared token. Bootstrap endpoints that serve the public CA are
-// always open (a client needs the CA before it can trust anything).
+// The dashboard exposes captured payloads and defense toggles. A caller on this
+// machine (loopback, with a Host that names loopback) presents the per-user
+// local token (#976): loopback carries no user identity, so trusting it bare
+// served every account on the machine. Any other caller presents the shared
+// token. Bootstrap endpoints that serve the public CA are always open (a client
+// needs the CA before it can trust anything).
 const AUTH_EXEMPT_PATHS = new Set(['/ca.crt', '/ca.pem', '/crl'])
 
 // Methods that read only. Every other one passes the CSRF guard first.
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/** The refusal. It names llm-fw: `start` asks the port who owns it (portOwner.ts) and reads this body. */
+const UNAUTHORIZED_BODY = JSON.stringify({
+  error: 'authentication required',
+  detail: 'llm-fw dashboard: on this machine, present the token in the local-token file of the llm-fw directory (Authorization: Bearer <token>, or open /?token=<token> in a browser); from elsewhere, the dashboard token.',
+})
+
+// The page itself is the same for everyone and holds no data: every event,
+// setting and payload comes through the API behind the gate. It is served
+// without a token so a browser can open it and sign in (#976): the page keeps
+// the token in sessionStorage, scoped to this origin, and sends it on each
+// call. A session cookie would have gone to every port on this host.
+const isPage = (method: string | undefined, path: string): boolean => (method === 'GET' || method === 'HEAD') && path === '/'
+
+// What the page holds instead of the token (#976): POST /api/session trades the
+// local or dashboard token for a random session, so script on the page (an XSS,
+// #978) can read only that, never the long-lived token that also opens a
+// custody gateway. Sessions live in memory, so a restart ends them; each lasts
+// SESSION_TTL_MS, a session cannot mint another, and one minted from the local
+// token counts only where the local token would.
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+const MAX_SESSIONS = 64
 
 // Credential primitives live in src/auth.ts so the dashboard, the forward
 // proxy and the gateway share one implementation. Re-exported here because
@@ -64,7 +87,13 @@ export function presentedToken(req: http.IncomingMessage, url: URL): string {
   return credentialFromAuthHeader(req.headers.authorization) || (url.searchParams.get('token') ?? '')
 }
 
-export function createDashboardServer(config: Config, eventBus: EventBus, pipeline: Pipeline, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager): http.Server {
+/**
+ * `opts.localToken` is the per-user token a loopback caller presents
+ * (src/localToken.ts). Without one, a random token nobody knows is used, so a
+ * caller that forgets to pass it gets a dashboard that trusts no loopback
+ * caller, never one that trusts all of them.
+ */
+export function createDashboardServer(config: Config, eventBus: EventBus, pipeline: Pipeline, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, opts: { localToken?: string } = {}): http.Server {
   const modManager = moduleManager ?? new ModuleManager(config)
   // Defaults to a private store (behaviorally an always-empty suppression
   // list) when the caller doesn't share one — e.g. tests that construct the
@@ -86,7 +115,8 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
   // caller, and unset requires it only off-host. Loopback trust still needs a
   // Host that names loopback: a page that rebinds its own domain to 127.0.0.1
   // arrives from loopback too (GHSA-c725-vwcm-h8rr).
-  const policy = resolveAuthPolicy({ requireAuth: config.dashboard.requireAuth, authToken: config.dashboard.authToken, bindHost: config.dashboard.bindHost })
+  // A loopback caller presents the local token as well (#976).
+  const policy = resolveAuthPolicy({ requireAuth: config.dashboard.requireAuth, authToken: config.dashboard.authToken, bindHost: config.dashboard.bindHost, localToken: opts.localToken || generateToken() })
   if (policy.open) {
     log.warn('dashboard authentication is OFF (dashboard.requireAuth=false): every caller that can reach it reads captured payloads and changes settings.')
   } else if (policy.required) {
@@ -97,13 +127,28 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
     }
   }
 
-  // Loopback is exempt only for a caller that is on loopback AND names it in
-  // Host, whatever the bind: the dashboard always checked both, where the
-  // shared authorizeClient trusts the bind for a listener that needs no token.
+  // The local token counts only for a caller that is on loopback AND names it
+  // in Host, whatever the bind: a page that rebinds its domain to 127.0.0.1
+  // arrives from loopback too (GHSA-c725-vwcm-h8rr).
+  const fromThisMachine = (req: http.IncomingMessage): boolean =>
+    policy.exemptLoopback && isLoopback(req.socket.remoteAddress) && isLoopbackHostHeader(req.headers.host)
+  const acceptsToken = (req: http.IncomingMessage, presented: string): boolean =>
+    (fromThisMachine(req) && matchesToken(presented, policy.localToken))
+    || (policy.token !== '' && matchesToken(presented, policy.token))
+  const sessions = new Map<string, { local: boolean; expires: number }>()
+  const sessionFor = (req: http.IncomingMessage, presented: string): boolean => {
+    if (!presented) return false
+    const now = Date.now()
+    for (const [id, s] of sessions) {
+      if (s.expires <= now) { sessions.delete(id); continue }
+      if (matchesToken(presented, id)) return !s.local || fromThisMachine(req)
+    }
+    return false
+  }
   const isAuthorized = (req: http.IncomingMessage, url: URL, path: string): boolean => {
-    if (AUTH_EXEMPT_PATHS.has(path) || policy.open) return true
-    if (policy.exemptLoopback && isLoopback(req.socket.remoteAddress) && isLoopbackHostHeader(req.headers.host)) return true
-    return policy.token !== '' && matchesToken(presentedToken(req, url), policy.token)
+    if (AUTH_EXEMPT_PATHS.has(path) || isPage(req.method, path) || policy.open) return true
+    const presented = presentedToken(req, url)
+    return acceptsToken(req, presented) || sessionFor(req, presented)
   }
 
   // Built from the URL filter as it is when the playground asks, not as it was
@@ -128,11 +173,14 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
     // Auth gate — loopback bypasses; non-loopback needs the token. 401 with a
     // Basic challenge so a remote browser is prompted natively.
     if (!isAuthorized(req, url, path)) {
+      // The page asks for the token itself (X-Llm-Fw-Page); a Basic challenge
+      // would put the browser's own dialog on top of it. Any other client is
+      // challenged, so curl -u and a browser opening an API URL still work.
       res.writeHead(401, {
         'Content-Type': 'application/json',
-        'WWW-Authenticate': 'Basic realm="llm-fw dashboard", charset="UTF-8"',
+        ...(req.headers['x-llm-fw-page'] ? {} : { 'WWW-Authenticate': 'Basic realm="llm-fw dashboard", charset="UTF-8"' }),
       })
-      res.end(JSON.stringify({ error: 'authentication required' }))
+      res.end(UNAUTHORIZED_BODY)
       return
     }
 
@@ -186,6 +234,25 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
 
     if (req.method === 'GET' && path === '/events') {
       eventBus.subscribe(res)
+      return
+    }
+
+    // The page trades the token for a session (see SESSION_TTL_MS). Only the
+    // token itself mints one: a session presented here is refused, so a stolen
+    // one cannot be renewed past its expiry.
+    if (req.method === 'POST' && path === '/api/session') {
+      const presented = presentedToken(req, url)
+      const local = fromThisMachine(req) && matchesToken(presented, policy.localToken)
+      if (!local && !(policy.token !== '' && matchesToken(presented, policy.token))) {
+        res.writeHead(403, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'a session is minted from the token, not from another session' }))
+        return
+      }
+      const id = generateToken()
+      sessions.set(id, { local, expires: Date.now() + SESSION_TTL_MS })
+      if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string)
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify({ session: id, expiresInMs: SESSION_TTL_MS }))
       return
     }
 

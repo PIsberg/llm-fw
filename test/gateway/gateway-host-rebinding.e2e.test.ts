@@ -7,6 +7,7 @@ import { GatewayServer } from '../../src/gateway/gateway.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import type { Config } from '../../src/types.js'
+import { LOCAL, LOCAL_TOKEN } from '../dashboard/localAuth.js'
 
 // GHSA-c725-vwcm-h8rr. A gateway bound to loopback asks no client for a token,
 // and with key custody it adds the operator's provider key itself. A web page
@@ -57,7 +58,7 @@ describe('gateway: loopback trust needs a loopback Host', { timeout: 30000 }, ()
         },
       },
     }
-    gateway = new GatewayServer(config, new EventBus(config.dashboard))
+    gateway = new GatewayServer(config, new EventBus(config.dashboard), undefined, undefined, undefined, undefined, undefined, LOCAL)
     await gateway.init()
     gateway.start()
   })
@@ -68,11 +69,18 @@ describe('gateway: loopback trust needs a loopback Host', { timeout: 30000 }, ()
     if (tempDir && fs.existsSync(tempDir)) fs.rmSync(tempDir, { recursive: true, force: true })
   })
 
-  it('serves a loopback caller that names loopback, with no token', async () => {
+  it('serves a loopback caller that names loopback and presents the local token (#976)', async () => {
     calls = 0
-    expect(await post(`127.0.0.1:${PORT}`)).toBe(200)
-    expect(await post(`localhost:${PORT}`)).toBe(200)
+    const local = { 'x-llm-fw-key': LOCAL_TOKEN }
+    expect(await post(`127.0.0.1:${PORT}`, local)).toBe(200)
+    expect(await post(`localhost:${PORT}`, local)).toBe(200)
     expect(calls).toBe(2)
+  })
+
+  it('refuses a rebound request that presents the local token: it counts on loopback only', async () => {
+    calls = 0
+    expect(await post(`evil.example:${PORT}`, { 'x-llm-fw-key': LOCAL_TOKEN })).toBe(401)
+    expect(calls).toBe(0)
   })
 
   it('refuses a rebound request and never reaches the provider', async () => {

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { platform } from 'node:os';
 import { loadConfig } from '../config/config.js';
 import { getLlmFwDir } from '../config/paths.js';
+import { readLocalToken } from '../localToken.js';
 import { enforcementLine, readRuntimeState } from './runtimeState.js';
 
 export async function run(): Promise<void> {
@@ -66,4 +67,8 @@ async function reportStatus(): Promise<void> {
   if (state) console.log(`  Gateway:     ${state.gatewayUrl ?? 'off'}`);
   const dashUrl = state?.dashboardUrl ?? `http://127.0.0.1:${config.dashboard.port}`;
   console.log(`  Dashboard:   ${dashUrl}`);
+  // The link that signs a browser on this machine in (#976). status is run by
+  // a person at a terminal, so the token may go on it.
+  const localToken = readLocalToken();
+  if (localToken) console.log(`  Sign in:     http://127.0.0.1:${config.dashboard.port}/?token=${localToken}`);
 }
