@@ -33,6 +33,8 @@
 <text x="102" y="185" font-size="9" fill="#e65100" text-anchor="middle" font-family="sans-serif">llm-fw + classifier, uncorroborated</text>
 <circle cx="249" cy="102" r="5" fill="#1565c0" stroke="#fff" stroke-width="1.5" />
 <text x="249" y="118" font-size="9" fill="#1565c0" text-anchor="middle" font-family="sans-serif">protectai/deberta-v3-base-prompt-injection-v2 @0.5</text>
+<circle cx="60" cy="280.25" r="5" fill="#1565c0" stroke="#fff" stroke-width="1.5" />
+<text x="60" y="270.25" font-size="9" fill="#1565c0" text-anchor="middle" font-family="sans-serif">llama-guard-3 (ollama:llama-guard3)</text>
 <circle cx="60" cy="408" r="4" fill="#1565c0" />
 <text x="68" y="411" font-size="9" fill="#212121" font-family="sans-serif">competitor</text>
 <circle cx="150" cy="408" r="4" fill="#e65100" />

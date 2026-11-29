@@ -732,8 +732,10 @@ deepset's labels are imperfect, InjecAgent's benign side is 17 synthetic rows,
 and the harmful-content sets measure a threat model this product treats as
 secondary. A "state of the art" claim additionally needs a head-to-head against
 other guardrails (Llama Guard / Prompt Guard, Lakera, protectai-standalone) on
-these same sets — that comparison is Phase 2 of
-[PLAN-future](plans/PLAN-future.md). The takeaway that *is* solid: **across
+these same sets. That comparison is
+[BENCHMARK-COMPETITORS.md](BENCHMARK-COMPETITORS.md); Llama Guard 3 and
+protectai have run there, Prompt Guard and Lakera have not (they need
+credentials). The takeaway that *is* solid: **across
 four independent injection datasets, the trained classifier lifts recall
 substantially — to 100% on real instruction-override attacks and 85% on the
 largest clean split — while keeping false positives at 0.7% on representative

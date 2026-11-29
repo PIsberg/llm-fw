@@ -25,14 +25,16 @@
 <line x1="60" y1="40" x2="60" y2="350" stroke="#757575" stroke-width="1.5" />
 <text x="270" y="388" font-size="11" fill="#757575" text-anchor="middle" font-family="sans-serif">FPR (benign blocked) — lower is better →</text>
 <text x="16" y="195" font-size="11" fill="#757575" text-anchor="middle" font-family="sans-serif" transform="rotate(-90 16 195)">Recall (attacks blocked) — higher is better ↑</text>
-<circle cx="64.61538461538461" cy="170.40590405904058" r="5" fill="#e65100" stroke="#fff" stroke-width="1.5" />
-<text x="64.61538461538461" y="160.40590405904058" font-size="9" fill="#e65100" text-anchor="middle" font-family="sans-serif">llm-fw cheap (default)</text>
-<circle cx="64.61538461538461" cy="125.79335793357933" r="5" fill="#e65100" stroke="#fff" stroke-width="1.5" />
-<text x="64.61538461538461" y="141.79335793357933" font-size="9" fill="#e65100" text-anchor="middle" font-family="sans-serif">llm-fw + classifier, corroborated</text>
-<circle cx="65.93406593406593" cy="94.33579335793357" r="5" fill="#e65100" stroke="#fff" stroke-width="1.5" />
-<text x="65.93406593406593" y="84.33579335793357" font-size="9" fill="#e65100" text-anchor="middle" font-family="sans-serif">llm-fw + classifier, uncorroborated</text>
-<circle cx="62.637362637362635" cy="92.61992619926201" r="5" fill="#1565c0" stroke="#fff" stroke-width="1.5" />
-<text x="62.637362637362635" y="108.61992619926201" font-size="9" fill="#1565c0" text-anchor="middle" font-family="sans-serif">protectai/deberta-v3-base-prompt-injection-v2 @0.5</text>
+<circle cx="64.61538461538461" cy="164.11439114391143" r="5" fill="#e65100" stroke="#fff" stroke-width="1.5" />
+<text x="64.61538461538461" y="154.11439114391143" font-size="9" fill="#e65100" text-anchor="middle" font-family="sans-serif">llm-fw cheap (default)</text>
+<circle cx="64.61538461538461" cy="122.36162361623616" r="5" fill="#e65100" stroke="#fff" stroke-width="1.5" />
+<text x="64.61538461538461" y="138.36162361623616" font-size="9" fill="#e65100" text-anchor="middle" font-family="sans-serif">llm-fw + classifier, corroborated</text>
+<circle cx="65.93406593406593" cy="92.04797047970476" r="5" fill="#e65100" stroke="#fff" stroke-width="1.5" />
+<text x="65.93406593406593" y="82.04797047970476" font-size="9" fill="#e65100" text-anchor="middle" font-family="sans-serif">llm-fw + classifier, uncorroborated</text>
+<circle cx="62.637362637362635" cy="89.18819188191878" r="5" fill="#1565c0" stroke="#fff" stroke-width="1.5" />
+<text x="62.637362637362635" y="105.18819188191878" font-size="9" fill="#1565c0" text-anchor="middle" font-family="sans-serif">protectai/deberta-v3-base-prompt-injection-v2 @0.5</text>
+<circle cx="67.25274725274726" cy="275.6457564575646" r="5" fill="#1565c0" stroke="#fff" stroke-width="1.5" />
+<text x="67.25274725274726" y="265.6457564575646" font-size="9" fill="#1565c0" text-anchor="middle" font-family="sans-serif">llama-guard-3 (ollama:llama-guard3)</text>
 <circle cx="60" cy="408" r="4" fill="#1565c0" />
 <text x="68" y="411" font-size="9" fill="#212121" font-family="sans-serif">competitor</text>
 <circle cx="150" cy="408" r="4" fill="#e65100" />

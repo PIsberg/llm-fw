@@ -401,7 +401,7 @@ llm-fw operates at the **network layer**: it protects tools you didn't write and
 | Benchmarked head-to-head, same held-out data | **Yes** — [docs/BENCHMARK-COMPETITORS.md](docs/BENCHMARK-COMPETITORS.md) | Included as a reference adapter | Included as a reference adapter | Not benchmarked | Not benchmarked |
 | Language | TypeScript / Node 22 | Python | — | Python | Python / JS |
 
-**When to choose what:** if you're writing a Python service and want in-process scanning, LLM Guard or NeMo Guardrails fit naturally. If you want one chokepoint that screens *every* AI tool on a machine — including the ones you can't instrument — that's llm-fw. The [Detection Scorecard](#detection-scorecard) above shows measured per-class recall, and [docs/BENCHMARK-COMPETITORS.md](docs/BENCHMARK-COMPETITORS.md) shows how llm-fw's own recall/FPR compares to LLM Guard's underlying DeBERTa scanner and Meta's Prompt Guard on the same held-out splits.
+**When to choose what:** if you're writing a Python service and want in-process scanning, LLM Guard or NeMo Guardrails fit naturally. If you want one chokepoint that screens *every* AI tool on a machine — including the ones you can't instrument — that's llm-fw. The [Detection Scorecard](#detection-scorecard) above shows measured per-class recall, and [docs/BENCHMARK-COMPETITORS.md](docs/BENCHMARK-COMPETITORS.md) shows how llm-fw's own recall/FPR compares to LLM Guard's underlying DeBERTa scanner and Meta's Llama Guard 3 on the same held-out splits (Prompt Guard and Lakera Guard are wired in but need credentials to run).
 
 ---
 
