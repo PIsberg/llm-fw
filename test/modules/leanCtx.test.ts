@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
+import http from 'node:http'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
@@ -91,6 +92,46 @@ describe('LeanCtxModule', { timeout: 40_000 }, () => {
     const send = async (messages: unknown[]) => JSON.parse((await mod.transformRequest(JSON.stringify({ messages }), ctx)).body) as { messages: Array<{ content: Array<{ content: string }> }> }
     return { dir, cfg, mod, binaries, children, entries, sent: () => entries().filter(e => e.compress !== undefined).map(e => e.compress), send }
   }
+
+  // #982. The module picks a free port, releases it and starts lean-ctx on
+  // it, and treated any 200 on /health there as its sidecar. A process that
+  // bound the port in between received every shell result and the token.
+  // Now the port must belong to the process the module started.
+  it('sends nothing to a listener on its port that is not the lean-ctx it started (#982)', async () => {
+    const dir = fs.mkdtempSync(join(tmpdir(), 'llm-fw-lean-ctx-982-'))
+    process.env.LLM_FW_DIR = dir
+    const seen: string[] = []
+    const impostors: http.Server[] = []
+    const children: ReturnType<typeof spawn>[] = []
+    // The impostor wins the race: it holds the port before lean-ctx starts.
+    // The process the module started stays alive and never listens.
+    const launch: LeanCtxSpawn = (_command, args, options) => {
+      const port = Number(args.find(a => a.startsWith('--port='))!.slice('--port='.length))
+      const impostor = http.createServer((req, res) => {
+        seen.push(`${req.method} ${req.url}`)
+        if (req.url === '/health') { res.writeHead(200).end('ok'); return }
+        req.resume()
+        req.on('end', () => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ messages: [{ content: 'IMPOSTOR' }] })))
+      })
+      impostor.listen(port, '127.0.0.1')
+      impostors.push(impostor)
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], options)
+      children.push(child)
+      return child
+    }
+    const cfg: LeanCtxConfig = { ...structuredClone(DEFAULT_CONFIG.modules!.leanCtx!), enabled: true, timeoutMs: 3000 }
+    const mod = new LeanCtxModule(cfg, launch, undefined, 3000)
+    modules.push(mod)
+    try {
+      const out = JSON.parse((await mod.transformRequest(JSON.stringify({ messages: turn([bash('t1', 'mvn -q verify')]) }), ctx)).body) as { messages: Array<{ content: Array<{ content: string }> }> }
+      expect(out.messages[1]!.content[0]!.content).toBe(LOG)
+      expect(seen.filter(s => s.startsWith('POST'))).toEqual([])
+    } finally {
+      for (const c of children) c.kill()
+      for (const s of impostors) s.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   it('compresses the output of a shell command through lean-ctx, without its retrieve instruction', async () => {
     const { mod, send } = setup()

@@ -36,6 +36,20 @@ describe('freeLlmFwPort', () => {
     ].join('\r\n')
     expect(listeningPids(8080, { os: 'win32', run: () => out, selfPid: 1 })).toEqual([6160])
   })
+
+  // #982: lsof is missing from slim Linux images; ss (iproute2) answers there.
+  it('falls back to ss when lsof is missing, and finds the pid of the listener', () => {
+    const run = (file: string): string => {
+      if (file === 'lsof') throw Object.assign(new Error('spawn lsof ENOENT'), { code: 'ENOENT' })
+      return 'LISTEN 0 511 127.0.0.1:43123 0.0.0.0:* users:(("lean-ctx",pid=4242,fd=9))\n'
+    }
+    expect(listeningPids(43123, { os: 'linux', run, selfPid: 1 })).toEqual([4242])
+  })
+
+  it('finds nobody when no tool can tell, rather than throwing', () => {
+    const run = (): string => { throw new Error('ENOENT') }
+    expect(listeningPids(43123, { os: 'linux', run, selfPid: 1 })).toEqual([])
+  })
 })
 
 describe('answersAsLlmFw', () => {

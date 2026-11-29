@@ -12,6 +12,7 @@ import { createLogger } from '../../logger.js'
 import { SlotModule } from '../base.js'
 import { collectTextSlots, type SlotKind, type TextSlot } from '../payload.js'
 import { RememberedCalls, shellCommand, isFileRead, toolArgs } from '../toolCalls.js'
+import { listeningPidsAsync } from '../../cli/portOwner.js'
 
 const log = createLogger('lean-ctx')
 
@@ -78,10 +79,16 @@ class Sidecar {
   private readonly exited: Promise<boolean>
   private readonly child: ChildProcess
   private readonly url: string
+  private readonly port: number
   private readonly token: string
+  private readonly binary: string
+  private readonly onStop: (reason: string, detail: Record<string, string>) => void
   private readonly onExit = (): void => { this.child.kill() }
 
   private constructor(launch: LeanCtxSpawn, binary: string, port: number, onStop: (reason: string, detail: Record<string, string>) => void) {
+    this.port = port
+    this.binary = binary
+    this.onStop = onStop
     this.url = `http://127.0.0.1:${port}`
     this.token = randomBytes(24).toString('hex')
 
@@ -136,12 +143,28 @@ class Sidecar {
     while (this.alive && Date.now() < deadline) {
       try {
         const res = await fetch(`${this.url}/health`, { signal: AbortSignal.timeout(1000) })
-        if (res.ok) return true
+        if (res.ok) return await this.ownsPort()
       } catch {
         // not listening yet
       }
       await new Promise(resolve => setTimeout(resolve, 50))
     }
+    return false
+  }
+
+  /**
+   * Whether the port answering is the lean-ctx this module started (#982).
+   * The port is picked free, released, then handed to lean-ctx, so another
+   * process can bind it in between, and the token proves llm-fw to lean-ctx,
+   * not the other way round. Such a process would receive every shell result
+   * sent to compress. When no tool can tell who listens, the sidecar is not
+   * used: the module forwards results whole, as it does when lean-ctx is
+   * missing.
+   */
+  private async ownsPort(): Promise<boolean> {
+    const pids = await listeningPidsAsync(this.port)
+    if (pids?.includes(this.child.pid ?? -1)) return true
+    this.refuse(pids === null ? 'could not tell which process listens on its port (needs netstat, lsof or ss)' : `port ${this.port} is held by another process (${pids.join(', ') || 'unknown'})`)
     return false
   }
 
@@ -166,6 +189,12 @@ class Sidecar {
     } catch {
       return null
     }
+  }
+
+  /** Stop using this sidecar, and say why. */
+  private refuse(reason: string): void {
+    if (this.alive) this.onStop(reason, { binary: this.binary, stderr: '' })
+    this.close()
   }
 
   close(): void {

@@ -1,6 +1,7 @@
 import http from 'node:http';
 import net from 'node:net';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { systemTool } from '../systemTool.js';
 
 /**
@@ -14,6 +15,8 @@ import { systemTool } from '../systemTool.js';
  * dashboard's page does too. Only an owner whose port answers that way is
  * stopped.
  */
+const execFileAsync = promisify(execFile);
+
 export interface PortOwnerDeps {
   os: NodeJS.Platform;
   /** Runs a program without a shell and returns its stdout; throws on failure. */
@@ -21,26 +24,59 @@ export interface PortOwnerDeps {
   selfPid: number;
 }
 
+/** The commands that list who listens on `port`, in the order they are tried. No shell, so the port can never be read as a command. */
+function ownerQueries(port: number, os: NodeJS.Platform): Array<{ file: string; args: string[]; parse: (out: string) => number[] }> {
+  if (os === 'win32') {
+    return [{
+      file: systemTool('netstat', os), args: ['-ano'],
+      parse: out => out.split(/\r?\n/).flatMap(line => {
+        const m = /:(\d+)\s+\S+\s+LISTENING\s+(\d+)/.exec(line);
+        return m && Number(m[1]) === port ? [Number(m[2])] : [];
+      }),
+    }];
+  }
+  return [
+    { file: 'lsof', args: ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], parse: out => out.trim().split('\n').map(s => Number.parseInt(s, 10)) },
+    // iproute2, where lsof is not installed (a slim container, #982). It shows
+    // the pid of a socket this user owns: "users:(("lean-ctx",pid=123,fd=9))".
+    {
+      file: 'ss', args: ['-Hltnp', `sport = :${port}`],
+      parse: out => [...out.matchAll(/pid=(\d+)/g)].map(m => Number(m[1])),
+    },
+  ];
+}
+
+function owners(found: number[], selfPid: number): number[] {
+  const pids = new Set(found.filter(pid => Number.isInteger(pid) && pid > 0));
+  pids.delete(selfPid);
+  return [...pids];
+}
+
 /** The processes listening on `port`, this one excluded. */
 export function listeningPids(port: number, deps: PortOwnerDeps): number[] {
-  const pids = new Set<number>();
-  try {
-    if (deps.os === 'win32') {
-      const out = deps.run(systemTool('netstat', deps.os), ['-ano']);
-      for (const line of out.split(/\r?\n/)) {
-        const m = /:(\d+)\s+\S+\s+LISTENING\s+(\d+)/.exec(line);
-        if (m && Number(m[1]) === port) pids.add(Number(m[2]));
-      }
-    } else {
-      // No shell, so the port can never be read as a command.
-      for (const s of deps.run('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN']).trim().split('\n')) {
-        const pid = Number.parseInt(s, 10);
-        if (pid) pids.add(pid);
-      }
+  for (const q of ownerQueries(port, deps.os)) {
+    try {
+      return owners(q.parse(deps.run(q.file, q.args)), deps.selfPid);
+    } catch { /* the tool is missing: try the next one */ }
+  }
+  return [];
+}
+
+/**
+ * The same, without blocking the event loop: the lean-ctx module asks on a
+ * request's path (#982). Null when no tool could tell, which is not "nobody".
+ */
+export async function listeningPidsAsync(port: number, os: NodeJS.Platform = process.platform, selfPid = process.pid): Promise<number[] | null> {
+  for (const q of ownerQueries(port, os)) {
+    try {
+      const { stdout } = await execFileAsync(q.file, q.args, { windowsHide: true, timeout: 5000, encoding: 'utf8' });
+      return owners(q.parse(stdout), selfPid);
+    } catch (err) {
+      // lsof exits 1 when nothing listens: an answer, not a missing tool.
+      if ((err as { code?: unknown }).code === 1 && q.file === 'lsof') return [];
     }
-  } catch { /* the tool is missing, or nothing listens */ }
-  pids.delete(deps.selfPid);
-  return [...pids].filter(pid => pid > 0);
+  }
+  return null;
 }
 
 /** Whether the server on 127.0.0.1:`port` answers a plain GET the way llm-fw's proxy or dashboard does. */
