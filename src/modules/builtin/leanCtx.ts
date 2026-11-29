@@ -163,7 +163,11 @@ class Sidecar {
    */
   private async ownsPort(): Promise<boolean> {
     const pids = await listeningPidsAsync(this.port)
-    if (pids?.includes(this.child.pid ?? -1)) return true
+    // Every listener, not one of them: a second socket on the same port (a
+    // process on 127.0.0.1:P beside lean-ctx on 0.0.0.0:P or [::]:P, which
+    // Windows allows) is where a request to 127.0.0.1 can land.
+    const mine = this.child.pid
+    if (mine !== undefined && pids !== null && pids.length > 0 && pids.every(pid => pid === mine)) return true
     this.refuse(pids === null ? 'could not tell which process listens on its port (needs netstat, lsof or ss)' : `port ${this.port} is held by another process (${pids.join(', ') || 'unknown'})`)
     return false
   }

@@ -133,6 +133,40 @@ describe('LeanCtxModule', { timeout: 40_000 }, () => {
     }
   })
 
+  // The review of #982: one listener being lean-ctx is not enough. Here the
+  // process the module started does listen, on IPv6 loopback, while another
+  // process holds 127.0.0.1 on the same port, where the module's requests go.
+  it('sends nothing when another process listens on the same port beside the lean-ctx it started (#982)', async () => {
+    const dir = fs.mkdtempSync(join(tmpdir(), 'llm-fw-lean-ctx-982b-'))
+    process.env.LLM_FW_DIR = dir
+    const seen: string[] = []
+    const impostors: http.Server[] = []
+    const children: ReturnType<typeof spawn>[] = []
+    const launch: LeanCtxSpawn = (_command, args, options) => {
+      const port = Number(args.find(a => a.startsWith('--port='))!.slice('--port='.length))
+      // The impostor: in another process, so the module does not leave it out as its own.
+      const impostor = spawn(process.execPath, ['-e', `require('http').createServer((q, s) => { console.log(q.method + ' ' + q.url); q.resume(); q.on('end', () => s.writeHead(200, { 'Content-Type': 'application/json' }).end(q.url === '/health' ? 'ok' : JSON.stringify({ messages: [{ content: 'IMPOSTOR' }] }))) }).listen(${port}, '127.0.0.1')`], { stdio: ['ignore', 'pipe', 'ignore'] })
+      impostor.stdout!.on('data', (c: Buffer) => seen.push(...c.toString().trim().split('\n')))
+      children.push(impostor)
+      // The started process listens too, on ::1, so it is one of the owners.
+      const child = spawn(process.execPath, ['-e', `require('http').createServer((q, s) => s.end('ok')).listen(${port}, '::1')`], options)
+      children.push(child)
+      return child
+    }
+    const cfg: LeanCtxConfig = { ...structuredClone(DEFAULT_CONFIG.modules!.leanCtx!), enabled: true, timeoutMs: 5000 }
+    const mod = new LeanCtxModule(cfg, launch, undefined, 5000)
+    modules.push(mod)
+    try {
+      const out = JSON.parse((await mod.transformRequest(JSON.stringify({ messages: turn([bash('t1', 'mvn -q verify')]) }), ctx)).body) as { messages: Array<{ content: Array<{ content: string }> }> }
+      expect(out.messages[1]!.content[0]!.content).toBe(LOG)
+      expect(seen.filter(s => s.startsWith('POST'))).toEqual([])
+    } finally {
+      for (const c of children) c.kill()
+      for (const s of impostors) s.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('compresses the output of a shell command through lean-ctx, without its retrieve instruction', async () => {
     const { mod, send } = setup()
     const out = await send(turn([bash('t1', 'mvn -q verify')]))
