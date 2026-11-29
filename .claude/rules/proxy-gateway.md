@@ -151,12 +151,18 @@ that needs a changelog entry, not a cleanup.
   since the gateway only sends to configured providers. Pinned by
   `test/gateway/gateway-dos-912.e2e.test.ts`.
 
-- **Response-side scanning is proxy-only, except the canary.** The gateway runs
-  the request-side pipeline and streams responses through untouched. The one
-  exception is `responseScan.canary` (#552): with it on, the gateway adds the
-  line, asks for `accept-encoding: identity`, and `guardCanary`
-  (`src/proxy/canary.ts`) cuts a stream or withholds a JSON body that repeats
-  it. Pinned by `test/gateway/gateway-canary.e2e.test.ts`. A response the module
+- **The response-side gates are shared** (`ResponseGuard`,
+  `src/proxy/responseGuard.ts`, #875): the MCP gate on a response, the exfil
+  scan, the tool-call argument scan and the harm scan, for both surfaces;
+  change them there. The gateway runs them on a JSON answer (buffered, so
+  block mode rewrites or withholds it) and an uncompressed SSE stream (MCP gate
+  live, held and cut at an exfil URL in block mode, audited at its end) via
+  `src/gateway/responseScan.ts`, asking for `accept-encoding: identity`
+  whenever a gate is on. It still pipes Bedrock event streams, Cohere line streams, untyped and compressed streams unread (#973); only the proxy
+  reads those. Pinned by `test/gateway/gateway-response-scan-875.e2e.test.ts`.
+  The canary (`responseScan.canary`, #552) is `guardCanary`
+  (`src/proxy/canary.ts`) on the gateway: it cuts a stream or withholds a JSON
+  body that repeats it. Pinned by `test/gateway/gateway-canary.e2e.test.ts`. A response the module
   pipeline answers from its cache must still pass the proxy's response-side
   gates: route it through `replayStoredResponse`, never write it straight to
   the client. Pinned by Cases 9 and 10 in `test/proxy/proxy.e2e.test.ts`.

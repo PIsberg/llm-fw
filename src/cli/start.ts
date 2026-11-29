@@ -484,8 +484,8 @@ export async function run(args: string[] = []): Promise<void> {
       console.log('  Serving plain HTTP. Terminate TLS at a load balancer/ingress, or set');
       console.log('  LLM_FW_GATEWAY_TLS_CERT / LLM_FW_GATEWAY_TLS_KEY to serve HTTPS directly.');
     }
-    console.log('  Response-side scans (exfil/harm/tool-use) are proxy-only; the gateway');
-    console.log('  runs the full request-side pipeline and streams responses through.');
+    console.log('  Response-side scans (exfil/MCP/harm/tool-use) read JSON and SSE answers;');
+    console.log('  Bedrock event streams, Cohere line streams and compressed streams pass unread.');
   }
 
   if (config.enforcement === 'observe') {

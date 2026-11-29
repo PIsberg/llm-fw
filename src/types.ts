@@ -401,7 +401,7 @@ export interface ResponseScanConfig {
   // repeats it is the model reciting its system prompt. 'block' cuts a
   // streamed response before the event that completes the token and withholds
   // a buffered one (502); 'audit' only reports. Off by default: it changes
-  // what the model reads. Proxy only, like the rest of responseScan. Also
+  // what the model reads. Proxy and gateway, like the rest of responseScan. Also
   // LLM_FW_RESPONSE_CANARY_ENABLED / LLM_FW_RESPONSE_CANARY_MODE.
   canary?: { enabled: boolean; mode: 'audit' | 'block' };
 }

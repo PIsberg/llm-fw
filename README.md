@@ -315,7 +315,7 @@ to install, not in how the detection pipeline works.
 | --- | --- | --- | --- | --- |
 | **Forward proxy** (default) | Sets `HTTPS_PROXY` | Yes | No | Yes |
 | **Sinkhole** | Nothing — traffic is redirected at the OS level | Yes | No | Yes |
-| **Gateway** | Points its SDK `base_url` at the firewall | No | Yes | Not yet |
+| **Gateway** | Points its SDK `base_url` at the firewall | No | Yes | JSON and SSE answers; not Bedrock or Cohere streams (#973) |
 
 All three run from the same process. `llm-fw start` always starts the forward
 proxy and the dashboard; `--gateway` adds the gateway listener alongside them.

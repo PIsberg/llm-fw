@@ -78,9 +78,12 @@ way to build an open relay, and is the operator's decision.
   then the scan (`src/gateway/gateway.ts`). Key custody replaces every client
   credential header and strips credential query parameters. Loopback trust
   needs a loopback `Host` header, so a rebound browser page is not loopback
-  (`isLoopbackHostHeader`, `src/auth.ts`). Response-side scanning is
-  proxy-only, except the opt-in system-prompt canary, which the gateway also
-  watches for (#552).
+  (`isLoopbackHostHeader`, `src/auth.ts`). The response-side
+  gates (MCP tool-call gate, exfil, tool-call arguments, harm) run on the
+  gateway's JSON answers and uncompressed SSE streams too (#875); Bedrock
+  event streams, Cohere line streams and untyped or compressed streams pass
+  through it unread (#973). The opt-in system-prompt canary runs on both
+  (#552).
 
 ### Dashboard (`dashboard.port`, default 7731)
 

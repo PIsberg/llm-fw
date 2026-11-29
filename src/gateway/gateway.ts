@@ -20,7 +20,7 @@ import { isObserving } from '../config/config.js';
 import { isAuthPath } from '../detection/urlHeuristic.js';
 import { createLogger, withRequestId, urlForLog, parseTraceparent } from '../logger.js';
 import { ModuleManager } from '../modules/registry.js';
-import { tapResponse, writeCapturedResponse } from '../modules/responseTap.js';
+import { tapResponse } from '../modules/responseTap.js';
 import { stripUsageChunk } from '../modules/sseUsageStrip.js';
 import type { GatewayModuleContext } from '../modules/types.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -37,6 +37,9 @@ import { McpScanner } from '../detection/mcp/scanner.js';
 import { checkMcpRequest } from '../detection/mcp/requestCheck.js';
 import { UrlClassifier } from '../detection/urlHeuristic.js';
 import { SessionCostGates, type SessionGates } from '../detection/dos/sessionGates.js';
+import { OutputModerationClassifier } from '../detection/outputClassifier.js';
+import { ResponseGuard, type ResponseScope } from '../proxy/responseGuard.js';
+import { inspectUpstreamResponse, type GatewayResponseInspection } from './responseScan.js';
 
 const log = createLogger('gateway');
 
@@ -54,10 +57,11 @@ const log = createLogger('gateway');
  * never see the provider credential at all.
  *
  * SCOPE OF THIS IMPLEMENTATION: request-side detection (DLP + the full
- * injection pipeline) runs exactly as it does on the proxy path. Response-side
- * scanning (exfil / harmful-compliance / tool-use) is proxy-only for now and
- * responses stream through untouched — see the README deployment table. That
- * is a real difference, not an oversight to discover in production.
+ * injection pipeline) runs exactly as it does on the proxy path. The
+ * response-side gates are the proxy's (ResponseGuard, #875) on JSON answers and
+ * uncompressed SSE streams (./responseScan.ts); Bedrock event streams, Cohere
+ * line streams and untyped or compressed streams are piped through unread
+ * (#973). That is a real difference, not an oversight to discover in production.
  */
 /**
  * The session a request belongs to: its tenant when it has one, else its
@@ -121,6 +125,9 @@ export class GatewayServer {
    * per tenant, else per client address (#912).
    */
   private costGates: SessionCostGates;
+  private outputClassifier: OutputModerationClassifier;
+  /** The proxy's response-side gates, run on what the provider answers (#875). */
+  private guard: ResponseGuard;
 
   // `pipeline`, when given, is the caller's (cli/start.ts shares one, #863):
   // this gateway neither initialises nor closes it.
@@ -135,6 +142,8 @@ export class GatewayServer {
     this.mcp = new McpScanner(config, this.dlp);
     this.urlClassifier = new UrlClassifier(config.proxy.urlFilter);
     this.costGates = new SessionCostGates(config.dos);
+    this.outputClassifier = new OutputModerationClassifier(config.responseScan, config.detection.modelLoadTimeoutMs, config.detection.workerInference === true);
+    this.guard = new ResponseGuard(config, eventBus, this.dlp, this.urlClassifier, this.mcp, this.outputClassifier);
 
     const gw = config.gateway;
     this.providers = { ...BUILTIN_PROVIDERS };
@@ -204,6 +213,7 @@ export class GatewayServer {
 
   async init(): Promise<void> {
     if (this.ownsPipeline) await this.pipeline.init();
+    await this.outputClassifier.init(); // no-op unless responseScan.classifier is enabled
   }
 
   start(): void {
@@ -359,7 +369,9 @@ export class GatewayServer {
         if (this.config.responseScan?.canary?.enabled && !isObserving(this.config.enforcement, tenant?.enforcement)) {
           guardCanary(res, canaryToken(getLlmFwDir()), bodyCap(this.config.proxy.maxBodyBytes), () => this.emitCanary(req, route, tenant), route.upstreamPath);
         }
-        writeCapturedResponse(res, answer.response);
+        // Through the response-side gates under the policy in force now, as a
+        // live answer would be (#875); as stored when none is on.
+        await this.guard.replayStoredResponse(answer.response, this.responseScope(req, route, tenant), res, true);
         for (const ev of answer.events ?? []) this.eventBus.emitModuleEvent(ev);
         return;
       }
@@ -388,12 +400,16 @@ export class GatewayServer {
           guardCanary(res, token, bodyCap(this.config.proxy.maxBodyBytes), () => this.emitCanary(req, route, tenant), route.upstreamPath);
         }
       }
+      // The response-side gates (#875). They read the answer, so it must arrive
+      // uncompressed; a provider that compresses anyway is decoded.
+      const inspection = this.responseInspection(req, route, tenant);
+      if (inspection) forwardHeaders = { ...forwardHeaders, 'accept-encoding': 'identity' };
       // Withdrawn when the provider refused it, as on the proxy: an SDK
       // retrying a 429 or 529 with the same body is not an agent going round
       // in circles.
       const responseBytes = gates ? countResponseBytes(res) : null;
       try {
-        await this.forward(req, res, route, forwardBody, authIsInternal, forwardHeaders);
+        await this.forward(req, res, route, forwardBody, authIsInternal, forwardHeaders, inspection);
       } catch (err) {
         forgetLoop();
         throw err;
@@ -453,6 +469,35 @@ export class GatewayServer {
       kind: 'response-exfil',
     });
     return blocked;
+  }
+
+  /** The request a response answers, as the response-side gates' events name it (#875). */
+  private responseScope(req: http.IncomingMessage, route: GatewayRoute, tenant: Tenant | null): ResponseScope {
+    return {
+      target: route.provider.host,
+      method: req.method ?? 'POST',
+      path: route.upstreamPath,
+      tenant: tenant?.id,
+      observing: isObserving(this.config.enforcement, tenant?.enforcement),
+    };
+  }
+
+  /** What the answer to this request is inspected with, or null when no response-side gate is on. */
+  private responseInspection(req: http.IncomingMessage, route: GatewayRoute, tenant: Tenant | null): GatewayResponseInspection | null {
+    const parser = getParser(route.upstreamPath);
+    const mcpActive = this.config.mcp.enabled && parser !== null;
+    const scan = this.config.responseScan?.enabled === true;
+    if (!mcpActive && !scan) return null;
+    const scope = this.responseScope(req, route, tenant);
+    return {
+      guard: this.guard,
+      scope,
+      parser,
+      mcpActive,
+      holdExfil: scan && !scope.observing && this.config.responseScan?.mode === 'block',
+      maxBytes: bodyCap(this.config.proxy.maxBodyBytes),
+      decodeCap: decodeCap(this.config.proxy.maxBodyBytes),
+    };
   }
 
   /** Who is calling, from the request's credential. Shared by HTTP and WebSocket upgrades. */
@@ -961,6 +1006,8 @@ export class GatewayServer {
     authIsInternal: boolean,
     /** Request headers a module asked for (lower-case names), each replacing the client's. */
     extraHeaders?: Record<string, string>,
+    /** The response-side gates to run on the answer, or null to pipe it untouched. */
+    inspection?: GatewayResponseInspection | null,
   ): Promise<void> {
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(req.headers)) {
@@ -1019,6 +1066,8 @@ export class GatewayServer {
         },
         (upRes) => {
           answered = true;
+          const inspected = inspection ? inspectUpstreamResponse(upRes, res, inspection) : null;
+          if (inspected) { void inspected.then(() => resolve()); return; }
           res.writeHead(upRes.statusCode ?? 502, upRes.headers);
           // Piped, not buffered: a streaming completion must reach the client
           // token by token, exactly as the provider emitted it.
