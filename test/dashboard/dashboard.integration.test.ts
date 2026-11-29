@@ -140,7 +140,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     // Split on the literal tags the page emits rather than a tag regex: the
     // page is ours, so there are no case or attribute variants to match, and a
     // regex here reads as a (bad) HTML filter to CodeQL's js/bad-tag-filter.
-    const scripts = res.body.split(/<script\b[^>]*>/).slice(1).map((s) => s.slice(0, s.indexOf('</script>')))
+    const scripts = res.body.split(/<script\b[^>]*>/i).slice(1).map((s) => s.slice(0, s.indexOf('</script>')))
     expect(scripts.length).toBeGreaterThanOrEqual(2)
     for (const src of scripts) expect(() => new vm.Script(src)).not.toThrow()
   })
@@ -200,7 +200,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     const na = nonceOf(a.headers['content-security-policy'])
     expect(na).not.toBe('')
     expect(nonceOf(b.headers['content-security-policy'])).not.toBe(na)
-    const tags = a.body.match(/<script\b[^>]*>/g) ?? []
+    const tags = a.body.match(/<script\b[^>]*>/gi) ?? []
     expect(tags.length).toBeGreaterThan(0)
     for (const tag of tags) expect(tag).toBe(`<script nonce="${na}">`)
     expect(a.body).not.toContain('__LLM_FW_NONCE__')
