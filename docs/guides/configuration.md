@@ -605,7 +605,7 @@ Every `LLM_FW_*` variable, the config key it writes and its default. Applied aft
 
 <!-- CONFIG-REFERENCE-START -->
 
-_127 variables, generated from `ENV_OVERRIDES` in `src/config/config.ts` by `npm run config:reference`. Do not edit by hand._
+_129 variables, generated from `ENV_OVERRIDES` in `src/config/config.ts` by `npm run config:reference`. Do not edit by hand._
 
 | Variable | Sets | Default |
 | --- | --- | --- |
@@ -637,6 +637,8 @@ _127 variables, generated from `ENV_OVERRIDES` in `src/config/config.ts` by `npm
 | `LLM_FW_DASHBOARD_ENABLED` | `dashboard.enabled` | `true` |
 | `LLM_FW_DASHBOARD_PORT` | `dashboard.port` | `7731` |
 | `LLM_FW_DASHBOARD_REQUIRE_AUTH` | `dashboard.requireAuth` | _unset_ |
+| `LLM_FW_DASHBOARD_TLS_CERT` | `dashboard.tls` | _unset_ |
+| `LLM_FW_DASHBOARD_TLS_KEY` | `dashboard.tls` | _unset_ |
 | `LLM_FW_DASHBOARD_TOKEN` | `dashboard.authToken` | _unset_ |
 | `LLM_FW_DLP_ENABLED` | `dlp.enabled` | `true` |
 | `LLM_FW_DLP_MODE` | `dlp.mode` | `redact` |

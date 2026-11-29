@@ -92,6 +92,10 @@ way to build an open relay, and is the operator's decision.
 ### Dashboard (`dashboard.port`, default 7731)
 
 - **Who reaches it:** the operator's browser, and the operator's scripts with the local token.
+  Bound off loopback, the network path is plain HTTP unless `dashboard.tls`
+  is set (#977): then only `/ca.crt`, `/ca.pem`, `/crl` and callers on this
+  machine are answered without TLS (`test/dashboard/dashboard-tls.test.ts`),
+  and `start` warns about a cleartext dashboard bound off loopback.
 - **What crosses it:** the UI, the HTTP API, SSE, `/metrics`, `/ca.crt` and
   `/crl`.
 - **Enforced by:** a caller on this machine presents the local token, and

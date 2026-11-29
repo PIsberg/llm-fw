@@ -45,7 +45,7 @@ describe('loadConfig env overrides', () => {
     'LLM_FW_JUDGE_ENABLED', 'LLM_FW_DOS_MAX_RPM', 'LLM_FW_DLP_MODE',
     'LLM_FW_DASHBOARD_PORT', 'LLM_FW_PROXY_BIND', 'LLM_FW_DASHBOARD_BIND',
     'LLM_FW_EXTRA_TARGETS', 'LLM_FW_INTERCEPT_DOMAINS', 'LLM_FW_SUPPRESSIONS_ENABLED',
-    'LLM_FW_INDIRECT_TRUSTED_RECIPIENT_DOMAINS',
+    'LLM_FW_INDIRECT_TRUSTED_RECIPIENT_DOMAINS', 'LLM_FW_DASHBOARD_TLS_CERT', 'LLM_FW_DASHBOARD_TLS_KEY',
   ]
   afterEach(() => { for (const k of ENV_KEYS) delete process.env[k] })
 
@@ -137,6 +137,13 @@ describe('loadConfig env overrides', () => {
     for (const host of base.targets) expect(cfg.targets).toContain(host)
     // Appending is deduplicated.
     expect(new Set(cfg.targets).size).toBe(cfg.targets.length)
+  })
+
+  it('reads LLM_FW_DASHBOARD_TLS_CERT and LLM_FW_DASHBOARD_TLS_KEY into dashboard.tls (#977)', async () => {
+    expect((await loadConfig()).dashboard.tls).toBeUndefined()
+    process.env.LLM_FW_DASHBOARD_TLS_CERT = '/etc/llm-fw/dash.crt'
+    process.env.LLM_FW_DASHBOARD_TLS_KEY = '/etc/llm-fw/dash.key'
+    expect((await loadConfig()).dashboard.tls).toEqual({ certFile: '/etc/llm-fw/dash.crt', keyFile: '/etc/llm-fw/dash.key' })
   })
 
   it('applies bind-host env overrides (standalone exposure)', async () => {

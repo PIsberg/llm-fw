@@ -1,5 +1,6 @@
 import { loadConfig, applyObserveMode } from '../config/config.js';
 import { Config } from '../types.js';
+import { isLocalBind } from '../auth.js';
 import { ProxyServer } from '../proxy/proxy.js';
 import { GatewayServer } from '../gateway/gateway.js';
 import { AuditLog, AuditWebhook, auditWebhookFor } from '../dashboard/auditLog.js';
@@ -84,6 +85,21 @@ export function localDashboardLink(port: number, token: string, dir: string, int
   return interactive
     ? `http://127.0.0.1:${port}/?token=${token}`
     : `http://127.0.0.1:${port}  (open it with ?token= and the token in ${localTokenPath(dir)})`;
+}
+
+/**
+ * What start prints when the dashboard is reachable off this machine over
+ * plain HTTP (#977): its token and every captured payload would cross the
+ * network in cleartext. Nothing for a loopback bind, or with dashboard.tls.
+ */
+export function dashboardCleartextWarning(config: Config): string[] {
+  if (isLocalBind(config.dashboard.bindHost) || (config.dashboard.tls?.certFile && config.dashboard.tls.keyFile)) return [];
+  return [
+    `  ⚠ The dashboard serves plain HTTP on ${config.dashboard.bindHost}: its token and every captured`,
+    '    payload cross the network in cleartext. Set LLM_FW_DASHBOARD_TLS_CERT and',
+    '    LLM_FW_DASHBOARD_TLS_KEY to serve HTTPS (the CA and CRL stay on plain HTTP), or',
+    '    LLM_FW_DASHBOARD_BIND=127.0.0.1 and reach it over an SSH tunnel.',
+  ];
 }
 
 export function isGateway(args: string[]): boolean {
@@ -539,12 +555,13 @@ export async function run(args: string[] = []): Promise<void> {
   // Every listener is up: record what this process actually runs, for
   // `status`, `doctor` and the dashboard (#320, #338).
   const reachable = (bindHost: string): string => (bindHost === '0.0.0.0' ? lanIPv4() : bindHost);
+  const dashboardScheme = config.dashboard.tls?.certFile && config.dashboard.tls.keyFile ? 'https' : 'http';
   writeRuntimeState(llmfwDir, {
     pid: process.pid,
     startedAt: new Date().toISOString(),
     enforcement: config.enforcement === 'observe' ? 'observe' : 'enforce',
     proxyUrl: `http://${reachable(config.proxy.bindHost)}:${config.proxy.port}`,
-    dashboardUrl: `http://${reachable(config.dashboard.bindHost)}:${config.dashboard.port}`,
+    dashboardUrl: `${dashboardScheme}://${reachable(config.dashboard.bindHost)}:${config.dashboard.port}`,
     gatewayUrl: gateway && config.gateway
       ? `${config.gateway.tls ? 'https' : 'http'}://${reachable(config.gateway.bindHost)}:${config.gateway.port}`
       : null,
@@ -555,7 +572,8 @@ export async function run(args: string[] = []): Promise<void> {
     const ip = lanIPv4();
     console.log(`llm-fw running in STANDALONE server mode.`);
     console.log(opens.proxy ? `  Proxy:      http://${ip}:${config.proxy.port}  (listening on ${config.proxy.bindHost}:${config.proxy.port})` : '  Proxy:      off (proxy.enabled is false)');
-    console.log(opens.dashboard ? `  Dashboard:  http://${ip}:${config.dashboard.port}` : '  Dashboard:  off (dashboard.enabled is false)');
+    console.log(opens.dashboard ? `  Dashboard:  ${dashboardScheme}://${ip}:${config.dashboard.port}` : '  Dashboard:  off (dashboard.enabled is false)');
+    if (opens.dashboard) for (const line of dashboardCleartextWarning(config)) console.warn(line);
     if (opens.dashboard) console.log(`    on this machine: ${localDashboardLink(config.dashboard.port, localToken, llmfwDir)}`);
     console.log('');
     console.log('  Configure each client machine:');
@@ -596,6 +614,7 @@ export async function run(args: string[] = []): Promise<void> {
     }
     console.log(opens.dashboard ? `  Dashboard:   ${localDashboardLink(config.dashboard.port, localToken, llmfwDir)}` : '  Dashboard:   off (dashboard.enabled is false)');
     if (opens.dashboard) console.log(`  API token:   ${localTokenPath(llmfwDir)} (scripts send it as Authorization: Bearer)`);
+    if (opens.dashboard) for (const line of dashboardCleartextWarning(config)) console.warn(line);
     // Local mode only: a standalone server's clients are other machines, and
     // its own trust store says nothing about theirs. Never fatal (#775).
     try {

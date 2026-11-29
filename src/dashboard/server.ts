@@ -1,4 +1,6 @@
 import http from 'node:http'
+import https from 'node:https'
+import type net from 'node:net'
 import fs from 'node:fs'
 import { getLlmFwDir } from '../config/paths.js'
 import { join } from 'node:path'
@@ -58,6 +60,69 @@ const UNAUTHORIZED_BODY = JSON.stringify({
 // without a token so a browser can open it and sign in (#976): the page keeps
 // the token in sessionStorage, scoped to this origin, and sends it on each
 // call. A session cookie would have gone to every port on this host.
+// A connection is closed when its first byte, or on the plain side its
+// request head, has not arrived after this long. Before the first byte the
+// listener cannot tell TLS from plain HTTP, and the plain server is never
+// listened on, so Node never starts its header and request timeouts there
+// (the proxy's closeSilentClients is the same fix): a client that sent one
+// byte and then trickled would hold the socket for ever.
+const REQUEST_HEAD_TIMEOUT_MS = 30_000
+
+/**
+ * The dashboard's listener (#977). Without dashboard.tls, plain HTTP. With
+ * it, one port answers both: a connection whose first byte opens a TLS record
+ * (0x16) is TLS, any other is plain HTTP. Plain HTTP answers what a client
+ * needs before it can trust anything (/ca.crt, /ca.pem, /crl: the CRL URL is
+ * baked into the CA and every leaf as http, and Windows Schannel rejects a
+ * leaf whose CRL it cannot fetch), and a caller on this machine, whose
+ * traffic crosses no network. Anything else is refused before its credential
+ * is read, so the token and captured payloads never cross the network in
+ * cleartext.
+ */
+function dashboardListener(config: Config, handler: http.RequestListener, headTimeoutMs = REQUEST_HEAD_TIMEOUT_MS): http.Server {
+  const files = config.dashboard.tls
+  if (!files?.certFile || !files.keyFile) return http.createServer(handler)
+  const secure = https.createServer({ cert: fs.readFileSync(files.certFile), key: fs.readFileSync(files.keyFile) }, handler)
+  const plain = http.createServer((req, res) => {
+    // The head is in: what follows is the handler's. One request per plain
+    // connection, so the deadline never has to cover a second head.
+    req.socket.setTimeout(0)
+    res.shouldKeepAlive = false
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname
+    if (AUTH_EXEMPT_PATHS.has(path) || isLoopback(req.socket.remoteAddress)) {
+      handler(req, res)
+      return
+    }
+    res.writeHead(403, { 'Content-Type': 'application/json', Connection: 'close' })
+    res.end(JSON.stringify({ error: 'llm-fw dashboard: this dashboard serves https. Over plain http it answers only /ca.crt, /ca.pem and /crl from off this machine.' }))
+  })
+  const onTls = secure.listeners('connection') as ((socket: net.Socket) => void)[]
+  secure.removeAllListeners('connection')
+  secure.on('connection', (socket: net.Socket) => {
+    socket.on('error', () => socket.destroy())
+    socket.setTimeout(headTimeoutMs, () => socket.destroy())
+    socket.once('data', (first: Buffer) => {
+      socket.pause()
+      socket.unshift(first)
+      if (first[0] === 0x16) {
+        // TLS: the listening server's own timeouts take over from here.
+        socket.setTimeout(0)
+        for (const listener of onTls) listener.call(secure, socket)
+      } else {
+        // Plain: the deadline runs on until the request head is in.
+        plain.emit('connection', socket)
+      }
+      process.nextTick(() => socket.resume())
+    })
+  })
+  // Callers close the listener they were given; the plain side's
+  // connections are closed with it.
+  const closeAll = secure.closeAllConnections.bind(secure)
+  secure.closeAllConnections = (): void => { closeAll(); plain.closeAllConnections() }
+  secure.on('close', () => plain.close())
+  return secure
+}
+
 const isPage = (method: string | undefined, path: string): boolean => (method === 'GET' || method === 'HEAD') && path === '/'
 
 // What the page holds instead of the token (#976): POST /api/session trades the
@@ -93,7 +158,7 @@ export function presentedToken(req: http.IncomingMessage, url: URL): string {
  * caller that forgets to pass it gets a dashboard that trusts no loopback
  * caller, never one that trusts all of them.
  */
-export function createDashboardServer(config: Config, eventBus: EventBus, pipeline: Pipeline, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, opts: { localToken?: string } = {}): http.Server {
+export function createDashboardServer(config: Config, eventBus: EventBus, pipeline: Pipeline, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, opts: { localToken?: string; requestHeadTimeoutMs?: number } = {}): http.Server {
   const modManager = moduleManager ?? new ModuleManager(config)
   // Defaults to a private store (behaviorally an always-empty suppression
   // list) when the caller doesn't share one — e.g. tests that construct the
@@ -166,7 +231,7 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
   const dlpScanner = new DlpScanner(config.dlp)
   const mcpScanner = new McpScanner(config, dlpScanner)
 
-  return http.createServer((req, res) => {
+  const handler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     const url = new URL(req.url ?? '/', `http://localhost:${config.dashboard.port}`)
     const path = url.pathname
 
@@ -973,7 +1038,9 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
 
     res.writeHead(404, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ error: 'Not found' }))
-  })
+  }
+
+  return dashboardListener(config, handler, opts.requestHeadTimeoutMs)
 }
 
 export { DASHBOARD_HTML }
