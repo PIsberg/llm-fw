@@ -3,6 +3,7 @@ import http from 'node:http'
 import https from 'node:https'
 import fs from 'node:fs'
 import os from 'node:os'
+import net from 'node:net'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createDashboardServer } from '../../src/dashboard/server.js'
@@ -95,6 +96,51 @@ describe('dashboard over TLS (#977)', () => {
   it.runIf(lanIp)('still serves the CA and the CRL over plain HTTP to anyone', async () => {
     expect((await call('http', lanIp!, port, '/ca.crt', {})).status).toBe(200)
     expect((await call('http', lanIp!, port, '/crl', {})).status).toBe(200)
+  })
+})
+
+describe('a dashboard over TLS closes a connection whose request never arrives (#977)', () => {
+  // The plain side is never listened on, so Node's own header timeout does
+  // not run there: one byte and then nothing used to hold the socket open.
+  let dir: string
+  let server: http.Server
+  let port = 0
+
+  beforeAll(async () => {
+    dir = fs.mkdtempSync(join(tmpdir(), 'llm-fw-977-slow-'))
+    process.env.LLM_FW_DIR = dir
+    const factory = new CertFactory()
+    factory.generateCA()
+    const leaf = factory.getHostCert('localhost')
+    fs.writeFileSync(join(dir, 'dash.crt'), leaf.cert)
+    fs.writeFileSync(join(dir, 'dash.key'), leaf.key)
+    const config = structuredClone(DEFAULT_CONFIG) as Config
+    config.dashboard.tls = { certFile: join(dir, 'dash.crt'), keyFile: join(dir, 'dash.key') }
+    server = createDashboardServer(config, new EventBus(config.dashboard), undefined as any, undefined, undefined, undefined, { ...LOCAL, requestHeadTimeoutMs: 300 })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
+    port = (server.address() as { port: number }).port
+  })
+
+  afterAll(async () => {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    delete process.env.LLM_FW_DIR
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const closedWithin = (send: string | null, ms: number): Promise<boolean> => new Promise(resolve => {
+    const socket = net.connect(port, '127.0.0.1', () => { if (send !== null) socket.write(send) })
+    const timer = setTimeout(() => { socket.destroy(); resolve(false) }, ms)
+    socket.on('close', () => { clearTimeout(timer); resolve(true) })
+    socket.on('error', () => {})
+  })
+
+  it('closes a plain connection that sends part of a request head and stops', async () => {
+    expect(await closedWithin('GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\n', 3000)).toBe(true)
+  })
+
+  it('closes a connection that sends nothing', async () => {
+    expect(await closedWithin(null, 3000)).toBe(true)
   })
 })
 

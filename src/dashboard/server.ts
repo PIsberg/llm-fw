@@ -60,10 +60,13 @@ const UNAUTHORIZED_BODY = JSON.stringify({
 // without a token so a browser can open it and sign in (#976): the page keeps
 // the token in sessionStorage, scoped to this origin, and sends it on each
 // call. A session cookie would have gone to every port on this host.
-// A connection that has sent nothing yet is closed after this long: before
-// its first byte the listener cannot tell TLS from plain HTTP, so neither
-// server's own timeouts have started.
-const FIRST_BYTE_TIMEOUT_MS = 30_000
+// A connection is closed when its first byte, or on the plain side its
+// request head, has not arrived after this long. Before the first byte the
+// listener cannot tell TLS from plain HTTP, and the plain server is never
+// listened on, so Node never starts its header and request timeouts there
+// (the proxy's closeSilentClients is the same fix): a client that sent one
+// byte and then trickled would hold the socket for ever.
+const REQUEST_HEAD_TIMEOUT_MS = 30_000
 
 /**
  * The dashboard's listener (#977). Without dashboard.tls, plain HTTP. With
@@ -76,11 +79,15 @@ const FIRST_BYTE_TIMEOUT_MS = 30_000
  * is read, so the token and captured payloads never cross the network in
  * cleartext.
  */
-function dashboardListener(config: Config, handler: http.RequestListener): http.Server {
+function dashboardListener(config: Config, handler: http.RequestListener, headTimeoutMs = REQUEST_HEAD_TIMEOUT_MS): http.Server {
   const files = config.dashboard.tls
   if (!files?.certFile || !files.keyFile) return http.createServer(handler)
   const secure = https.createServer({ cert: fs.readFileSync(files.certFile), key: fs.readFileSync(files.keyFile) }, handler)
   const plain = http.createServer((req, res) => {
+    // The head is in: what follows is the handler's. One request per plain
+    // connection, so the deadline never has to cover a second head.
+    req.socket.setTimeout(0)
+    res.shouldKeepAlive = false
     const path = new URL(req.url ?? '/', 'http://localhost').pathname
     if (AUTH_EXEMPT_PATHS.has(path) || isLoopback(req.socket.remoteAddress)) {
       handler(req, res)
@@ -93,13 +100,18 @@ function dashboardListener(config: Config, handler: http.RequestListener): http.
   secure.removeAllListeners('connection')
   secure.on('connection', (socket: net.Socket) => {
     socket.on('error', () => socket.destroy())
-    socket.setTimeout(FIRST_BYTE_TIMEOUT_MS, () => socket.destroy())
+    socket.setTimeout(headTimeoutMs, () => socket.destroy())
     socket.once('data', (first: Buffer) => {
-      socket.setTimeout(0)
       socket.pause()
       socket.unshift(first)
-      if (first[0] === 0x16) for (const listener of onTls) listener.call(secure, socket)
-      else plain.emit('connection', socket)
+      if (first[0] === 0x16) {
+        // TLS: the listening server's own timeouts take over from here.
+        socket.setTimeout(0)
+        for (const listener of onTls) listener.call(secure, socket)
+      } else {
+        // Plain: the deadline runs on until the request head is in.
+        plain.emit('connection', socket)
+      }
       process.nextTick(() => socket.resume())
     })
   })
@@ -146,7 +158,7 @@ export function presentedToken(req: http.IncomingMessage, url: URL): string {
  * caller that forgets to pass it gets a dashboard that trusts no loopback
  * caller, never one that trusts all of them.
  */
-export function createDashboardServer(config: Config, eventBus: EventBus, pipeline: Pipeline, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, opts: { localToken?: string } = {}): http.Server {
+export function createDashboardServer(config: Config, eventBus: EventBus, pipeline: Pipeline, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, opts: { localToken?: string; requestHeadTimeoutMs?: number } = {}): http.Server {
   const modManager = moduleManager ?? new ModuleManager(config)
   // Defaults to a private store (behaviorally an always-empty suppression
   // list) when the caller doesn't share one — e.g. tests that construct the
@@ -1028,7 +1040,7 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
     res.end(JSON.stringify({ error: 'Not found' }))
   }
 
-  return dashboardListener(config, handler)
+  return dashboardListener(config, handler, opts.requestHeadTimeoutMs)
 }
 
 export { DASHBOARD_HTML }
