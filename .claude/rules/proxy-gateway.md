@@ -43,10 +43,12 @@ Rules that must not regress:
   `frame-ancestors 'none'`. A new asset or fetch target on the page has to fit
   that policy, not loosen it: pinned by
   `test/dashboard/dashboard.integration.test.ts` and `test/dashboard/csp.spec.ts`.
-- Every dashboard `POST` and `DELETE` keeps the JSON content-type plus
-  same-origin check (`checkSameOrigin`), the playground's `/api/test` and
-  `/api/translate` included, and reads its body through `readBody` with a
-  limit. `EventBus` fan-out never throws into `emit`: the metric and the
+- Every dashboard request whose method is not `GET`, `HEAD` or `OPTIONS`
+  passes the JSON content-type plus same-origin check (`checkSameOrigin` in
+  `src/dashboard/http.ts`) once, before any route runs (#876), so a new
+  route cannot ship without it (`/api/test` and `/api/translate` once did),
+  and reads its body through `readBody` with a limit. Pinned for every route
+  and an unclaimed path by `test/dashboard/dashboard.integration.test.ts`. `EventBus` fan-out never throws into `emit`: the metric and the
   audit sinks are written whatever a subscriber does (#862).
 - A refusal written before the request body has finished uploading (413, the
   early 429s, the URL-path refusal) drains the

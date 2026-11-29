@@ -62,6 +62,8 @@ flowchart TD
 
     subgraph Dashboard ["src/dashboard/"]
         httpServer["server.ts\n(GET / + SSE + /api/test + /api/whitelist + /api/translate)"]
+        dashUi["ui.ts\n(the page: inline HTML, CSS, JS)"]
+        dashSettings["settings.ts\n(settings view, apply, persist)"]
         eventBus["eventBus.ts\n(ring buffer + SSE fan-out + whitelist persistence)"]
         translate["translate.ts\n(Google Translate gtx client + language list)"]
     end
@@ -455,7 +457,10 @@ llm-fw/
 │   │   ├── judge.ts         # Ollama HTTP client
 │   │   └── pipeline.ts      # orchestrator
 │   ├── dashboard/
-│   │   ├── server.ts        # HTTP server (Events + Playground + Modules + Settings + /api/test + /api/settings + /api/status + /api/modules + whitelist + translate)
+│   │   ├── server.ts        # HTTP server and routes (Events + Playground + Modules + Settings + /api/test + /api/settings + /api/status + /api/modules + whitelist + translate)
+│   │   ├── ui.ts            # the page: inline HTML, CSS and scripts, served at GET /
+│   │   ├── settings.ts      # the Settings tab's view of Config, applying a patch, persisting to config.json
+│   │   ├── http.ts          # shared request helpers: CSRF guard, bounded body reads, back-pressure
 │   │   ├── eventBus.ts      # ring buffer + SSE fan-out + whitelist persistence
 │   │   ├── playgroundExamples.ts  # the playground's example buttons, embedded in the page and tested
 │   │   └── translate.ts     # Google Translate gtx client + full language list

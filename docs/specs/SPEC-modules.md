@@ -187,7 +187,7 @@ To remain fast and dependency-free while maintaining fidelity across OpenAI (cl1
 ## 6. Live Dashboard & Settings Integration
 
 ### 6.1 Live Opt-in / Opt-out
-- Added to `SettingsView` (`src/dashboard/server.ts`):
+- Added to `SettingsView` (`src/dashboard/settings.ts`, in `server.ts` before #876):
   ```typescript
   interface SettingsView {
     // ... existing toggles ...
