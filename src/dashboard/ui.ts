@@ -897,7 +897,8 @@ const LLM_FW_PENDING = (function () {
     if (!t) return null;
     u.searchParams.delete('token');
     history.replaceState(null, '', u.pathname + u.search + u.hash);
-    return { token: t, next: u.pathname + u.search + u.hash };
+    // Back to '/' on this origin, whatever the path: the page is served at '/' only.
+    return { token: t, next: '/' + u.search + u.hash };
   } catch (_) { return null; }
 })();
 const LLM_FW_SESSION = (function () { try { return sessionStorage.getItem('llm-fw-session') || ''; } catch (_) { return ''; } })();
@@ -941,7 +942,7 @@ function showSignIn(refused) {
   const submit = function () {
     const v = input.value.trim();
     if (!v) return;
-    signInWith(v, location.pathname + location.search + location.hash).then(function (ok) {
+    signInWith(v, '/' + location.search + location.hash).then(function (ok) {
       if (!ok) { input.value = ''; label.textContent = 'That token was refused. Paste the one in ~/.llm-fw/local-token (or the dashboard token):'; }
     });
   };
