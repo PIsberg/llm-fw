@@ -5,6 +5,29 @@
  */
 
 import fs from 'node:fs';
+import { isHostname } from '../config/hostnames.js';
+
+/**
+ * The lines the sinkhole adds, one "127.0.0.1 <target>" per target that is a
+ * host name (#979). Config load already refuses any other target; this runs
+ * again because it feeds a write made with administrator rights, so an entry
+ * holding a newline can never become a second hosts line. The skipped
+ * entries are returned for the caller to report.
+ */
+export function sinkholeHostLines(targets: readonly string[]): { lines: string[]; skipped: string[] } {
+  const lines: string[] = [];
+  const skipped: string[] = [];
+  for (const t of targets) {
+    if (isHostname(t)) lines.push(`127.0.0.1 ${t}`);
+    else skipped.push(t);
+  }
+  return { lines, skipped };
+}
+
+/** Say which targets the sinkhole left out. */
+export function warnSkippedTargets(skipped: readonly string[]): void {
+  for (const t of skipped) console.warn(`llm-fw: left ${JSON.stringify(t)} out of the hosts file: it is not a host name.`);
+}
 
 /**
  * Point every target at loopback in the hosts file at `hostsPath`, keeping a
@@ -21,7 +44,9 @@ export function installSinkholeHosts(hostsPath: string, targets: string[]): void
   // `stop` restored it: every provider stayed on 127.0.0.1 (#852). Taking
   // the current file each time keeps what the user added in between.
   fs.writeFileSync(hostsPath + '.llm-fw.bak', cleanHosts, 'utf8');
-  const hostLines = targets.map(t => `127.0.0.1 ${t}`).join('\n');
+  const { lines, skipped } = sinkholeHostLines(targets);
+  warnSkippedTargets(skipped);
+  const hostLines = lines.join('\n');
   const entries = (cleanHosts.endsWith('\n') || cleanHosts === '' ? '' : '\n') + `# llm-fw sinkhole\n${hostLines}\n`;
   fs.writeFileSync(hostsPath, cleanHosts + entries, 'utf8');
 }

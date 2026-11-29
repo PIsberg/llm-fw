@@ -232,7 +232,12 @@ Two knobs control this fleet-wide, and both are worth knowing before you point a
 hundred machines at the box:
 
 - `LLM_FW_EXTRA_TARGETS` — comma-separated, **appends** to the provider list.
+  Every entry must be a host name (letters, digits, `-` and `.`; no port,
+  no wildcard), or `start` refuses the configuration and names the key (#979):
+  in sinkhole mode each target becomes a line of the machine-wide hosts file.
 - `LLM_FW_INTERCEPT_DOMAINS` — comma-separated, **replaces** the suffix list.
+  Its entries may also hold `*` within a label, as the built-in
+  `bedrock-runtime.*.amazonaws.com` does.
 
 Overriding `targets` in a config file replaces the entire built-in registry
 rather than adding to it. Use `extraTargets` instead.

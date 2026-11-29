@@ -27,7 +27,7 @@ import { killPreviousInstance } from './stop.js';
 import { nodeRuntimeAdvisory } from './nodeAdvisory.js';
 import { checkForUpdate, shouldCheckForUpdates, startupBanner } from './updateCheck.js';
 import { ownsSinkhole } from './sinkholeOwner.js';
-import { restoreSinkholeHosts } from './hosts.js';
+import { restoreSinkholeHosts, sinkholeHostLines, warnSkippedTargets } from './hosts.js';
 import { RULESET_VERSION } from '../detection/ruleset.js';
 import { execFileSync } from 'node:child_process';
 import { systemTool } from '../systemTool.js';
@@ -232,7 +232,9 @@ export async function run(args: string[] = []): Promise<void> {
       if (!hostsContent.includes('# llm-fw sinkhole')) {
         const backup = hostsPath + '.llm-fw.bak';
         if (!fs.existsSync(backup)) fs.writeFileSync(backup, hostsContent, 'utf8');
-        const hostLines = config.targets.map((t: string) => `127.0.0.1 ${t}`).join('\n');
+        const { lines, skipped } = sinkholeHostLines(config.targets);
+        warnSkippedTargets(skipped);
+        const hostLines = lines.join('\n');
         fs.appendFileSync(hostsPath, `\n# llm-fw sinkhole\n${hostLines}\n`, 'utf8');
       }
     } catch { /* no write access — hosts file already has entries or admin needed */ }
