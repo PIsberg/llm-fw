@@ -158,8 +158,13 @@ that needs a changelog entry, not a cleanup.
   block mode rewrites or withholds it) and an uncompressed SSE stream (MCP gate
   live, held and cut at an exfil URL in block mode, audited at its end) via
   `src/gateway/responseScan.ts`, asking for `accept-encoding: identity`
-  whenever a gate is on. It still pipes Bedrock event streams, Cohere line streams, untyped and compressed streams unread (#973); only the proxy
-  reads those. Pinned by `test/gateway/gateway-response-scan-875.e2e.test.ts`.
+  whenever a gate is on. Bedrock event streams, Cohere v1 line streams and
+  untyped answers are read too (#973): Bedrock frames by `EventStreamForward`
+  (`src/proxy/eventStreamForward.ts`), the proxy's own, which also watches the
+  canary there, since `guardCanary` reads SSE and JSON only. Only a compressed
+  stream passes unread, on both surfaces. Pinned by
+  `test/gateway/gateway-response-scan-875.e2e.test.ts` and
+  `test/gateway/gateway-response-streams-973.e2e.test.ts`.
   The canary (`responseScan.canary`, #552) is `guardCanary`
   (`src/proxy/canary.ts`) on the gateway: it cuts a stream or withholds a JSON
   body that repeats it. Pinned by `test/gateway/gateway-canary.e2e.test.ts`. A response the module

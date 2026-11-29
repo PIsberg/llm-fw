@@ -449,7 +449,7 @@ export async function run(args: string[] = []): Promise<void> {
   // the forward proxy rather than replacing it, so a team can migrate clients
   // to base_url one at a time instead of in a flag day.
   if (config.gateway?.enabled) {
-    gateway = new GatewayServer(config, eventBus, suppressions, metrics, modules, pipeline);
+    gateway = new GatewayServer(config, eventBus, suppressions, metrics, modules, pipeline, proxy.outputModeration());
     const gw = gateway;
     lifecycle.add('gateway', () => gw.stop());
     await gateway.init();
@@ -484,8 +484,8 @@ export async function run(args: string[] = []): Promise<void> {
       console.log('  Serving plain HTTP. Terminate TLS at a load balancer/ingress, or set');
       console.log('  LLM_FW_GATEWAY_TLS_CERT / LLM_FW_GATEWAY_TLS_KEY to serve HTTPS directly.');
     }
-    console.log('  Response-side scans (exfil/MCP/harm/tool-use) read JSON and SSE answers;');
-    console.log('  Bedrock event streams, Cohere line streams and compressed streams pass unread.');
+    console.log('  Response-side scans (exfil/MCP/harm/tool-use) read every answer but a');
+    console.log('  compressed stream, as on the proxy.');
   }
 
   if (config.enforcement === 'observe') {

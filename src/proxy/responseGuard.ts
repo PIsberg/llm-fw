@@ -15,6 +15,7 @@ import type { DlpScanner } from '../detection/dlp/scanner.js'
 import type { McpScanner } from '../detection/mcp/scanner.js'
 import type { OutputModerationClassifier } from '../detection/outputClassifier.js'
 import { getParser, CohereParser } from '../detection/parsers.js'
+import { createEventStreamGate, type BinaryGate } from '../detection/mcp/eventStreamGate.js'
 import { inspectJsonResponse, rewriteBlockedJsonResponse, createSseGate, type SseGate, type ToolDecision } from '../detection/mcp/responseGate.js'
 import { scanResponseExfil, neutralizeExfil, scanJsonTextFields, neutralizeJsonExfil, type ExfilFinding } from '../detection/responseExfil.js'
 import { detectHarmfulCompliance } from '../detection/responseHarm.js'
@@ -49,6 +50,11 @@ export class ResponseGuard {
     private readonly mcp: McpScanner,
     private readonly outputClassifier: OutputModerationClassifier,
   ) {}
+
+  /** The MCP gate for a Bedrock event stream (#882), or null on another path. */
+  openEventStreamGate(scope: ResponseScope): BinaryGate | null {
+    return createEventStreamGate(scope.path, this.mcp)
+  }
 
   /** The MCP gate for a stream, under this guard's scanner. */
   openSseGate(parser: PayloadParser, scope: ResponseScope): SseGate {

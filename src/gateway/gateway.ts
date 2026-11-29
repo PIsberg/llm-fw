@@ -58,10 +58,10 @@ const log = createLogger('gateway');
  *
  * SCOPE OF THIS IMPLEMENTATION: request-side detection (DLP + the full
  * injection pipeline) runs exactly as it does on the proxy path. The
- * response-side gates are the proxy's (ResponseGuard, #875) on JSON answers and
- * uncompressed SSE streams (./responseScan.ts); Bedrock event streams, Cohere
- * line streams and untyped or compressed streams are piped through unread
- * (#973). That is a real difference, not an oversight to discover in production.
+ * response-side gates are the proxy's (ResponseGuard, EventStreamForward; #875,
+ * #973) on JSON, SSE, Bedrock event streams, Cohere line streams and untyped
+ * answers (./responseScan.ts). A compressed stream is piped through unread, as
+ * the proxy forwards one.
  */
 /**
  * The session a request belongs to: its tenant when it has one, else its
@@ -126,12 +126,13 @@ export class GatewayServer {
    */
   private costGates: SessionCostGates;
   private outputClassifier: OutputModerationClassifier;
+  private readonly ownsClassifier: boolean;
   /** The proxy's response-side gates, run on what the provider answers (#875). */
   private guard: ResponseGuard;
 
   // `pipeline`, when given, is the caller's (cli/start.ts shares one, #863):
   // this gateway neither initialises nor closes it.
-  constructor(config: Config, eventBus: EventBus, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, pipeline?: Pipeline) {
+  constructor(config: Config, eventBus: EventBus, suppressions?: SuppressionStore, metrics?: MetricsRegistry, moduleManager?: ModuleManager, pipeline?: Pipeline, outputClassifier?: OutputModerationClassifier) {
     this.config = config;
     this.eventBus = eventBus;
     this.metrics = metrics;
@@ -142,7 +143,9 @@ export class GatewayServer {
     this.mcp = new McpScanner(config, this.dlp);
     this.urlClassifier = new UrlClassifier(config.proxy.urlFilter);
     this.costGates = new SessionCostGates(config.dos);
-    this.outputClassifier = new OutputModerationClassifier(config.responseScan, config.detection.modelLoadTimeoutMs, config.detection.workerInference === true);
+    // The proxy's, when start.ts passes it, so the model is loaded once (#973).
+    this.ownsClassifier = outputClassifier === undefined;
+    this.outputClassifier = outputClassifier ?? new OutputModerationClassifier(config.responseScan, config.detection.modelLoadTimeoutMs, config.detection.workerInference === true);
     this.guard = new ResponseGuard(config, eventBus, this.dlp, this.urlClassifier, this.mcp, this.outputClassifier);
 
     const gw = config.gateway;
@@ -213,7 +216,7 @@ export class GatewayServer {
 
   async init(): Promise<void> {
     if (this.ownsPipeline) await this.pipeline.init();
-    await this.outputClassifier.init(); // no-op unless responseScan.classifier is enabled
+    if (this.ownsClassifier) await this.outputClassifier.init(); // no-op unless responseScan.classifier is enabled
   }
 
   start(): void {
@@ -388,6 +391,7 @@ export class GatewayServer {
       // sees each chunk first and the tap records only what the client got.
       let forwardBody = decision.body;
       let forwardHeaders = decision.headers;
+      let canaryAdded: string | null = null;
       // Not for a request that is only observed (#860), the deployment's or
       // its tenant's: observation forwards the request as sent, never refuses.
       if (this.config.responseScan?.canary?.enabled && !isObserving(this.config.enforcement, tenant?.enforcement)) {
@@ -395,6 +399,7 @@ export class GatewayServer {
         const injected = injectCanary(route.upstreamPath, sent, token);
         if (injected !== null) {
           forwardBody = Buffer.from(injected, 'utf-8');
+          canaryAdded = token;
           // The watch reads the response, so it must arrive uncompressed.
           forwardHeaders = { ...decision.headers, 'accept-encoding': 'identity' };
           guardCanary(res, token, bodyCap(this.config.proxy.maxBodyBytes), () => this.emitCanary(req, route, tenant), route.upstreamPath);
@@ -402,7 +407,7 @@ export class GatewayServer {
       }
       // The response-side gates (#875). They read the answer, so it must arrive
       // uncompressed; a provider that compresses anyway is decoded.
-      const inspection = this.responseInspection(req, route, tenant);
+      const inspection = this.responseInspection(req, route, tenant, canaryAdded);
       if (inspection) forwardHeaders = { ...forwardHeaders, 'accept-encoding': 'identity' };
       // Withdrawn when the provider refused it, as on the proxy: an SDK
       // retrying a 429 or 529 with the same body is not an agent going round
@@ -483,11 +488,11 @@ export class GatewayServer {
   }
 
   /** What the answer to this request is inspected with, or null when no response-side gate is on. */
-  private responseInspection(req: http.IncomingMessage, route: GatewayRoute, tenant: Tenant | null): GatewayResponseInspection | null {
+  private responseInspection(req: http.IncomingMessage, route: GatewayRoute, tenant: Tenant | null, canaryAdded: string | null): GatewayResponseInspection | null {
     const parser = getParser(route.upstreamPath);
     const mcpActive = this.config.mcp.enabled && parser !== null;
     const scan = this.config.responseScan?.enabled === true;
-    if (!mcpActive && !scan) return null;
+    if (!mcpActive && !scan && canaryAdded === null) return null;
     const scope = this.responseScope(req, route, tenant);
     return {
       guard: this.guard,
@@ -497,6 +502,7 @@ export class GatewayServer {
       holdExfil: scan && !scope.observing && this.config.responseScan?.mode === 'block',
       maxBytes: bodyCap(this.config.proxy.maxBodyBytes),
       decodeCap: decodeCap(this.config.proxy.maxBodyBytes),
+      canary: canaryAdded === null ? null : { token: canaryAdded, onLeak: () => this.emitCanary(req, route, tenant) },
     };
   }
 
