@@ -853,6 +853,35 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     expect((await rawPost(path, '{"prompt":"hi","text":"hi","target":"de"}', { 'Content-Type': 'application/json', Origin: 'http://evil.example.com' })).status).toBe(403)
   })
 
+  // #876: the content-type and same-origin check runs once, before any route,
+  // so a mutating route added later cannot ship without it. Every current
+  // route is listed, plus a path no route claims.
+  const MUTATING_ROUTES: Array<[string, string]> = [
+    ['POST', '/api/settings'], ['POST', '/api/modules'], ['POST', '/api/prompts/clear'],
+    ['POST', '/api/test'], ['POST', '/api/whitelist'], ['POST', '/api/feedback'],
+    ['DELETE', '/api/suppressions?hash=x'], ['POST', '/api/translate'],
+    ['POST', '/api/not-a-route'], ['PUT', '/api/settings'], ['PATCH', '/api/settings'],
+  ]
+  function rawSend(method: string, path: string, headers: Record<string, string>): Promise<{ status: number }> {
+    const addr = server.address() as { port: number }
+    const body = '{}'
+    return new Promise((resolve, reject) => {
+      const request = http.request(
+        { hostname: '127.0.0.1', port: addr.port, path, method, headers: { 'Content-Length': Buffer.byteLength(body), ...headers } },
+        (res) => { res.resume(); res.on('end', () => resolve({ status: res.statusCode ?? 0 })) },
+      )
+      request.on('error', reject)
+      request.write(body)
+      request.end()
+    })
+  }
+  it.each(MUTATING_ROUTES)('%s %s refuses text/plain with 415 (#876)', async (method, path) => {
+    expect((await rawSend(method, path, { 'Content-Type': 'text/plain' })).status).toBe(415)
+  })
+  it.each(MUTATING_ROUTES)('%s %s refuses a cross-origin request with 403 (#876)', async (method, path) => {
+    expect((await rawSend(method, path, { 'Content-Type': 'application/json', Origin: 'http://evil.example.com' })).status).toBe(403)
+  })
+
   // #862: every POST route but /api/test read its body without a bound.
   it.each(['/api/settings', '/api/modules', '/api/whitelist', '/api/feedback', '/api/translate'])('POST %s refuses a body over 1 MiB with 413', async (path) => {
     const big = JSON.stringify({ pad: 'a'.repeat(1024 * 1024 + 16) })
