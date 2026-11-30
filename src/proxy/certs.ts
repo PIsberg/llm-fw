@@ -571,7 +571,18 @@ export type CaReplaceReason = 'missing' | 'unreadable' | 'key-mismatch' | 'expir
 export type EnsureCaResult =
   | { outcome: 'reused' }
   /** `keptAs`: where the replaced files were moved, when there were any. */
-  | { outcome: 'generated'; reason: CaReplaceReason; keptAs?: string[] };
+  /**
+   * `replacedThumbprint`: the SHA-1 thumbprint (lowercase hex) of the CA that
+   * was replaced, when its certificate could be read, so setup can take it out
+   * of the OS trust store (#980).
+   */
+  | { outcome: 'generated'; reason: CaReplaceReason; keptAs?: string[]; replacedThumbprint?: string };
+
+/**
+ * Replacements that retire the old CA for its lifetime (#980): its key is
+ * deleted, not kept, since keeping it would keep exactly what the renewal ends.
+ */
+const RETIRES_KEY: ReadonlySet<CaReplaceReason> = new Set(['renew', 'expiring', 'expired']);
 
 /**
  * Move each existing file to `<name>.replaced-<UTC timestamp>` beside it, and
@@ -634,12 +645,19 @@ export class CertFactory {
     // as a ten-year one issued before the lifetime was cut.
     const reason = this.caProblem() ?? (opts.renew ? 'renew' : null);
     if (reason === null) return { outcome: 'reused' };
+    // caProblem loaded the old certificate whenever it could be read.
+    const replacedThumbprint = this.caState?.x509.fingerprint.replace(/:/g, '').toLowerCase();
     this.caState = null;
+    if (RETIRES_KEY.has(reason)) fs.rmSync(caKeyPath(), { force: true });
     // Keep what is being replaced (#692): the pair a replacement overwrote was
-    // the only evidence of why it happened.
+    // the only evidence of why it happened. A retired key is not kept.
     const keptAs = keepReplaced([caCertPath(), caKeyPath()]);
     this.generateCA();
-    return keptAs.length ? { outcome: 'generated', reason, keptAs } : { outcome: 'generated', reason };
+    return {
+      outcome: 'generated', reason,
+      ...(keptAs.length ? { keptAs } : {}),
+      ...(replacedThumbprint ? { replacedThumbprint } : {}),
+    };
   }
 
   /** The first check the CA on disk fails, or null when it is usable. */

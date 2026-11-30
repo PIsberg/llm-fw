@@ -104,6 +104,7 @@ describe('CertFactory.ensureCA', SLOW, () => {
     expect(result).toEqual({
       outcome: 'generated', reason: 'key-mismatch',
       keptAs: [expect.stringMatching(/ca\.crt\.replaced-/), expect.stringMatching(/ca\.key\.replaced-/)],
+      replacedThumbprint: expect.stringMatching(/^[0-9a-f]{40}$/),
     })
     expect(read('ca.crt')).not.toBe(cert)
     const [oldCert, oldKey] = replaced()
@@ -142,12 +143,34 @@ describe('CertFactory.ensureCA', SLOW, () => {
   // #980: a CA issued before the lifetime was cut is valid for ten years, and
   // only an explicit renewal replaces it: replacing it on any setup run would
   // break every container and machine that trusts it, unannounced.
-  it('replaces a valid CA when renewal is asked for, and keeps the old pair', () => {
+  // Renewing retires the old key: keeping it beside the new CA as
+  // ca.key.replaced-* would keep exactly what the renewal is meant to end.
+  // The certificate is kept, and its thumbprint returned so setup can take it
+  // out of the trust store.
+  it('replaces a valid CA when renewal is asked for, keeps its certificate, and deletes its key', () => {
     new CertFactory().ensureCA()
     const cert = read('ca.crt')
-    expect(new CertFactory().ensureCA({ renew: true })).toMatchObject({ outcome: 'generated', reason: 'renew' })
+    const thumbprint = new X509Certificate(cert).fingerprint.replace(/:/g, '').toLowerCase()
+    expect(new CertFactory().ensureCA({ renew: true })).toEqual({
+      outcome: 'generated', reason: 'renew',
+      keptAs: [expect.stringMatching(/ca\.crt\.replaced-/)],
+      replacedThumbprint: thumbprint,
+    })
     expect(read('ca.crt')).not.toBe(cert)
-    expect(replaced()).toHaveLength(2)
+    expect(replaced()).toEqual([expect.stringMatching(/^ca\.crt\.replaced-/)])
+    expect(read(replaced()[0]!)).toBe(cert)
+  })
+
+  it('deletes the key of a CA replaced because it expired, too', () => {
+    new CertFactory().ensureCA()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2200-01-01T00:00:00Z'))
+      expect(new CertFactory().ensureCA()).toMatchObject({ outcome: 'generated', reason: 'expired', replacedThumbprint: expect.stringMatching(/^[0-9a-f]{40}$/) })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(replaced()).toEqual([expect.stringMatching(/^ca\.crt\.replaced-/)])
   })
 
   it('replaces a CA whose CRL distribution point is not the one this install serves', () => {

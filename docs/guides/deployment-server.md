@@ -577,7 +577,8 @@ expires, and `llm-fw start` prints the same warning. Re-running `llm-fw setup`
 in that window replaces it and trusts the new one on this machine; copy the new
 `ca.crt` to every client that trusts it another way. A CA made before #980 is
 valid for ten years: `doctor` names it, and `llm-fw setup --renew-ca` replaces
-it (the old pair is kept beside it as `*.replaced-<timestamp>`).
+it, deletes the old key and removes the old CA from this machine's trust store
+(remove it from every other client by hand).
 
 ---
 
