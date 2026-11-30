@@ -14,8 +14,7 @@ import { writePrivateFile } from './privateFile.js'
  * Windows the directory's ACL, see restrictDirPermissions).
  *
  * It is a file rather than a config key so the dashboard's settings view can
- * never read it back, and it survives restarts so a script that reads it once
- * keeps working.
+ * never read it back. A new one is written on every start (issueLocalToken).
  */
 const FILE = 'local-token'
 const SHAPE = /^[0-9a-f]{48}$/
@@ -36,13 +35,14 @@ export function readLocalToken(dir: string = getLlmFwDir()): string | null {
 }
 
 /**
- * The local token, written first when there is none. A file that does not
- * hold a token of the generated shape is replaced, never trusted: an empty or
- * short value would be a guessable credential.
+ * A fresh local token, written over whatever the file held. `start` calls it
+ * on every start (#984): while llm-fw is stopped another account can listen
+ * on the dashboard port and collect the token from whatever the user runs
+ * then (`llm-fw fp`, a script, the sign-in link), and a token from before
+ * the start is worthless after it. A script that reads the file on each call
+ * keeps working; one that copied the token once does not, by design.
  */
-export function loadOrCreateLocalToken(dir: string = getLlmFwDir()): string {
-  const existing = readLocalToken(dir)
-  if (existing) return existing
+export function issueLocalToken(dir: string = getLlmFwDir()): string {
   const token = generateToken()
   writePrivateFile(localTokenPath(dir), token + '\n')
   return token

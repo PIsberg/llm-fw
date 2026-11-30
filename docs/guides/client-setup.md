@@ -116,7 +116,9 @@ provider's `apiKey`), a caller on this machine presents the local token, so
 another account cannot spend your key (#976). For Claude Code, that is
 `ANTHROPIC_CUSTOM_HEADERS="X-Llm-Fw-Key: $(cat ~/.llm-fw/local-token)"`, or
 `ANTHROPIC_AUTH_TOKEN` set to the token, which the gateway strips before the
-provider sees it.
+provider sees it. `llm-fw start` writes a new token every time it starts
+(#984), so set the variable again after a restart, or read the file when the
+client starts.
 
 **The dashboard and its API on your own machine** take the local token as
 `Authorization: Bearer`, as the password of Basic, or as `?token=`:

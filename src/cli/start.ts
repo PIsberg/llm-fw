@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:os';
 import { getLlmFwDir } from '../config/paths.js';
-import { loadOrCreateLocalToken, localTokenPath } from '../localToken.js';
+import { issueLocalToken, localTokenPath } from '../localToken.js';
 import { lanIPv4 } from '../config/net.js';
 import { watchForStopRequest } from './stopRequest.js';
 import { killPreviousInstance } from './stop.js';
@@ -458,7 +458,9 @@ export async function run(args: string[] = []): Promise<void> {
   // What a caller on this machine presents (#976): loopback carries no user
   // identity, so trusting it bare served every account on the machine. Read
   // after the CA setup above has locked the directory to this user.
-  const localToken = loadOrCreateLocalToken(llmfwDir);
+  // A new one on every start (#984), so a token collected while llm-fw was
+  // down, by whatever listened on its port then, is worthless now.
+  const localToken = issueLocalToken(llmfwDir);
   if (opens.dashboard) {
     const dashboardServer = createDashboardServer(config, eventBus, pipeline, suppressions, metrics, modules, { localToken });
     // A dashboard that cannot listen used to be an unhandled 'error' event (#863).
