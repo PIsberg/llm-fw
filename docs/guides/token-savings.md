@@ -672,9 +672,12 @@ How llm-fw runs lean-ctx:
   another process could take it in between and receive every shell result. No
   other account can hold that address and port beside lean-ctx, and a socket
   whose process the tool does not show counts as someone else's. It asks
-  `netstat` on Windows, `ss` (else `lsof`) on Linux and `lsof` on macOS. If the
-  check fails, or no tool can tell, the module forwards results whole and logs
-  why, as when lean-ctx is missing.
+  `netstat` on Windows and `lsof` on macOS. On Linux it reads `/proc` first
+  (`/proc/net/tcp` and `tcp6`, and lean-ctx's `/proc/<pid>/fd`), which needs no
+  tool, so the slim container image works too; another account's process
+  cannot be read there, so its socket counts as someone else's, as with `ss`,
+  the fallback (else `lsof`). If the check fails, or nothing can tell, the
+  module forwards results whole and logs why, as when lean-ctx is missing.
 - Its own data, config, state and cache folders under `<LLM_FW_DIR>/lean-ctx/`,
   a random token, and telemetry off (`DO_NOT_TRACK=1`,
   `LEAN_CTX_TELEMETRY=off`; lean-ctx sends telemetry by default). Of

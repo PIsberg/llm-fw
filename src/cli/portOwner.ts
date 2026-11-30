@@ -2,6 +2,8 @@ import http from 'node:http';
 import net from 'node:net';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
+import { readFile, readdir, readlink } from 'node:fs/promises';
+import { endianness } from 'node:os';
 import { systemTool } from '../systemTool.js';
 
 /**
@@ -73,14 +75,16 @@ function addressOf(local: string): string {
 
 /**
  * Who listens on `port`, socket by socket, without blocking the event loop:
- * the lean-ctx module asks on a request's path (#982). Null when no tool
+ * the lean-ctx module asks on a request's path (#982). Null when nothing
  * could tell, which is not "nobody". netstat on Windows shows every
- * account's sockets with their pids; `ss` shows every account's sockets and
- * the pid of this account's only, so a line without one is another
- * account's; `lsof` (macOS, or Linux without ss) shows this account's
- * sockets only.
+ * account's sockets with their pids. On Linux /proc is read first: it needs
+ * no tool, which the slim container image has none of, and like `ss` it
+ * shows every account's sockets and the pid of this account's only, so a
+ * socket without one is another account's. `lsof` (macOS, or Linux without
+ * either) shows this account's sockets only. `firstPid`, the process
+ * expected to hold the port, is looked at first.
  */
-export async function listenersAsync(port: number, os: NodeJS.Platform = process.platform): Promise<Listener[] | null> {
+export async function listenersAsync(port: number, os: NodeJS.Platform = process.platform, firstPid?: number): Promise<Listener[] | null> {
   const run = async (file: string, args: string[]): Promise<string | null> => {
     try {
       return (await execFileAsync(file, args, { windowsHide: true, timeout: 5000, encoding: 'utf8' })).stdout;
@@ -94,6 +98,8 @@ export async function listenersAsync(port: number, os: NodeJS.Platform = process
     return out === null ? null : parseNetstatListeners(out, port);
   }
   if (os === 'linux') {
+    const proc = await procListeners(port, realProcFs, firstPid);
+    if (proc !== null) return proc;
     const out = await run('ss', ['-Hltnp', `sport = :${port}`]);
     if (out !== null) return parseSsListeners(out, port);
   }
@@ -130,6 +136,102 @@ export function parseLsofListeners(out: string, port: number): Listener[] {
     else if (line.startsWith('n') && line.endsWith(`:${port}`)) found.push({ address: addressOf(line.slice(1)), pid });
   }
   return found;
+}
+
+/** The parts of the file system procListeners reads, for tests. */
+export interface ProcFs {
+  readFile: (path: string) => Promise<string>;
+  readdir: (path: string) => Promise<string[]>;
+  readlink: (path: string) => Promise<string>;
+  /** /proc/net/tcp prints each address word in the host's byte order. */
+  littleEndian: boolean;
+}
+
+const realProcFs: ProcFs = {
+  readFile: path => readFile(path, 'utf8'),
+  readdir: path => readdir(path),
+  readlink: path => readlink(path),
+  littleEndian: endianness() === 'LE',
+};
+
+/** One 32-bit word of a /proc/net/tcp address as its four bytes, in network order. */
+function wordBytes(hex: string, littleEndian: boolean): number[] {
+  const bytes = [0, 2, 4, 6].map(i => Number.parseInt(hex.slice(i, i + 2), 16));
+  return littleEndian ? bytes.reverse() : bytes;
+}
+
+function procAddress(hex: string, littleEndian: boolean): string {
+  if (hex.length === 8) return wordBytes(hex, littleEndian).join('.');
+  const bytes = [0, 8, 16, 24].flatMap(i => wordBytes(hex.slice(i, i + 8), littleEndian));
+  const groups = Array.from({ length: 8 }, (_, i) => ((bytes[2 * i]! << 8) | bytes[2 * i + 1]!).toString(16));
+  // The URL parser writes an IPv6 address in its shortest form (::1, ::).
+  return new URL(`http://[${groups.join(':')}]/`).hostname.replace(/^\[|\]$/g, '');
+}
+
+/**
+ * `/proc/net/tcp` or `tcp6`: the listening sockets (state 0A) on `port`, with
+ * their inodes. A line is "sl local rem st ... uid timeout inode", the local
+ * address as hex words and the port as hex.
+ */
+export function parseProcNetTcp(out: string, port: number, littleEndian: boolean): Array<{ address: string; inode: string }> {
+  return out.split('\n').flatMap(line => {
+    const cols = line.trim().split(/\s+/);
+    const local = /^([\dA-F]{8}|[\dA-F]{32}):([\dA-F]{4})$/i.exec(cols[1] ?? '');
+    if (!local || cols[3] !== '0A' || Number.parseInt(local[2]!, 16) !== port || !/^\d+$/.test(cols[9] ?? '')) return [];
+    return [{ address: procAddress(local[1]!, littleEndian), inode: cols[9]! }];
+  });
+}
+
+/**
+ * Who listens on `port`, from /proc alone (#982). Each socket's process is
+ * the one whose `/proc/<pid>/fd` links to `socket:[<inode>]`; another
+ * account's process cannot be read, so its socket has no pid, as with `ss`.
+ * `firstPid` is read first, and the walk stops once every socket is placed.
+ * Null when /proc/net/tcp cannot be read.
+ */
+export async function procListeners(port: number, fs: ProcFs = realProcFs, firstPid?: number): Promise<Listener[] | null> {
+  let sockets: Array<{ address: string; inode: string }>;
+  try {
+    sockets = parseProcNetTcp(await fs.readFile('/proc/net/tcp'), port, fs.littleEndian);
+  } catch {
+    return null;
+  }
+  try {
+    sockets.push(...parseProcNetTcp(await fs.readFile('/proc/net/tcp6'), port, fs.littleEndian));
+  } catch { /* no IPv6 */ }
+  const owner = new Map<string, number | null>(sockets.map(s => [`socket:[${s.inode}]`, null]));
+  let left = owner.size;
+  // Places the sockets one process holds; one whose fds cannot be read
+  // (another account's process, or gone) places none.
+  const place = async (pid: string): Promise<void> => {
+    let fds: string[];
+    try {
+      fds = await fs.readdir(`/proc/${pid}/fd`);
+    } catch {
+      return;
+    }
+    for (const fd of fds) {
+      const link = await fs.readlink(`/proc/${pid}/fd/${fd}`).catch(() => '');
+      if (owner.get(link) === null) {
+        owner.set(link, Number(pid));
+        left--;
+      }
+    }
+  };
+  if (firstPid !== undefined && left > 0) await place(String(firstPid));
+  if (left > 0) {
+    let pids: string[];
+    try {
+      pids = (await fs.readdir('/proc')).filter(name => /^\d+$/.test(name) && name !== String(firstPid));
+    } catch {
+      return null;
+    }
+    for (const pid of pids) {
+      if (left === 0) break;
+      await place(pid);
+    }
+  }
+  return sockets.map(s => ({ address: s.address, pid: owner.get(`socket:[${s.inode}]`) ?? null }));
 }
 
 /** Whether the server on 127.0.0.1:`port` answers a plain GET the way llm-fw's proxy or dashboard does. */
