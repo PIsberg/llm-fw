@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import http from 'node:http'
-import { freeLlmFwPort, listeningPids, answersAsLlmFw, waitForPortFree } from '../../src/cli/portOwner.js'
+import { freeLlmFwPort, listeningPids, answersAsLlmFw, waitForPortFree, parseNetstatListeners, parseSsListeners, parseLsofListeners } from '../../src/cli/portOwner.js'
 
 // #863: `llm-fw start` killed whatever listened on the proxy or dashboard
 // port, an unrelated dev server included. It now stops an owner only when
@@ -35,6 +35,20 @@ describe('freeLlmFwPort', () => {
       '  TCP    127.0.0.1:8080         127.0.0.1:50000        ESTABLISHED     8180',
     ].join('\r\n')
     expect(listeningPids(8080, { os: 'win32', run: () => out, selfPid: 1 })).toEqual([6160])
+  })
+
+  // #982: lsof is missing from slim Linux images; ss (iproute2) answers there.
+  it('falls back to ss when lsof is missing, and finds the pid of the listener', () => {
+    const run = (file: string): string => {
+      if (file === 'lsof') throw Object.assign(new Error('spawn lsof ENOENT'), { code: 'ENOENT' })
+      return 'LISTEN 0 511 127.0.0.1:43123 0.0.0.0:* users:(("lean-ctx",pid=4242,fd=9))\n'
+    }
+    expect(listeningPids(43123, { os: 'linux', run, selfPid: 1 })).toEqual([4242])
+  })
+
+  it('finds nobody when no tool can tell, rather than throwing', () => {
+    const run = (): string => { throw new Error('ENOENT') }
+    expect(listeningPids(43123, { os: 'linux', run, selfPid: 1 })).toEqual([])
   })
 })
 
@@ -82,5 +96,35 @@ describe('waitForPortFree', () => {
       await new Promise<void>(resolve => holder.close(() => resolve()))
     }
     expect(await waitForPortFree(port, '127.0.0.1', 300)).toBe(true)
+  })
+})
+
+// #982: the lean-ctx module needs each socket on its port with its address,
+// and a socket whose process the tool does not show must read as unknown,
+// never as nobody: ss shows another account's sockets without a pid.
+describe('listeners on a port, socket by socket (#982)', () => {
+  it('reads netstat -ano, IPv4 and IPv6, and only the port asked for', () => {
+    const out = [
+      '  TCP    127.0.0.1:43123        0.0.0.0:0              LISTENING       2064',
+      '  TCP    [::]:43123             [::]:0                 LISTENING       777',
+      '  TCP    127.0.0.1:431230       0.0.0.0:0              LISTENING       9',
+      '  TCP    127.0.0.1:43123        127.0.0.1:50000        ESTABLISHED     2064',
+    ].join('\r\n')
+    expect(parseNetstatListeners(out, 43123)).toEqual([{ address: '127.0.0.1', pid: 2064 }, { address: '::', pid: 777 }])
+  })
+
+  it('reads ss, and a line whose process ss hides has no pid', () => {
+    const out = [
+      'LISTEN 0 511 127.0.0.1:43123 0.0.0.0:* users:(("lean-ctx",pid=4242,fd=9))',
+      'LISTEN 0 511 [::1]:43123 [::]:*',
+    ].join('\n')
+    expect(parseSsListeners(out, 43123)).toEqual([{ address: '127.0.0.1', pid: 4242 }, { address: '::1', pid: null }])
+  })
+
+  it('reads lsof -F pn, one entry per socket', () => {
+    const out = ['p4242', 'f9', 'n127.0.0.1:43123', 'f10', 'n[::1]:43123', 'p55', 'f3', 'n*:43123'].join('\n')
+    expect(parseLsofListeners(out, 43123)).toEqual([
+      { address: '127.0.0.1', pid: 4242 }, { address: '::1', pid: 4242 }, { address: '*', pid: 55 },
+    ])
   })
 })

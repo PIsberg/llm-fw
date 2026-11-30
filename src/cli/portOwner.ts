@@ -1,6 +1,7 @@
 import http from 'node:http';
 import net from 'node:net';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { systemTool } from '../systemTool.js';
 
 /**
@@ -14,6 +15,8 @@ import { systemTool } from '../systemTool.js';
  * dashboard's page does too. Only an owner whose port answers that way is
  * stopped.
  */
+const execFileAsync = promisify(execFile);
+
 export interface PortOwnerDeps {
   os: NodeJS.Platform;
   /** Runs a program without a shell and returns its stdout; throws on failure. */
@@ -21,26 +24,112 @@ export interface PortOwnerDeps {
   selfPid: number;
 }
 
+/** The commands that list who listens on `port`, in the order they are tried. No shell, so the port can never be read as a command. */
+function ownerQueries(port: number, os: NodeJS.Platform): Array<{ file: string; args: string[]; parse: (out: string) => number[] }> {
+  if (os === 'win32') {
+    return [{
+      file: systemTool('netstat', os), args: ['-ano'],
+      parse: out => out.split(/\r?\n/).flatMap(line => {
+        const m = /:(\d+)\s+\S+\s+LISTENING\s+(\d+)/.exec(line);
+        return m && Number(m[1]) === port ? [Number(m[2])] : [];
+      }),
+    }];
+  }
+  return [
+    { file: 'lsof', args: ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], parse: out => out.trim().split('\n').map(s => Number.parseInt(s, 10)) },
+    // iproute2, where lsof is not installed (a slim container, #982). It shows
+    // the pid of a socket this user owns: "users:(("lean-ctx",pid=123,fd=9))".
+    {
+      file: 'ss', args: ['-Hltnp', `sport = :${port}`],
+      parse: out => [...out.matchAll(/pid=(\d+)/g)].map(m => Number(m[1])),
+    },
+  ];
+}
+
+function owners(found: number[], selfPid: number): number[] {
+  const pids = new Set(found.filter(pid => Number.isInteger(pid) && pid > 0));
+  pids.delete(selfPid);
+  return [...pids];
+}
+
 /** The processes listening on `port`, this one excluded. */
 export function listeningPids(port: number, deps: PortOwnerDeps): number[] {
-  const pids = new Set<number>();
-  try {
-    if (deps.os === 'win32') {
-      const out = deps.run(systemTool('netstat', deps.os), ['-ano']);
-      for (const line of out.split(/\r?\n/)) {
-        const m = /:(\d+)\s+\S+\s+LISTENING\s+(\d+)/.exec(line);
-        if (m && Number(m[1]) === port) pids.add(Number(m[2]));
-      }
-    } else {
-      // No shell, so the port can never be read as a command.
-      for (const s of deps.run('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN']).trim().split('\n')) {
-        const pid = Number.parseInt(s, 10);
-        if (pid) pids.add(pid);
-      }
+  for (const q of ownerQueries(port, deps.os)) {
+    try {
+      return owners(q.parse(deps.run(q.file, q.args)), deps.selfPid);
+    } catch { /* the tool is missing: try the next one */ }
+  }
+  return [];
+}
+
+/** One listening socket on a port: the address it is bound to, and its process when the tool may show it. */
+export interface Listener { address: string; pid: number | null }
+
+/** "127.0.0.1:43123", "[::1]:43123", "*:43123" to the address, without brackets. */
+function addressOf(local: string): string {
+  const at = local.lastIndexOf(':');
+  return (at < 0 ? local : local.slice(0, at)).replace(/^\[|\]$/g, '');
+}
+
+/**
+ * Who listens on `port`, socket by socket, without blocking the event loop:
+ * the lean-ctx module asks on a request's path (#982). Null when no tool
+ * could tell, which is not "nobody". netstat on Windows shows every
+ * account's sockets with their pids; `ss` shows every account's sockets and
+ * the pid of this account's only, so a line without one is another
+ * account's; `lsof` (macOS, or Linux without ss) shows this account's
+ * sockets only.
+ */
+export async function listenersAsync(port: number, os: NodeJS.Platform = process.platform): Promise<Listener[] | null> {
+  const run = async (file: string, args: string[]): Promise<string | null> => {
+    try {
+      return (await execFileAsync(file, args, { windowsHide: true, timeout: 5000, encoding: 'utf8' })).stdout;
+    } catch (err) {
+      // lsof exits 1 when nothing matches: an answer, not a missing tool.
+      return file === 'lsof' && (err as { code?: unknown }).code === 1 ? '' : null;
     }
-  } catch { /* the tool is missing, or nothing listens */ }
-  pids.delete(deps.selfPid);
-  return [...pids].filter(pid => pid > 0);
+  };
+  if (os === 'win32') {
+    const out = await run(systemTool('netstat', os), ['-ano']);
+    return out === null ? null : parseNetstatListeners(out, port);
+  }
+  if (os === 'linux') {
+    const out = await run('ss', ['-Hltnp', `sport = :${port}`]);
+    if (out !== null) return parseSsListeners(out, port);
+  }
+  const out = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-F', 'pn']);
+  return out === null ? null : parseLsofListeners(out, port);
+}
+
+/** `netstat -ano` lines: "  TCP    127.0.0.1:43123    0.0.0.0:0    LISTENING    25164". */
+export function parseNetstatListeners(out: string, port: number): Listener[] {
+  return out.split(/\r?\n/).flatMap(line => {
+    const m = /^\s*TCP\s+(\S+)\s+\S+\s+LISTENING\s+(\d+)\s*$/.exec(line);
+    if (!m || !m[1]!.endsWith(`:${port}`)) return [];
+    return [{ address: addressOf(m[1]!), pid: Number(m[2]) }];
+  });
+}
+
+/** `ss -Hltnp` lines: "LISTEN 0 511 127.0.0.1:43123 0.0.0.0:* users:(("lean-ctx",pid=123,fd=9))". */
+export function parseSsListeners(out: string, port: number): Listener[] {
+  return out.split(/\r?\n/).flatMap(line => {
+    const cols = line.trim().split(/\s+/);
+    const local = cols[3];
+    if (cols[0] !== 'LISTEN' || !local?.endsWith(`:${port}`)) return [];
+    const pid = /pid=(\d+)/.exec(line);
+    return [{ address: addressOf(local), pid: pid ? Number(pid[1]) : null }];
+  });
+}
+
+/** `lsof -F pn` output: a "p<pid>" line, then one "n<address>:<port>" line per socket of that process. */
+export function parseLsofListeners(out: string, port: number): Listener[] {
+  const found: Listener[] = [];
+  let pid: number | null = null;
+  for (const line of out.split(/\r?\n/)) {
+    if (line.startsWith('p')) pid = Number.parseInt(line.slice(1), 10) || null;
+    else if (line.startsWith('n') && line.endsWith(`:${port}`)) found.push({ address: addressOf(line.slice(1)), pid });
+  }
+  return found;
 }
 
 /** Whether the server on 127.0.0.1:`port` answers a plain GET the way llm-fw's proxy or dashboard does. */
