@@ -128,10 +128,13 @@
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^5.0.3"
   },
-  "//overrides": "READ THIS BEFORE TRUSTING AN ENTRY HERE. npm honours `overrides` only from the ROOT project, so every entry below cleans this repo's own node_modules and CI and nothing else. Anyone who installs llm-fw as a dependency still resolves the parent's original pin. Check with `npm install <tarball>` in an empty directory: sharp, adm-zip and global-agent left this list once transformers 4.3.2 covered them (#511, 2026-11-02: 0 vulnerabilities). A consumer-visible fix has to come from the parent's own range, so treat a cleared `npm audit` here as a statement about this repo, not about what users install. Drop an entry once the parent's range covers the fix.",
+  "//overrides": "READ THIS BEFORE TRUSTING AN ENTRY HERE. npm honours `overrides` only from the ROOT project, so every entry below cleans this repo's own node_modules and CI and nothing else. Anyone who installs llm-fw as a dependency still resolves the parent's original pin. Check with `npm install <tarball>` in an empty directory: sharp, adm-zip and global-agent left this list once transformers 4.3.2 covered them (#511, 2026-11-02: 0 vulnerabilities). A consumer-visible fix has to come from the parent's own range, so treat a cleared `npm audit` here as a statement about this repo, not about what users install. Drop an entry once the parent's range covers the fix. The typescript-estree entry is not a security fix: 8.73 declares an optional peer on a TypeScript 7.1 nightly (its experimental tsgo backend, which this repo does not enable), and npm before 11.17 (Node 22's and 24's) then fails `npm ci` wanting a nested nightly that changes every day. Pointing the peer at the root's own @typescript/native keeps the tree stable; drop it once the peer range admits a stable 7.x.",
   "overrides": {
     "qs": "^6.16.3",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.1",
+    "@typescript-eslint/typescript-estree": {
+      "@typescript/native": "$@typescript/native"
+    }
   },
   "allowScripts": {
     "esbuild": false,
