@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, extname, join, resolve } from 'node:path';
 import { AI_PROVIDER_HOSTS, AI_PROVIDER_DOMAINS, AI_PROVIDER_INTERCEPT_DOMAINS } from './providers.js';
 import { getLlmFwDir } from './paths.js';
+import { isDomainPattern, isHostname } from './hostnames.js';
 
 export const DEFAULT_CONFIG: Config = {
   // Say on `llm-fw start` when npm has a newer release (#597). Override via
@@ -763,6 +764,12 @@ function buildConfig(observe = true): Config {
     if (value) apply(config, value);
   }
 
+  // Every host name is checked before anything uses it (#979): targets end up
+  // in the machine-wide hosts file, written with administrator rights.
+  checkHostNames('targets', config.targets, isHostname, 'a hostname');
+  checkHostNames('extraTargets', config.extraTargets ?? [], isHostname, 'a hostname');
+  checkHostNames('proxy.interceptDomains', config.proxy.interceptDomains ?? [], isDomainPattern, 'a domain pattern');
+
   // extraTargets is the additive path: appended (deduplicated) to targets so a
   // self-hosted endpoint can be covered without redeclaring the built-in
   // registry. Applied last so it sees env-supplied entries too.
@@ -777,6 +784,19 @@ function buildConfig(observe = true): Config {
   if (observe && config.enforcement === 'observe') applyObserveMode(config);
 
   return config;
+}
+
+/**
+ * Refuse a list entry that is not a host name, naming the key (#979). The
+ * value is shown JSON-quoted, so a newline or a space in it is visible.
+ */
+function checkHostNames(key: string, names: readonly unknown[], valid: (name: unknown) => boolean, what: string): void {
+  for (const name of names) {
+    if (valid(name)) continue;
+    const shown = JSON.stringify(typeof name === 'string' && name.length > 80 ? name.slice(0, 80) + '…' : name);
+    const star = what === 'a domain pattern' ? ", and '*'" : '';
+    throw new Error(`llm-fw: ${key} holds ${shown}, which is not ${what}: only letters, digits, '-' and '.', in labels of 1 to 63 characters${star}. It is set in a config file or by its LLM_FW_* variable. Fix or remove it; nothing was changed.`);
+  }
 }
 
 /** Parse a comma-separated env value into a trimmed, non-empty string list. */

@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.11.129
+
+Unchanged from 2026.11.128: config load refuses a `targets`, `extraTargets` or `proxy.interceptDomains` entry that is not a host name (#979). `src/config/config.ts` is digested whole; no default and no verdict changed. `npm run fpr` re-run 2026-11-29: within the SLO, unchanged.
+
 ## Result, ruleset 2026.11.128
 
 Unchanged from 2026.11.127: `src/config/config.ts` gained the `LLM_FW_DASHBOARD_TLS_*` overrides (#977), and the file is digested whole; no default and no verdict changed. `npm run fpr` re-run 2026-11-29: within the SLO, unchanged.

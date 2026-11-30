@@ -176,6 +176,7 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.11.129 (#979: host names checked at config load; fpr re-run 2026-11-29, unchanged).
   // Held at ruleset 2026.11.128 (#977: dashboard TLS env overrides in config.ts; fpr re-run 2026-11-29, unchanged).
   // Held at ruleset 2026.11.127 (#954: SseGate.finish reports held decisions; no verdict change).
   // Held at ruleset 2026.11.126 (#951: classifier windows read whole by the real tokenizer; the cheap pipeline is unchanged).
