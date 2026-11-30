@@ -87,15 +87,13 @@ const WINDOWS_1252: ReadonlyMap<number, number> = new Map([
   [0x92, 0x2019], [0x93, 0x201c], [0x94, 0x201d], [0x95, 0x2022], [0x96, 0x2013], [0x97, 0x2014], [0x98, 0x02dc],
   [0x99, 0x2122], [0x9a, 0x0161], [0x9b, 0x203a], [0x9c, 0x0153], [0x9e, 0x017e], [0x9f, 0x0178],
 ])
-// The names read before #674, in any case, as they were. Every other name is
-// looked up case-sensitively in the HTML list (HTML_ENTITIES), as CommonMark
-// and a browser do: `&commat;` writes an `@` that turns a trusted host into
-// userinfo, `&wopf;` a letter IDNA folds into the host. Maps, not objects, so
-// `&constructor;` is not a name.
-const NAMED_ENTITY: ReadonlyMap<string, string> = new Map([
-  ['colon', ':'], ['sol', '/'], ['bsol', '\\'], ['tab', '\t'], ['newline', '\n'], ['lpar', '('], ['rpar', ')'],
-  ['quot', '"'], ['apos', "'"], ['amp', '&'], ['lt', '<'], ['gt', '>'],
-])
+// Every name is looked up case-sensitively in the HTML list (HTML_ENTITIES),
+// as CommonMark and a browser do: `&commat;` writes an `@` that turns a
+// trusted host into userinfo, `&wopf;` a letter IDNA folds into the host. A
+// name in another case stays as written, as in the browser: decoding `&SOL;`
+// to `/` (as the scanner did from #580) moved `@webhook.site` after it into
+// the path (push security review of #674). A Map, so `&constructor;` is not
+// a name.
 // What a backslash escapes in CommonMark; before anything else it is literal.
 const CM_ESCAPE_RE = /\\([!-/:-@[-`{-~])/g
 const WHITESPACE_RE = /\s/
@@ -113,7 +111,7 @@ function numberText(dec: string | undefined, hex: string | undefined): string | 
 }
 
 function decodeName(all: string, name: string): string {
-  return HTML_ENTITIES.get(name) ?? NAMED_ENTITY.get(name.toLowerCase()) ?? all
+  return HTML_ENTITIES.get(name) ?? all
 }
 
 function decodeMarkdownEntity(all: string, dec: string | undefined, hex: string | undefined, name: string): string {
