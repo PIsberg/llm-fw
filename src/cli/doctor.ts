@@ -533,7 +533,7 @@ export function classifyCaTrust(diskFp: string | null, storeFps: string[] | null
  */
 export function trustStoreTool(os: OS, env: NodeJS.ProcessEnv = process.env): string | null {
   if (os === 'win32') return systemTool('certutil', os, env)
-  return os === 'darwin' ? '/usr/bin/security' : null
+  return os === 'darwin' ? systemTool('security', 'darwin') : null
 }
 
 /** The llm-fw CA fingerprints in the OS trust store; null = couldn't read it. */
