@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.11.130
+
+Unchanged from 2026.11.129: the opt-in classifier (Stage 2.5) leaves the security review plugin's block out only when it has the plugin's exact structure (#956); the cheap pipeline this gate runs does not include it. `npm run fpr` re-run 2026-11-30: within the SLO, unchanged.
+
 ## Result, ruleset 2026.11.129
 
 Unchanged from 2026.11.128: config load refuses a `targets`, `extraTargets` or `proxy.interceptDomains` entry that is not a host name (#979). `src/config/config.ts` is digested whole; no default and no verdict changed. `npm run fpr` re-run 2026-11-29: within the SLO, unchanged.
