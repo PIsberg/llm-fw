@@ -162,8 +162,8 @@ class Sidecar {
    * missing.
    */
   private async ownsPort(): Promise<boolean> {
-    const listeners = await listenersAsync(this.port)
     const mine = this.child.pid ?? -1
+    const listeners = await listenersAsync(this.port, process.platform, mine)
     // Two conditions. The process the module started holds 127.0.0.1:P
     // itself, the address every request goes to: no other account can hold
     // that address and port beside it, on Windows, Linux or macOS, whatever a
@@ -174,7 +174,7 @@ class Sidecar {
     const foreign = listeners?.filter(l => l.pid !== mine) ?? []
     if (mine > 0 && holds && foreign.length === 0) return true
     this.refuse(listeners === null
-      ? 'could not tell which process listens on its port (needs netstat, ss or lsof)'
+      ? 'could not tell which process listens on its port (needs /proc, netstat, ss or lsof)'
       : foreign.length > 0
         ? `port ${this.port} is also held by another process (${foreign.map(l => l.pid ?? 'unknown').join(', ')})`
         : `lean-ctx does not hold 127.0.0.1:${this.port}`)

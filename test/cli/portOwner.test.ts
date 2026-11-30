@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
+import net from 'node:net'
 import http from 'node:http'
-import { freeLlmFwPort, listeningPids, answersAsLlmFw, waitForPortFree, parseNetstatListeners, parseSsListeners, parseLsofListeners } from '../../src/cli/portOwner.js'
+import { freeLlmFwPort, listeningPids, answersAsLlmFw, waitForPortFree, parseNetstatListeners, parseSsListeners, parseLsofListeners, parseProcNetTcp, procListeners, type ProcFs } from '../../src/cli/portOwner.js'
 
 // #863: `llm-fw start` killed whatever listened on the proxy or dashboard
 // port, an unrelated dev server included. It now stops an owner only when
@@ -126,5 +127,82 @@ describe('listeners on a port, socket by socket (#982)', () => {
     expect(parseLsofListeners(out, 43123)).toEqual([
       { address: '127.0.0.1', pid: 4242 }, { address: '::1', pid: 4242 }, { address: '*', pid: 55 },
     ])
+  })
+
+  // The slim container image has none of netstat, ss or lsof, so the opt-in
+  // lean-ctx image could never use its sidecar after #982 (the Docker smoke
+  // test failed). /proc needs no tool, and like ss it shows every account's
+  // sockets but only this account's processes.
+  const TCP = [
+    '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
+    '   0: 0100007F:A873 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11111 1 0000000000000000 100 0 0 10 0',
+    '   1: 00000000:A873 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 22222 1 0000000000000000 100 0 0 10 0',
+    '   2: 0100007F:A873 0100007F:C350 01 00000000:00000000 00:00000000 00000000  1000        0 33333 1 0000000000000000 20 4 30 10 -1',
+    '   3: 0100007F:A874 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 44444 1 0000000000000000 100 0 0 10 0',
+  ].join('\n')
+  const TCP6 = [
+    '  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
+    '   0: 00000000000000000000000001000000:A873 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 55555 1 0000000000000000 100 0 0 10 0',
+  ].join('\n')
+
+  it('reads /proc/net/tcp and tcp6: listening sockets on the port, with their inodes', () => {
+    expect(parseProcNetTcp(TCP, 43123, true)).toEqual([{ address: '127.0.0.1', inode: '11111' }, { address: '0.0.0.0', inode: '22222' }])
+    expect(parseProcNetTcp(TCP6, 43123, true)).toEqual([{ address: '::1', inode: '55555' }])
+    // A big-endian kernel prints the address word as it is.
+    expect(parseProcNetTcp(TCP.replaceAll('0100007F', '7F000001'), 43123, false)[0]).toEqual({ address: '127.0.0.1', inode: '11111' })
+  })
+
+  function fakeProc(fds: Record<string, Record<string, string>>, files: Record<string, string> = { '/proc/net/tcp': TCP, '/proc/net/tcp6': TCP6 }): ProcFs {
+    const missing = (p: string) => Object.assign(new Error(`EACCES ${p}`), { code: 'EACCES' })
+    return {
+      littleEndian: true,
+      readFile: async p => { if (p in files) return files[p]!; throw missing(p) },
+      readdir: async p => {
+        if (p === '/proc') return [...Object.keys(fds), 'self', 'net', '999']
+        const pid = /^\/proc\/(\d+)\/fd$/.exec(p)?.[1]
+        if (pid && fds[pid]) return Object.keys(fds[pid]!)
+        throw missing(p)
+      },
+      readlink: async p => {
+        const m = /^\/proc\/(\d+)\/fd\/(\d+)$/.exec(p)
+        const link = m ? fds[m[1]!]?.[m[2]!] : undefined
+        if (link === undefined) throw missing(p)
+        return link
+      },
+    }
+  }
+
+  it('finds the process behind each socket through /proc/<pid>/fd, and none for a process it may not read', async () => {
+    const fs = fakeProc({ 4242: { 3: 'pipe:[1]', 9: 'socket:[11111]', 10: 'socket:[55555]' } })
+    expect(await procListeners(43123, fs)).toEqual([
+      { address: '127.0.0.1', pid: 4242 }, { address: '0.0.0.0', pid: null }, { address: '::1', pid: 4242 },
+    ])
+  })
+
+  it('looks at the process it is told to first, and answers null without /proc/net/tcp', async () => {
+    const fs = fakeProc({ 7: { 1: 'socket:[22222]' }, 4242: { 9: 'socket:[11111]', 10: 'socket:[55555]' } })
+    const read: string[] = []
+    const spy: ProcFs = { ...fs, readdir: async p => { read.push(p); return fs.readdir(p) } }
+    expect(await procListeners(43123, spy, 4242)).toEqual([
+      { address: '127.0.0.1', pid: 4242 }, { address: '0.0.0.0', pid: 7 }, { address: '::1', pid: 4242 },
+    ])
+    expect(read[0]).toBe('/proc/4242/fd')
+    expect(await procListeners(43123, fakeProc({}, {}))).toBeNull()
+    expect(await procListeners(43123, fakeProc({}, { '/proc/net/tcp': TCP }))).toEqual([
+      { address: '127.0.0.1', pid: null }, { address: '0.0.0.0', pid: null },
+    ])
+  })
+
+  // The real /proc, on Linux only (CI's Ubuntu runners; not run on Windows
+  // or macOS): a server this process holds is found with this pid.
+  it.runIf(process.platform === 'linux')('finds a socket this process listens on in the real /proc', async () => {
+    const server = net.createServer()
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (server.address() as net.AddressInfo).port
+      expect(await procListeners(port, undefined, process.pid)).toEqual([{ address: '127.0.0.1', pid: process.pid }])
+    } finally {
+      server.close()
+    }
   })
 })
