@@ -55,7 +55,9 @@ Rules that must not regress:
 - `/healthz`, `/livez` and `/readyz` answer before auth. A kubelet cannot
   present a token.
 - The dashboard page (`GET /`) carries `Content-Security-Policy: default-src
-  'none'` with inline-only scripts and styles, `connect-src 'self'` and
+  'none'` with scripts allowed by a per-response nonce only (#978: no
+  `'unsafe-inline'` in `script-src`, no inline `on*=` handler; a control names
+  an allowlisted action in `data-act`) and inline styles, `connect-src 'self'` and
   `frame-ancestors 'none'`. A new asset or fetch target on the page has to fit
   that policy, not loosen it: pinned by
   `test/dashboard/dashboard.integration.test.ts` and `test/dashboard/csp.spec.ts`.

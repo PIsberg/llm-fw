@@ -140,7 +140,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     // Split on the literal tags the page emits rather than a tag regex: the
     // page is ours, so there are no case or attribute variants to match, and a
     // regex here reads as a (bad) HTML filter to CodeQL's js/bad-tag-filter.
-    const scripts = res.body.split('<script>').slice(1).map((s) => s.slice(0, s.indexOf('</script>')))
+    const scripts = res.body.split(/<script\b[^>]*>/i).slice(1).map((s) => s.slice(0, s.indexOf('</script>')))
     expect(scripts.length).toBeGreaterThanOrEqual(2)
     for (const src of scripts) expect(() => new vm.Script(src)).not.toThrow()
   })
@@ -160,8 +160,10 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
   // <iframe> that ever slipped past esc() would not load, frame-ancestors
   // 'none' means no site can frame the dashboard to click-jack its live
   // switches, and connect-src 'self' keeps the page's fetches and the /events
-  // stream same-origin. 'unsafe-inline' is required: every script and style
-  // ships inline, and the handlers are on* attributes. 'unsafe-eval' is not.
+  // stream same-origin. Scripts run by a nonce fresh on every response (#978):
+  // 'unsafe-inline' in script-src let an on* handler that slipped past esc()
+  // run, and same-origin script passes the CSRF guard. Styles stay
+  // 'unsafe-inline' (style attributes, no script). 'unsafe-eval' is not granted.
   // test/dashboard/csp.spec.ts drives the real page under this policy and
   // fails on the first violation, so a directive the page needs cannot be
   // dropped here without that going red.
@@ -179,7 +181,9 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     expect(directives.get('frame-ancestors')).toEqual(["'none'"])
     expect(directives.get('base-uri')).toEqual(["'none'"])
     expect(directives.get('connect-src')).toEqual(["'self'"])
-    expect(directives.get('script-src')).toEqual(["'unsafe-inline'"])
+    const scriptSrc = directives.get('script-src') ?? []
+    expect(scriptSrc).toHaveLength(1)
+    expect(scriptSrc[0]).toMatch(/^'nonce-[A-Za-z0-9+/=_-]{16,}'$/)
     expect(directives.get('style-src')).toEqual(["'unsafe-inline'"])
     expect(directives.get('img-src')).toEqual(["'self'", 'data:'])
     expect(directives.get('form-action')).toEqual(["'self'"])
@@ -187,6 +191,24 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     expect(res.headers['x-content-type-options']).toBe('nosniff')
     expect(res.headers['x-frame-options']).toBe('DENY')
     expect(res.headers['referrer-policy']).toBe('no-referrer')
+  })
+
+  it('GET / runs only its own scripts: each carries the nonce the header names, fresh on every response (#978)', async () => {
+    const nonceOf = (csp: unknown): string => /'nonce-([^']+)'/.exec(String(csp))?.[1] ?? ''
+    const a = await req(server, 'GET', '/')
+    const b = await req(server, 'GET', '/')
+    const na = nonceOf(a.headers['content-security-policy'])
+    expect(na).not.toBe('')
+    expect(nonceOf(b.headers['content-security-policy'])).not.toBe(na)
+    const tags = a.body.match(/<script\b[^>]*>/gi) ?? []
+    expect(tags.length).toBeGreaterThan(0)
+    for (const tag of tags) expect(tag).toBe(`<script nonce="${na}">`)
+    expect(a.body).not.toContain('__LLM_FW_NONCE__')
+  })
+
+  it('GET / has no inline event-handler attributes, which the policy would refuse (#978)', async () => {
+    const res = await req(server, 'GET', '/')
+    expect(res.body.match(/<[a-z][^>]*\son[a-z]+\s*=/gi) ?? []).toEqual([])
   })
 
   it('GET /api/events returns 200 JSON array', async () => {
@@ -905,7 +927,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
   it('GET / HTML exposes the Settings tab and the ASCII Smuggling defense', async () => {
     const res = await req(server, 'GET', '/')
     expect(res.status).toBe(200)
-    expect(res.body).toContain("showTab('settings', this)")
+    expect(res.body).toContain('data-act="tab" data-tab="settings"')
     expect(res.body).toContain('ASCII Smuggling')
     expect(res.body).toContain('s-ascii')
   })

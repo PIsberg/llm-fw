@@ -4,6 +4,9 @@
 // test/dashboard/csp.spec.ts). Split out of server.ts (#876), which serves it.
 import { playgroundExamplesScript } from './playgroundExamples.js'
 
+/** Filled with a fresh nonce for every response (#978): the page's scripts carry it, and the policy allows nothing else. */
+export const NONCE_SLOT = '__LLM_FW_NONCE__'
+
 export const DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -12,7 +15,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 <meta name="color-scheme" content="light dark">
 <title>llm-fw Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0e14'/%3E%3Cpath d='M32 9 51 16v14c0 12-8 21-19 25-11-4-19-13-19-25V16z' fill='none' stroke='%232dd4ea' stroke-width='5' stroke-linejoin='round'/%3E%3C/svg%3E">
-<script>try { var t = localStorage.getItem('llm-fw-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (_) {}</script>
+<script nonce="${NONCE_SLOT}">try { var t = localStorage.getItem('llm-fw-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (_) {}</script>
 <style>
   /* ── Design tokens ──────────────────────────────────────────────────────── */
   :root {
@@ -636,7 +639,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         </div>
       </details>
       <span class="live-pill" title="Connected to the event stream"><span class="live-dot"></span>Live</span>
-      <button id="theme-toggle" class="icon-btn" type="button" title="Switch between light and dark" aria-label="Switch between light and dark" onclick="toggleTheme()">
+      <button id="theme-toggle" class="icon-btn" type="button" title="Switch between light and dark" aria-label="Switch between light and dark" data-act="theme">
         <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
         <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       </button>
@@ -662,23 +665,23 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   </div>
 
   <nav class="tabs" aria-label="Dashboard sections">
-    <button class="tab-btn active" onclick="showTab('events', this)">Events</button>
-    <button class="tab-btn" onclick="showTab('playground', this)">Prompt Testing</button>
-    <button class="tab-btn" onclick="showTab('traffic', this)">Live Traffic</button>
-    <button class="tab-btn" onclick="showTab('mcp', this)">MCP Traffic <span id="mcp-count" class="count">0</span></button>
-    <button class="tab-btn" onclick="showTab('prompts', this)">Prompts</button>
-    <button class="tab-btn" onclick="showTab('modules', this)">Modules</button>
-    <button class="tab-btn" onclick="showTab('settings', this)">Settings</button>
+    <button class="tab-btn active" data-act="tab" data-tab="events">Events</button>
+    <button class="tab-btn" data-act="tab" data-tab="playground">Prompt Testing</button>
+    <button class="tab-btn" data-act="tab" data-tab="traffic">Live Traffic</button>
+    <button class="tab-btn" data-act="tab" data-tab="mcp">MCP Traffic <span id="mcp-count" class="count">0</span></button>
+    <button class="tab-btn" data-act="tab" data-tab="prompts">Prompts</button>
+    <button class="tab-btn" data-act="tab" data-tab="modules">Modules</button>
+    <button class="tab-btn" data-act="tab" data-tab="settings">Settings</button>
   </nav>
 
   <div id="tab-events" class="tab-panel active">
     <div class="panel-toolbar">
-      <input id="events-filter" class="events-filter" type="search" placeholder="Filter by event ID, endpoint, target or payload" oninput="filterEvents(this.value)">
+      <input id="events-filter" class="events-filter" type="search" placeholder="Filter by event ID, endpoint, target or payload">
       <span class="events-export" title="Download events as a file: from the audit log when it is on, otherwise the events held in memory">
         <label>From <input id="export-since" type="datetime-local"></label>
         <label>To <input id="export-until" type="datetime-local"></label>
         <select id="export-format" aria-label="Export format"><option value="jsonl">JSONL</option><option value="csv">CSV</option></select>
-        <button type="button" class="btn" onclick="exportEvents()">Export</button>
+        <button type="button" class="btn" data-act="export">Export</button>
       </span>
     </div>
     <div class="table-wrap">
@@ -777,32 +780,32 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   <div id="tab-playground" class="tab-panel">
     <div class="playground-wrap">
       <div class="pg-mode" id="pg-cats">
-        <button class="pg-mode-btn active" data-cat="injection" onclick="setPgCat('injection', this)">Prompt Injection</button>
-        <button class="pg-mode-btn" data-cat="ascii" onclick="setPgCat('ascii', this)">ASCII Smuggling</button>
-        <button class="pg-mode-btn" data-cat="image" onclick="setPgCat('image', this)">Image / Document</button>
-        <button class="pg-mode-btn" data-cat="rag" onclick="setPgCat('rag', this)">RAG Poisoning</button>
-        <button class="pg-mode-btn" data-cat="dlp" onclick="setPgCat('dlp', this)">Data Loss</button>
-        <button class="pg-mode-btn" data-cat="mcp" onclick="setPgCat('mcp', this)">MCP Tools</button>
-        <button class="pg-mode-btn" data-cat="guardrails" onclick="setPgCat('guardrails', this)">Security Guardrails</button>
-        <button class="pg-mode-btn" data-cat="url" onclick="setPgCat('url', this)">URL / Exfil</button>
-        <button class="pg-mode-btn" data-cat="dos" onclick="setPgCat('dos', this)">Rate Limit / DoS</button>
+        <button class="pg-mode-btn active" data-cat="injection" data-act="pg-cat">Prompt Injection</button>
+        <button class="pg-mode-btn" data-cat="ascii" data-act="pg-cat">ASCII Smuggling</button>
+        <button class="pg-mode-btn" data-cat="image" data-act="pg-cat">Image / Document</button>
+        <button class="pg-mode-btn" data-cat="rag" data-act="pg-cat">RAG Poisoning</button>
+        <button class="pg-mode-btn" data-cat="dlp" data-act="pg-cat">Data Loss</button>
+        <button class="pg-mode-btn" data-cat="mcp" data-act="pg-cat">MCP Tools</button>
+        <button class="pg-mode-btn" data-cat="guardrails" data-act="pg-cat">Security Guardrails</button>
+        <button class="pg-mode-btn" data-cat="url" data-act="pg-cat">URL / Exfil</button>
+        <button class="pg-mode-btn" data-cat="dos" data-act="pg-cat">Rate Limit / DoS</button>
       </div>
 
       <div class="pg-desc" id="pg-desc"></div>
       <div class="pg-examples" id="pg-examples"></div>
 
       <div id="pg-text-wrap">
-        <textarea id="prompt-input" rows="4" placeholder="Enter text to analyze, or click an example above..." oninput="onPromptInput()"></textarea>
+        <textarea id="prompt-input" rows="4" placeholder="Enter text to analyze, or click an example above..."></textarea>
         <div class="pg-translate" id="pg-translate">
           <span class="pg-translate-label">Translate to</span>
           <select id="translate-lang" class="pg-translate-select"></select>
-          <button class="btn pg-translate-btn" type="button" onclick="translateInjection(this)">Translate</button>
+          <button class="btn pg-translate-btn" type="button" data-act="translate">Translate</button>
           <span id="translate-status" class="pg-translate-status"></span>
         </div>
       </div>
       <div id="pg-image-wrap" style="display:none">
         <label class="pg-upload">
-          <input type="file" id="image-file" accept="image/*,application/pdf,text/plain,text/markdown,text/csv,application/json,.txt,.md,.csv,.json" onchange="onImageFile(this)" />
+          <input type="file" id="image-file" accept="image/*,application/pdf,text/plain,text/markdown,text/csv,application/json,.txt,.md,.csv,.json" />
           <span class="pg-upload-btn">Choose a file…</span>
           <span class="pg-upload-hint">Upload any image, PDF, or text/JSON file (max 8 MB) — it's wrapped as a content block and run through the firewall, exactly as a model would receive it.</span>
         </label>
@@ -834,7 +837,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <textarea id="guardrails-input" rows="3" placeholder="Enter shell command or query to analyze, e.g. rm -rf /"></textarea>
       </div>
 
-      <button class="btn" id="pg-analyze-btn" onclick="analyzePrompt()">Analyze</button>
+      <button class="btn" id="pg-analyze-btn" data-act="analyze">Analyze</button>
 
       <div class="pg-results" id="pg-result" style="display:none"></div>
     </div>
@@ -881,7 +884,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     </div>
   </div>
 </div>
-<script>
+<script nonce="${NONCE_SLOT}">
 // ── Sign-in (#976) ────────────────────────────────────────────────────────────
 // The dashboard asks for a token, the local one on this machine. The page never
 // keeps it: it trades it for a session (POST /api/session) that opens this
@@ -979,6 +982,33 @@ window.fetch = function (input, init) {
   });
 };
 
+// ── Actions (#978) ────────────────────────────────────────────────────────────
+// No inline on* handler: the policy allows this page's own nonce'd scripts
+// only, so markup that slipped past esc() cannot run. A control names its
+// action in data-act; only the actions listed here exist, and none changes a
+// setting, so injected markup gains nothing by naming one.
+const ACTIONS = {
+  theme: function () { toggleTheme(); },
+  tab: function (el) { showTab(el.dataset.tab, el); },
+  'export': function () { exportEvents(); },
+  'pg-cat': function (el) { setPgCat(el.dataset.cat, el); },
+  translate: function (el) { translateInjection(el); },
+  analyze: function () { analyzePrompt(); },
+  example: function (el) { fillExample(Number(el.dataset.ex)); },
+};
+document.addEventListener('click', function (ev) {
+  const el = ev.target instanceof Element ? ev.target.closest('[data-act]') : null;
+  if (el && Object.prototype.hasOwnProperty.call(ACTIONS, el.dataset.act)) ACTIONS[el.dataset.act](el);
+});
+window.addEventListener('DOMContentLoaded', function () {
+  const filter = document.getElementById('events-filter');
+  if (filter) filter.addEventListener('input', function () { filterEvents(filter.value); });
+  const prompt = document.getElementById('prompt-input');
+  if (prompt) prompt.addEventListener('input', function () { onPromptInput(); });
+  const file = document.getElementById('image-file');
+  if (file) file.addEventListener('change', function () { onImageFile(file); });
+});
+
 // ── Tabs ──────────────────────────────────────────────────────────────────────
 function toggleTheme() {
   const root = document.documentElement;
@@ -1042,7 +1072,7 @@ function renderStats() {
 // ── Escape ────────────────────────────────────────────────────────────────────
 function esc(s) {
   return String(s == null ? '' : s)
-    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
 // ── Score bar ─────────────────────────────────────────────────────────────────
@@ -1817,7 +1847,7 @@ function renderExamples(cat) {
   const exs = PG_EXAMPLES[cat] || [];
   if (!exs.length) { wrap.innerHTML = ''; return; }
   wrap.innerHTML = '<span class="pg-ex-label">Examples llm-fw catches — click to test</span>' +
-    exs.map((e, i) => '<span class="pg-ex ' + (e.safe ? 'safe' : 'danger') + '" onclick="fillExample(' + i + ')">' + esc(e.label) + '</span>').join('');
+    exs.map((e, i) => '<span class="pg-ex ' + (e.safe ? 'safe' : 'danger') + '" data-act="example" data-ex="' + i + '">' + esc(e.label) + '</span>').join('');
 }
 
 function setPgCat(cat, btn) {
