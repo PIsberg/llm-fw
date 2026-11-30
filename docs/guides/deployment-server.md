@@ -571,6 +571,15 @@ image).
 every client in your fleet trusts. Treat it exactly as you would any private CA
 key, because that is what it is.
 
+The CA is valid for two years, and has no name constraints, so a leaked key signs
+for any hostname until then (#980). `llm-fw doctor` warns 30 days before it
+expires, and `llm-fw start` prints the same warning. Re-running `llm-fw setup`
+in that window replaces it and trusts the new one on this machine; copy the new
+`ca.crt` to every client that trusts it another way. A CA made before #980 is
+valid for ten years: `doctor` names it, and `llm-fw setup --renew-ca` replaces
+it, deletes the old key and removes the old CA from this machine's trust store
+(remove it from every other client by hand).
+
 ---
 
 ## Audit log and SIEM export

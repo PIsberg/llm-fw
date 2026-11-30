@@ -13,6 +13,9 @@ import { isKeygenConfigured, isOfflineLicenseConfigured } from '../license/accou
 import { statusLine, UNLICENSED_NOTICE, COMMERCIAL_URL, CONTACT_EMAIL } from './license.js'
 import { enforcementLine, readRuntimeState, type RuntimeState } from './runtimeState.js'
 import { nodeRuntimeAdvisory, PATCHED_NODE } from './nodeAdvisory.js'
+import { CA_LIFETIME_YEARS, CA_RENEW_WITHIN_DAYS } from '../proxy/certs.js'
+
+const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
  * `llm-fw doctor` — diagnose whether the interception environment is set up
@@ -61,6 +64,10 @@ export interface DoctorProbe {
    *         undeterminable.
    */
   caStoreStale: boolean | null
+  /** Whole days until the CA on disk expires, negative once it has; null = no CA or unreadable (#980). */
+  caDaysLeft: number | null
+  /** Whole days from the CA's notBefore to its notAfter; null = no CA or unreadable (#980). */
+  caLifetimeDays: number | null
   proxyListening: boolean
   dashboardListening: boolean
   sinkholeListening: boolean
@@ -178,6 +185,10 @@ export function evaluateProbe(p: DoctorProbe): CheckResult[] {
   checks.push(p.caCertExists
     ? { level: 'ok', title: 'CA certificate present', detail: p.caCertPath }
     : { level: 'fail', title: 'CA certificate missing', detail: p.caCertPath, fix: ['llm-fw setup'] })
+
+  // CA lifetime (#980). The CA carries no name constraints, so how long it is
+  // valid is how long a leaked ca.key signs for every hostname.
+  for (const c of caLifetimeChecks(p.caDaysLeft, p.caLifetimeDays)) checks.push(c)
 
   // CA in OS trust store. One check, not two: a store holding only a
   // rotated-out CA used to tick "trusted" (same subject) and then warn about
@@ -589,6 +600,51 @@ export function caTrustStartupWarning(
   ]
 }
 
+/** Days left and total lifetime of a CA certificate; null when the PEM does not parse. */
+export function caValidityDays(pem: string, now: number = Date.now()): { daysLeft: number; lifetimeDays: number } | null {
+  try {
+    const ca = new crypto.X509Certificate(pem)
+    const from = ca.validFromDate.getTime()
+    const to = ca.validToDate.getTime()
+    return { daysLeft: Math.floor((to - now) / DAY_MS), lifetimeDays: Math.round((to - from) / DAY_MS) }
+  } catch { return null }
+}
+
+function caLifetimeChecks(daysLeft: number | null, lifetimeDays: number | null): CheckResult[] {
+  if (daysLeft === null || lifetimeDays === null) return []
+  if (daysLeft < 0) {
+    return [{ level: 'fail', title: 'CA certificate expired', detail: 'Every intercepted client fails TLS until a new CA is generated and trusted.', fix: ['llm-fw setup'] }]
+  }
+  const out: CheckResult[] = []
+  if (daysLeft < CA_RENEW_WITHIN_DAYS) {
+    out.push({
+      level: 'warn',
+      title: `CA certificate expires in ${daysLeft} days`,
+      detail: 'Re-running setup replaces it and trusts the new one. Clients that trust it another way (containers, other machines) need the new ca.crt too.',
+      fix: ['llm-fw setup'],
+    })
+  }
+  // A day of slack: two calendar years can be 731 days.
+  if (lifetimeDays > CA_LIFETIME_YEARS * 366 + 1) {
+    out.push({
+      level: 'warn',
+      title: `CA certificate is valid for ${Math.round(lifetimeDays / 365.25)} years; new ones last ${CA_LIFETIME_YEARS}`,
+      detail: 'It has no name constraints, so a leaked ca.key signs for any hostname until it expires. Renewing replaces it; clients that trust it outside this machine need the new ca.crt.',
+      fix: ['llm-fw setup --renew-ca'],
+    })
+  }
+  return out
+}
+
+/** What `llm-fw start` prints when the CA is expired or close to it; empty otherwise (#980). */
+export function caExpiryStartupWarning(daysLeft: number | null): string[] {
+  if (daysLeft === null || daysLeft >= CA_RENEW_WITHIN_DAYS) return []
+  const head = daysLeft < 0
+    ? '⚠ The llm-fw CA has expired: intercepted clients fail TLS.'
+    : `⚠ The llm-fw CA expires in ${daysLeft} days.`
+  return [`  ${head}`, '    Run llm-fw setup to replace it and trust the new one.']
+}
+
 export function detectCaTrust(os: OS, caCertPath: string): { trusted: boolean | null; stale: boolean | null } {
   let diskFp: string | null = null
   try { diskFp = certFingerprintSha1(fs.readFileSync(caCertPath, 'utf8')) } catch { /* no CA on disk */ }
@@ -684,6 +740,8 @@ async function probe(): Promise<DoctorProbe> {
   const env = process.env
   const persisted = detectPersistedEnv(os)
   const caTrust = detectCaTrust(os, caCertPath)
+  let caValidity: { daysLeft: number; lifetimeDays: number } | null = null
+  try { caValidity = caValidityDays(fs.readFileSync(caCertPath, 'utf8')) } catch { /* no CA on disk */ }
   return {
     os,
     proxyPort: config.proxy.port,
@@ -697,6 +755,8 @@ async function probe(): Promise<DoctorProbe> {
     caCertExists: fs.existsSync(caCertPath),
     caTrusted: caTrust.trusted,
     caStoreStale: caTrust.stale,
+    caDaysLeft: caValidity?.daysLeft ?? null,
+    caLifetimeDays: caValidity?.lifetimeDays ?? null,
     proxyListening,
     dashboardListening,
     sinkholeListening,

@@ -6,6 +6,8 @@ import {
   setEnvCmd,
   classifyCaTrust,
   caTrustStartupWarning,
+  caExpiryStartupWarning,
+  caValidityDays,
   trustStoreTool,
   certFingerprintSha1,
   parseStoreCaFingerprints,
@@ -33,6 +35,8 @@ function probe(overrides: Partial<DoctorProbe> = {}): DoctorProbe {
     caCertExists: true,
     caTrusted: true,
     caStoreStale: false,
+    caDaysLeft: 700,
+    caLifetimeDays: 730,
     proxyListening: true,
     dashboardListening: true,
     sinkholeListening: true,
@@ -585,5 +589,52 @@ describe('trustStoreTool', () => {
   it('is /usr/bin/security on macOS, and nothing on Linux, which reads a file', () => {
     expect(trustStoreTool('darwin', {})).toBe('/usr/bin/security')
     expect(trustStoreTool('linux', {})).toBeNull()
+  })
+})
+
+// #980: the CA lives two years now, and one issued before that lives ten.
+describe('CA lifetime checks (#980)', () => {
+  it('fails on an expired CA, with setup as the fix', () => {
+    const c = find(probe({ caDaysLeft: -3 }), 'CA certificate expired')
+    expect(c?.level).toBe('fail')
+    expect(c?.fix).toEqual(['llm-fw setup'])
+  })
+
+  it('warns when the CA expires within 30 days, with setup as the fix', () => {
+    const c = find(probe({ caDaysLeft: 12 }), 'CA certificate expires in 12 days')
+    expect(c?.level).toBe('warn')
+    expect(c?.fix?.[0]).toBe('llm-fw setup')
+  })
+
+  it('warns on a CA issued for longer than two years, naming --renew-ca', () => {
+    const c = find(probe({ caDaysLeft: 3000, caLifetimeDays: 3652 }), 'valid for 10 years')
+    expect(c?.level).toBe('warn')
+    expect(c?.fix?.join('\n')).toContain('llm-fw setup --renew-ca')
+  })
+
+  it('adds nothing for a two-year CA with time left, or when there is no CA to read', () => {
+    const lifetime = (t: string) => /expire|valid for/.test(t)
+    expect(titles({}).filter(lifetime)).toEqual([])
+    expect(titles({ caDaysLeft: null, caLifetimeDays: null }).filter(lifetime)).toEqual([])
+  })
+
+  it('measures a freshly issued CA as two years with all of it left', () => {
+    const v = caValidityDays(issueInMemoryCA().cert)
+    expect(v?.lifetimeDays).toBeGreaterThanOrEqual(730)
+    expect(v?.lifetimeDays).toBeLessThanOrEqual(731)
+    expect(v!.daysLeft).toBeGreaterThan(729)
+    expect(caValidityDays('not a certificate')).toBeNull()
+  })
+})
+
+describe('caExpiryStartupWarning (#980)', () => {
+  it('is silent with more than 30 days left, or when the CA cannot be read', () => {
+    expect(caExpiryStartupWarning(31)).toEqual([])
+    expect(caExpiryStartupWarning(null)).toEqual([])
+  })
+
+  it('warns before the CA expires and after, naming setup', () => {
+    expect(caExpiryStartupWarning(5).join('\n')).toMatch(/expires in 5 days[\s\S]*llm-fw setup/)
+    expect(caExpiryStartupWarning(-1).join('\n')).toMatch(/expired[\s\S]*llm-fw setup/)
   })
 })

@@ -16,6 +16,8 @@ Commands:
                         --sinkhole requires it and fails if not elevated.
                         --judge/--no-judge answers the Stage 3 prompt up front
                         (it is auto-skipped when stdin is not interactive).
+    [--renew-ca]        --renew-ca replaces the CA even while it is valid: an
+                        older one lasts 10 years, a new one 2.
                         Also persists HTTPS_PROXY, NO_PROXY and
                         NODE_EXTRA_CA_CERTS for new shells.
   setup-judge           Install an Ollama model and enable Stage 3 judge

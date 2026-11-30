@@ -14,7 +14,7 @@
  * checks every entry is documented in `USAGE`.
  */
 export const KNOWN_OPTIONS: Record<string, { flags: string[]; valued: string[]; positional?: number }> = {
-  setup: { flags: ['--proxy-only', '--sinkhole', '--judge', '--no-judge'], valued: [] },
+  setup: { flags: ['--proxy-only', '--sinkhole', '--judge', '--no-judge', '--renew-ca'], valued: [] },
   'setup-judge': { flags: [], valued: [] },
   uninstall: { flags: ['--yes', '-y', '--keep-model', '--purge'], valued: [] },
   start: { flags: ['--standalone', '--stand-alone', '--gateway', '--observe', '--dry-run', '--monitor'], valued: [] },

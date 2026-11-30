@@ -1,4 +1,4 @@
-import { CertFactory, crlUrlFor, type CaReplaceReason, type EnsureCaResult } from '../proxy/certs.js';
+import { CA_RENEW_WITHIN_DAYS, CertFactory, crlUrlFor, type CaReplaceReason, type EnsureCaResult } from '../proxy/certs.js';
 import { EmbeddingChecker } from '../detection/embedding.js';
 import { loadConfig, readUserConfigFile, writeUserConfigFile } from '../config/config.js';
 import { installSinkholeHosts } from './hosts.js';
@@ -25,6 +25,52 @@ export function caInstallCommand(os: NodeJS.Platform, caCertPath: string, env: N
   if (os === 'win32') return [systemTool('certutil', os, env), ['-addstore', '-f', 'Root', caCertPath]];
   if (os === 'darwin') return [systemTool('security', os), ['add-trusted-cert', '-d', '-r', 'trustRoot', '-k', '/Library/Keychains/System.keychain', caCertPath]];
   return [systemTool('update-ca-certificates', os), []];
+}
+
+/**
+ * The commands that take a replaced CA out of the OS trust store, by SHA-1
+ * thumbprint (#980): every generation of the CA has the same subject, so a
+ * removal by name would take the new one too. Windows looks in the machine
+ * and the user Root store, as uninstall does (#921). Linux needs none: setup
+ * overwrites its one installed copy before running update-ca-certificates.
+ */
+export function caUntrustCommands(
+  os: NodeJS.Platform, thumbprint: string, env: NodeJS.ProcessEnv = process.env,
+): { label: string; file: string; args: string[] }[] {
+  if (os === 'win32') {
+    const certutil = systemTool('certutil', os, env);
+    return [
+      { label: 'machine', file: certutil, args: ['-delstore', 'Root', thumbprint] },
+      { label: 'user', file: certutil, args: ['-user', '-delstore', 'Root', thumbprint] },
+    ];
+  }
+  if (os === 'darwin') {
+    return [{ label: 'System keychain', file: systemTool('security', os), args: ['delete-certificate', '-Z', thumbprint.toUpperCase(), '/Library/Keychains/System.keychain'] }];
+  }
+  return [];
+}
+
+/**
+ * Take the CA setup just replaced out of the OS trust store (#980). The proxy
+ * signs with the new one, so trust in the old one serves nothing, and after a
+ * renewal it is what a leaked old key would still be accepted under. Windows
+ * looks before it deletes, so a store that never held it reports nothing.
+ */
+function untrustReplacedCa(os: NodeJS.Platform, thumbprint: string): void {
+  for (const cmd of caUntrustCommands(os, thumbprint)) {
+    if (os === 'win32') {
+      const lookup = [...cmd.args.slice(0, cmd.args.indexOf('-delstore')), '-store', 'Root', thumbprint];
+      try { execFileSync(cmd.file, lookup, { stdio: 'ignore' }); } catch { continue; }
+    }
+    try {
+      execFileSync(cmd.file, cmd.args, { stdio: 'ignore' });
+      console.log(`Replaced CA ${thumbprint} removed from the ${cmd.label} trust store.`);
+    } catch {
+      console.warn(`Could not remove the replaced CA ${thumbprint} from the ${cmd.label} trust store. If it is there, remove it (elevated):`);
+      const quote = (a: string): string => (a.includes(' ') ? JSON.stringify(a) : a);
+      console.warn('  ' + [cmd.file, ...cmd.args].map(quote).join(' '));
+    }
+  }
 }
 
 /** True when the current process can modify the hosts file / OS port redirects. */
@@ -73,7 +119,9 @@ const CA_REPLACED_BECAUSE: Record<CaReplaceReason, string> = {
   'unreadable': 'could not be read',
   'key-mismatch': 'whose key does not belong to its certificate',
   'expired': 'had expired',
+  'expiring': `expires within ${CA_RENEW_WITHIN_DAYS} days`,
   'crl-url': 'served another CRL address',
+  'renew': 'was renewed as asked (--renew-ca)',
 };
 
 /**
@@ -442,7 +490,9 @@ export async function run(args: string[]): Promise<void> {
   const setupConfig = await loadConfig();
   const certFactory = new CertFactory(crlUrlFor(setupConfig.dashboard?.bindHost, setupConfig.dashboard?.port));
   const hadCa = fs.existsSync(caCertPath);
-  const caResult = certFactory.ensureCA();
+  // --renew-ca (#980) replaces a CA that is still usable, such as a ten-year
+  // one issued before new CAs were cut to two years.
+  const caResult = certFactory.ensureCA({ renew: args.includes('--renew-ca') });
   const caReplaced = hadCa && caResult.outcome === 'generated';
   for (const line of caSetupMessage(caResult)) console.log(line);
   certFactory.generateAndSaveCRL();
@@ -461,6 +511,7 @@ export async function run(args: string[]): Promise<void> {
   } catch {
     for (const line of caTrustHint(platform(), caCertPath, caReplaced)) console.warn(line);
   }
+  if (caResult.outcome === 'generated' && caResult.replacedThumbprint) untrustReplacedCa(platform(), caResult.replacedThumbprint);
 
   // Step 3 - Download/init embedding model
   const config = await loadConfig();

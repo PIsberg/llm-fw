@@ -23,7 +23,7 @@ in [SCORECARD.md](SCORECARD.md) and [FALSE-POSITIVES.md](FALSE-POSITIVES.md).
 
 | Asset | Where it lives | Why it matters |
 | --- | --- | --- |
-| The CA private key | `<LLM_FW_DIR>/ca.key` | Installed in the OS trust store; whoever reads it can intercept every TLS connection the machine makes |
+| The CA private key | `<LLM_FW_DIR>/ca.key` | Installed in the OS trust store; whoever reads it can intercept every TLS connection the machine makes. The CA has no name constraints, so the key signs for any hostname until the CA expires: two years for a CA made since #980, ten for an older one (`llm-fw setup --renew-ca` replaces it) |
 | Provider API keys | the client's headers, or `LLM_FW_GATEWAY_KEY_<SLUG>` under gateway key custody | Spend on the operator's account; custody keeps them away from clients |
 | Gateway, proxy and dashboard tokens | config, environment, generated at start when a non-loopback bind needs one | Authorize use of the firewall and of the dashboard API |
 | The local token | `<LLM_FW_DIR>/local-token`, readable by its owner only, new on every start (#984) | What a caller on this machine presents to the dashboard, and to a gateway that holds a provider key (#976) |
