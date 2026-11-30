@@ -233,9 +233,14 @@ what it carries (a task notification's summary as the description its
 template quotes), and any other line in the block is scored (#943), so a
 forged block cannot hide a payload behind a copied opener. That costs warns
 on real traffic: 68 of 928 newly scored parts from 7,147 real reminders
-scored 0.9 or more, the agent's own background-command descriptions. Two shapes still drop more: the security review
-plugin's findings and the changed lines of a file changed on disk (#956);
-the heuristic and embedding stages read those too. Claude Code's
+scored 0.9 or more, the agent's own background-command descriptions. The
+security review plugin's findings quote code, so they stay unscored, but only
+inside the plugin's own structure: its opener (either of its two wordings),
+header, `Affected files:` line, instruction line and a file line before the
+findings, and its closing line last, or its opener and one "did not complete"
+sentence. A review block of any other shape is scored, and so is anything
+after its closing line (#956). The changed lines of a file changed on disk
+still stay unscored (#956); the heuristic and embedding stages read both. Claude Code's
 slash-command envelopes (either tag order), the envelope of a skill the
 model invokes itself (with the fixed `<skill-format>true</skill-format>`
 line), its `<session>` envelope with or

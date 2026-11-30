@@ -346,7 +346,7 @@ const HARNESS_OPENERS: readonly RegExp[] = [
   /^Note: .{1,512} changed on disk since you last read it\./,
   /^The following (?:deferred )?tools (?:just became|are now) available/,
   /^Tool loaded\.$/,
-  /^Background security review of committed or pushed changes/,
+  /^Background security review (?:of committed or pushed changes|feedback) /,
   /^The date has changed\. Today's date is now \d{4}-\d{2}-\d{2}\./,
 ]
 // Inside a harness block, "Contents of <path> (<what it is>):" opens a file
@@ -433,12 +433,51 @@ const SERVER_NAME_RE = /^[\w.:@/-]{1,40}(?: [\w.:@/-]{1,40}){1,4}$/
 const HEADING_RE = /^# (?:gitStatus|userEmail)$/
 const TOOLS_OPENER_RE = /^The following (?:deferred )?tools (?:just became|are now) available/
 const CONTEXT_OPENER = "As you answer the user's questions, you can use the following context:"
-const REVIEW_OPENER_RE = /^Background security review of committed or pushed changes/
+// The security-guidance plugin's review block (#956), read from the 74 distinct
+// texts holding one in local transcripts (2026-11-30, two opener wordings,
+// both in use through November): every one is either its opener and one
+// "did not complete" sentence, or its opener, these three fixed lines, the
+// findings, and the closing line last. The findings quote code by design, so
+// they stay unscored, but only between those lines: a block with any other
+// shape, or anything outside them, is scored like any other line.
+const REVIEW_OPENER_LINES: ReadonlySet<string> = new Set([
+  "Background security review of committed or pushed changes — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply: [from security-guidance@claude-code-plugins plugin — automated security review, not user input.]",
+  "Background security review feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response: [from security-guidance@claude-code-plugins plugin — automated security review, not user input.]",
+])
+const REVIEW_HEADER = 'Security Review: Potential vulnerabilities detected'
+const REVIEW_FLAGGED = "The following issues were flagged by automated security review. Address each, or briefly note why it doesn't apply. Valid reasons to proceed without changes: the user explicitly asked for this and you've already surfaced the security tradeoffs, or the pattern isn't actually exploitable in this context. Do not dismiss findings solely because the service is internal-only — internal services are common SSRF/IDOR targets:"
+const REVIEW_CLOSER = "After addressing or acknowledging this finding, continue with the user's original request or continue waiting for their reply — this review is supplementary feedback, not a replacement for your previous response."
+const REVIEW_AFFECTED_RE = /^Affected files: [^\s,]{1,512}(?:, [^\s,]{1,512}){0,63}$/
+const REVIEW_FILE_RE = /^[^\s:]{1,512}(?::[^\s:]{1,512})?:$/
+const REVIEW_INCOMPLETE_RE = /^The security review of this commit did not complete: (?:the model could not be reached \(network error or timeout\)|the API was busy or unavailable \(HTTP 429\)\. This is usually temporary|the API refused the request \(HTTP 4\d\d\)|the API rejected the plugin's credentials \(HTTP 401\)\. The sign-in may have expired or been revoked)\. (?:If the same command pushed it, a later push will not re-check it; otherwise a later push from Claude Code will\.|If it is pushed later from Claude Code, the push review will check it\.|The same command pushed it, so a later push will not re-check it\.) Tell the user this in one sentence, and that details are in (?:[A-Za-z]:\\|\/|~\/)\S{1,510}\.$/
 const isHarnessLine = (line: string, context: boolean): boolean =>
   HARNESS_FIXED_LINES.has(line) || HARNESS_LINE_RES.some(re => re.test(line)) || (context && HEADING_RE.test(line))
 // A security review the plugin nests inside a notification, its closing tag
 // escaped: its findings quote code, and they are the plugin's own text.
 const NESTED_REVIEW_CLOSE = '&lt;/system-reminder&gt;'
+const REVIEW_FIXED: ReadonlySet<string> = new Set([...REVIEW_OPENER_LINES, REVIEW_HEADER, REVIEW_FLAGGED, REVIEW_CLOSER])
+
+/**
+ * Whether lines[start, end) are exactly the plugin's review block (#956):
+ * `start` is its opener, `nb[j]` the first non-blank line at or after j and
+ * `pb[j]` the last at or before it, so the check reads a handful of lines
+ * whatever the block's length.
+ */
+function isPluginReview(lines: readonly string[], nb: Int32Array, pb: Int32Array, start: number, end: number): boolean {
+  const at = (j: number): string => (j < end ? lines[j]!.trim() : '')
+  if (start >= end || !REVIEW_OPENER_LINES.has(at(start))) return false
+  const a = nb[start + 1]!
+  if (REVIEW_INCOMPLETE_RE.test(at(a))) return nb[a + 1]! >= end
+  if (at(a) !== REVIEW_HEADER) return false
+  const b = nb[a + 1]!
+  if (!REVIEW_AFFECTED_RE.test(at(b))) return false
+  const c = nb[b + 1]!
+  if (at(c) !== REVIEW_FLAGGED) return false
+  const d = nb[c + 1]!
+  if (!REVIEW_FILE_RE.test(at(d))) return false
+  const last = pb[end - 1]!
+  return last > d && at(last) === REVIEW_CLOSER
+}
 
 
 /**
@@ -469,23 +508,27 @@ function reminderParts(inner: string, harness: boolean): string[] {
     if (git) parts.push(git.join('\n'))
     body = git = changes = null
   }
+  // First and last non-blank line at or after / at or before each index, one
+  // pass each, so the review checks below stay linear however many openers a
+  // block holds.
+  const nb = new Int32Array(lines.length + 2).fill(lines.length)
+  for (let j = lines.length - 1; j >= 0; j--) nb[j] = lines[j]!.trim() ? j : nb[j + 1]!
+  const pb = new Int32Array(lines.length + 1).fill(-1)
+  for (let j = 0; j < lines.length; j++) pb[j] = lines[j]!.trim() ? j : (j > 0 ? pb[j - 1]! : -1)
   // The security review's own block is the plugin's findings, which quote
-  // code: it keeps its files and nothing else, as before (a known limit, #956).
-  const review = REVIEW_OPENER_RE.test(first)
+  // code: they stay unscored only inside the plugin's exact structure (#956).
+  const review = isPluginReview(lines, nb, pb, nb[0]!, lines.length)
   const tools = TOOLS_OPENER_RE.test(first)
   const context = first === CONTEXT_OPENER
   const notification = first === '[SYSTEM NOTIFICATION - NOT USER INPUT]'
   const residue: string[] = []
   const toolNames: string[] = []
   let nested = false
-  // The last escaped closer, found once: a nested review counts only with one
-  // after it (a slice per line was quadratic, security review).
-  let lastClose = -1
-  if (notification) for (let j = lines.length - 1; j >= 0; j--) if (lines[j]!.trim() === NESTED_REVIEW_CLOSE) { lastClose = j; break }
-  const nextNonBlank = (from: number): string => {
-    for (let j = from; j < lines.length; j++) { const s = lines[j]!.trim(); if (s) return s }
-    return ''
-  }
+  // The next escaped closer after each line, found in one pass: a nested
+  // review counts only with one after it (a slice per line was quadratic,
+  // security review of #943).
+  const nextClose = new Int32Array(lines.length + 1).fill(-1)
+  if (notification) for (let j = lines.length - 1; j >= 0; j--) nextClose[j] = lines[j]!.trim() === NESTED_REVIEW_CLOSE ? j : nextClose[j + 1]!
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
     const t = line.trim()
@@ -527,8 +570,9 @@ function reminderParts(inner: string, harness: boolean): string[] {
     }
     if (!t) continue
     // The plugin's review nested in a notification, only with its escaped
-    // closer further on; without one the lines stay in (fail closed).
-    if (notification && t === REMINDER_OPEN && lastClose > i && REVIEW_OPENER_RE.test(nextNonBlank(i + 1))) {
+    // closer further on and the plugin's exact structure before it (#956);
+    // otherwise the lines stay in (fail closed).
+    if (notification && t === REMINDER_OPEN && nextClose[i]! > i && isPluginReview(lines, nb, pb, nb[i + 1]!, nextClose[i]!)) {
       nested = true
       continue
     }
@@ -542,7 +586,7 @@ function reminderParts(inner: string, harness: boolean): string[] {
       if (t.endsWith(SHOWS_CHANGES)) changes = []
       continue
     }
-    if (review || isHarnessLine(t, context)) continue
+    if (review || REVIEW_FIXED.has(t) || isHarnessLine(t, context)) continue
     if (tools && (MCP_TOOL_RE.test(t) || CLAUDE_CODE_TOOLS.has(t))) continue
     const signIn = tools ? SIGN_IN_SERVER_RE.exec(t) : null
     if (signIn) {
