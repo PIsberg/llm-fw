@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import tls from 'node:tls'
 import net from 'node:net'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { CertFactory, parseCertificateExtensions, computeSubjectKeyIdentifier } from '../../src/proxy/certs.js'
+import { CertFactory, parseCertificateExtensions, computeSubjectKeyIdentifier, issueInMemoryCA, issueInMemoryHostCert } from '../../src/proxy/certs.js'
 
 // OIDs for the identifiers the hardening adds.
 const OID_SKI = '2.5.29.14' // subjectKeyIdentifier
@@ -79,6 +79,34 @@ describe('CertFactory CA hardening', () => {
       expect(authorized).toBe(true)
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  })
+})
+
+
+// #980: the CA has no name constraints, so a leaked ca.key signs for every
+// hostname for as long as the CA is valid. It used to be valid for 10 years.
+describe('CA lifetime (#980)', { timeout: 60_000 }, () => {
+  const DAY = 24 * 60 * 60 * 1000
+
+  it('issues a CA valid for two years, not ten', () => {
+    const ca = new X509Certificate(issueInMemoryCA().cert)
+    const days = (ca.validToDate.getTime() - ca.validFromDate.getTime()) / DAY
+    expect(days).toBeGreaterThanOrEqual(730)
+    expect(days).toBeLessThanOrEqual(731)
+  })
+
+  it('never issues a leaf that outlives its CA', () => {
+    const ca = issueInMemoryCA()
+    const caEnd = new X509Certificate(ca.cert).validToDate.getTime()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // Leaves are valid for a year; this one is issued 100 days before the CA ends.
+      vi.setSystemTime(caEnd - 100 * DAY)
+      const leaf = new X509Certificate(issueInMemoryHostCert('api.anthropic.com', ca).cert)
+      expect(leaf.validToDate.getTime()).toBeLessThanOrEqual(caEnd)
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

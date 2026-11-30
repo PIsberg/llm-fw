@@ -436,6 +436,10 @@ export async function run(args: string[] = []): Promise<void> {
     } else {
       const crlPath = join(llmfwDir, 'ca.crl');
       if (!fs.existsSync(crlPath)) new CertFactory(caCrlUrl).generateAndSaveCRL();
+      // #980: a CA lasts two years now. Say so before it runs out under every
+      // client; only setup replaces it, since setup re-trusts it.
+      const { caExpiryStartupWarning, caValidityDays } = await import('./doctor.js');
+      for (const line of caExpiryStartupWarning(caValidityDays(certPem)?.daysLeft ?? null)) console.warn(line);
     }
   }
 

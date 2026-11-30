@@ -363,13 +363,25 @@ function signX509Tbs(tbsDer: Buffer, signingKey: KeyObject): string {
   return toPem('CERTIFICATE', certDer);
 }
 
+/**
+ * How long a new CA is valid (#980). The CA carries no name constraints, so a
+ * leaked `ca.key` signs for every hostname until it expires; it used to be ten
+ * years. Name constraints were measured and rejected: OpenSSL and Node enforce
+ * them, but every change to the intercepted hosts would need a re-issued CA
+ * re-trusted on every client.
+ */
+export const CA_LIFETIME_YEARS = 2;
+/** `ensureCA` replaces a CA this close to its end, so setup re-trusts it in time. */
+export const CA_RENEW_WITHIN_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** Issue an in-memory self-signed CA certificate and private key PEM pair. */
 export function issueInMemoryCA(commonName = 'llm-fw Local CA', crlUrl?: string): TLSCredentials {
   const keys = generateRsa2048();
   const serial = randomPositiveSerial(16);
   const now = new Date();
   const notAfter = new Date(now.getTime());
-  notAfter.setFullYear(notAfter.getFullYear() + 10);
+  notAfter.setFullYear(notAfter.getFullYear() + CA_LIFETIME_YEARS);
 
   const nameDer = derName([
     { oid: '2.5.4.3', value: commonName },
@@ -458,6 +470,9 @@ function issueHostCertFromLoadedCa(
   const now = new Date();
   const notAfter = new Date(now.getTime());
   notAfter.setFullYear(notAfter.getFullYear() + 1);
+  // Never past the CA's own end (#980): a two-year CA issues leaves in its
+  // second year too.
+  if (notAfter.getTime() > ca.x509.validToDate.getTime()) notAfter.setTime(ca.x509.validToDate.getTime());
   // Valid from a day back (#868): issued at "now", a leaf was not yet valid to
   // a client whose clock ran even a second behind (CERT_NOT_YET_VALID).
   const notBefore = new Date(now.getTime() - LEAF_BACKDATE_MS);
@@ -551,7 +566,7 @@ function lruSet<V>(map: Map<string, V>, key: string, value: V, max: number): voi
 }
 
 /** Why ensureCA replaced the CA: the first check the one on disk failed. */
-export type CaReplaceReason = 'missing' | 'unreadable' | 'key-mismatch' | 'expired' | 'crl-url';
+export type CaReplaceReason = 'missing' | 'unreadable' | 'key-mismatch' | 'expired' | 'expiring' | 'crl-url' | 'renew';
 
 export type EnsureCaResult =
   | { outcome: 'reused' }
@@ -611,9 +626,13 @@ export class CertFactory {
    * load, the key belongs to the certificate, it has not expired, and its CRL
    * distribution point is the one this install serves, since that URL is baked
    * into the CA and Windows Schannel rejects leaves whose CRL it cannot fetch.
+   * A CA within CA_RENEW_WITHIN_DAYS of its end is replaced too: setup trusts
+   * the new one, and waiting would break every client on the day it expires.
    */
-  ensureCA(): EnsureCaResult {
-    const reason = this.caProblem();
+  ensureCA(opts: { renew?: boolean } = {}): EnsureCaResult {
+    // `renew` (setup --renew-ca, #980) replaces a CA that is still usable, such
+    // as a ten-year one issued before the lifetime was cut.
+    const reason = this.caProblem() ?? (opts.renew ? 'renew' : null);
     if (reason === null) return { outcome: 'reused' };
     this.caState = null;
     // Keep what is being replaced (#692): the pair a replacement overwrote was
@@ -634,7 +653,9 @@ export class CertFactory {
       return 'unreadable';
     }
     if (!ca.x509.checkPrivateKey(ca.key)) return 'key-mismatch';
-    if (ca.x509.validToDate.getTime() <= Date.now()) return 'expired';
+    const left = ca.x509.validToDate.getTime() - Date.now();
+    if (left <= 0) return 'expired';
+    if (left < CA_RENEW_WITHIN_DAYS * DAY_MS) return 'expiring';
     const cdp = ca.extensions.get('2.5.29.31');
     if (cdp === undefined || !cdp.equals(cdpSequence(this.crlUrl))) return 'crl-url';
     return null;

@@ -12,7 +12,8 @@ const loadDir = vi.hoisted(() => {
   return dir as string
 })
 
-import { CertFactory } from '../../src/proxy/certs.js'
+import { X509Certificate } from 'node:crypto'
+import { CertFactory, CA_RENEW_WITHIN_DAYS } from '../../src/proxy/certs.js'
 
 let dir: string
 
@@ -119,6 +120,34 @@ describe('CertFactory.ensureCA', SLOW, () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  // #980: CAs are short-lived now, so setup replaces one close to its end and
+  // re-trusts it, rather than leaving it to expire under every client.
+  it('replaces a CA within CA_RENEW_WITHIN_DAYS of expiry, and keeps one with more left', () => {
+    new CertFactory().ensureCA()
+    const validTo = new X509Certificate(read('ca.crt')).validToDate.getTime()
+    const DAY = 24 * 60 * 60 * 1000
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(validTo - (CA_RENEW_WITHIN_DAYS + 1) * DAY)
+      expect(new CertFactory().ensureCA()).toEqual({ outcome: 'reused' })
+      vi.setSystemTime(validTo - (CA_RENEW_WITHIN_DAYS - 1) * DAY)
+      expect(new CertFactory().ensureCA()).toMatchObject({ outcome: 'generated', reason: 'expiring' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // #980: a CA issued before the lifetime was cut is valid for ten years, and
+  // only an explicit renewal replaces it: replacing it on any setup run would
+  // break every container and machine that trusts it, unannounced.
+  it('replaces a valid CA when renewal is asked for, and keeps the old pair', () => {
+    new CertFactory().ensureCA()
+    const cert = read('ca.crt')
+    expect(new CertFactory().ensureCA({ renew: true })).toMatchObject({ outcome: 'generated', reason: 'renew' })
+    expect(read('ca.crt')).not.toBe(cert)
+    expect(replaced()).toHaveLength(2)
   })
 
   it('replaces a CA whose CRL distribution point is not the one this install serves', () => {

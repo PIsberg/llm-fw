@@ -1,4 +1,4 @@
-import { CertFactory, crlUrlFor, type CaReplaceReason, type EnsureCaResult } from '../proxy/certs.js';
+import { CA_RENEW_WITHIN_DAYS, CertFactory, crlUrlFor, type CaReplaceReason, type EnsureCaResult } from '../proxy/certs.js';
 import { EmbeddingChecker } from '../detection/embedding.js';
 import { loadConfig, readUserConfigFile, writeUserConfigFile } from '../config/config.js';
 import { installSinkholeHosts } from './hosts.js';
@@ -73,7 +73,9 @@ const CA_REPLACED_BECAUSE: Record<CaReplaceReason, string> = {
   'unreadable': 'could not be read',
   'key-mismatch': 'whose key does not belong to its certificate',
   'expired': 'had expired',
+  'expiring': `expires within ${CA_RENEW_WITHIN_DAYS} days`,
   'crl-url': 'served another CRL address',
+  'renew': 'was renewed as asked (--renew-ca)',
 };
 
 /**
@@ -442,7 +444,9 @@ export async function run(args: string[]): Promise<void> {
   const setupConfig = await loadConfig();
   const certFactory = new CertFactory(crlUrlFor(setupConfig.dashboard?.bindHost, setupConfig.dashboard?.port));
   const hadCa = fs.existsSync(caCertPath);
-  const caResult = certFactory.ensureCA();
+  // --renew-ca (#980) replaces a CA that is still usable, such as a ten-year
+  // one issued before new CAs were cut to two years.
+  const caResult = certFactory.ensureCA({ renew: args.includes('--renew-ca') });
   const caReplaced = hadCa && caResult.outcome === 'generated';
   for (const line of caSetupMessage(caResult)) console.log(line);
   certFactory.generateAndSaveCRL();
