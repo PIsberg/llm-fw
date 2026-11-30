@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.11.131
+
+Unchanged from 2026.11.130: the response exfil scan decodes every HTML named character reference in a destination (#674); it reads model responses, which this gate does not scan.
+
 ## Result, ruleset 2026.11.130
 
 Unchanged from 2026.11.129: the opt-in classifier (Stage 2.5) leaves the security review plugin's block out only when it has the plugin's exact structure (#956); the cheap pipeline this gate runs does not include it. `npm run fpr` re-run 2026-11-30: within the SLO, unchanged.

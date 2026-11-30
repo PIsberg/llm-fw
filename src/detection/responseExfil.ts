@@ -13,6 +13,8 @@
 // list, DGA and path-exfil heuristics are all reused). No network, no provider
 // coupling — it scans the raw decoded body, so it works for every provider shape.
 
+import { HTML_ENTITIES } from './htmlEntities.js'
+
 export interface ExfilFinding {
   /** The destination as the body holds it, so neutralizeExfil can find it. */
   url: string
@@ -64,11 +66,18 @@ const ATTR_RE = /\b(src|poster|srcset|href)\s*=\s*(?:\\?"([^"\\]*(?:\\(?!")[^"\\
 // A serializer may write any character as `\uXXXX` (Go escapes `&`, `<` and `>`;
 // others escape `:` or `/`), so the escape is decoded as well as the short ones.
 const JSON_ESCAPE_RE = /\\(?:u([\dA-Fa-f]{4})|([nrt"\\/]))/g
-const ENTITY_RE = /&(?:#(\d{1,7})|#x([\da-f]{1,6})|(colon|sol|bsol|tab|newline|lpar|rpar|quot|apos|amp|lt|gt));/gi
-const NAMED_ENTITY: Readonly<Record<string, string>> = {
-  colon: ':', sol: '/', bsol: '\\', tab: '\t', newline: '\n', lpar: '(', rpar: ')',
-  quot: '"', apos: "'", amp: '&', lt: '<', gt: '>',
-}
+// A character reference: decimal, hex, or any name up to the longest HTML
+// defines (31 characters), so the scan stays linear.
+const ENTITY_RE = /&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z][a-z\d]{0,31}));/gi
+// The names read before #674, in any case, as they were. Every other name is
+// looked up case-sensitively in the HTML list (HTML_ENTITIES), as CommonMark
+// and a browser do: `&commat;` writes an `@` that turns a trusted host into
+// userinfo, `&wopf;` a letter IDNA folds into the host. Maps, not objects, so
+// `&constructor;` is not a name.
+const NAMED_ENTITY: ReadonlyMap<string, string> = new Map([
+  ['colon', ':'], ['sol', '/'], ['bsol', '\\'], ['tab', '\t'], ['newline', '\n'], ['lpar', '('], ['rpar', ')'],
+  ['quot', '"'], ['apos', "'"], ['amp', '&'], ['lt', '<'], ['gt', '>'],
+])
 // What a backslash escapes in CommonMark; before anything else it is literal.
 const CM_ESCAPE_RE = /\\([!-/:-@[-`{-~])/g
 const WHITESPACE_RE = /\s/
@@ -77,7 +86,8 @@ const STRIPPED_RE = /[\t\n\r]/g
 function decodeEntity(_all: string, dec: string | undefined, hex: string | undefined, name: string | undefined): string {
   const code = dec !== undefined ? parseInt(dec, 10) : hex !== undefined ? parseInt(hex, 16) : NaN
   if (!Number.isNaN(code)) return code > 0x10ffff ? '\uFFFD' : String.fromCodePoint(code)
-  return NAMED_ENTITY[(name ?? '').toLowerCase()] ?? _all
+  if (name === undefined) return _all
+  return HTML_ENTITIES.get(name) ?? NAMED_ENTITY.get(name.toLowerCase()) ?? _all
 }
 
 function decodeJsonEscape(_all: string, hex: string | undefined, short: string | undefined): string {

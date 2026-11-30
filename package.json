@@ -64,6 +64,7 @@
     "bench:load:compare": "node --import tsx/esm test/load/compare.ts",
     "scorecard": "node --import tsx/esm scripts/gen-scorecard.ts",
     "ruleset:digest": "node --import tsx/esm scripts/ruleset-digest.ts",
+    "html-entities": "node --import tsx/esm scripts/html-entities.ts",
     "fpr": "node --import tsx/esm test/eval/fpr.ts",
     "recall:floor": "node --import tsx/esm test/eval/recallFloor.ts",
     "fuzz:rules": "node --import tsx/esm scripts/fuzz-rules.ts",
