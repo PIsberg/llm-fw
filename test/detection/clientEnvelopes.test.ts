@@ -26,6 +26,13 @@ describe('client envelopes: linear time on long unclosed shapes', () => {
     ['attribute spaces', () => `<channel${fill(' ')}!`],
     ['siblings that never close inside', () => `<task-notification>${fill('<status><summary>x</status>')}</task-notification></summary>`],
     ['many valid elements', () => fill('<tick>1</tick>\n')],
+    // #997: a closing tag that repeats the opening tag's first attribute.
+    ['pastes that never close', () => fill('<pasted_content id="1a2f">\n')],
+    ['many pastes closed with their id', () => fill('<pasted_content id="1a2f">\nx\n</pasted_content id="1a2f">\n')],
+    ['elements with an id that close the plain way', () => fill('<tick id="1">1</tick>\n')],
+    ['plain closes before one close with another id', () => `${fill('<tick id="1">1</tick>\n')}</tick id="2">`],
+    ['closes with an id no opener has', () => `<tick id="1">${fill('</tick id="2">')}</tick id="1">`],
+    ['one long id', () => `<tick id="${fill('a')}">1</tick id="${fill('a')}">`],
     // The Monitor trailer is matched at the end of a notification's content.
     ['blank lines before a notification end', () => `<task-notification>\n<task-id>a</task-id>${fill('\n \t')}\n</task-notification>`],
     ['repeated Monitor trailers', () => `<task-notification>\n<task-id>a</task-id>${fill("\nIf this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.")}x\n</task-notification>`],

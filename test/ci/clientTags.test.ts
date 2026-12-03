@@ -43,6 +43,24 @@ describe('extracting the tags Claude Code wraps its own text in', () => {
     expect(tags).toEqual(extractClaudeCodeTags(bundle).tags)
   })
 
+  // Claude Code 2.1.336 declares the paste wrapper in another chunk, 640 KB
+  // from the lists, as the strings its tags are built from, and closes it
+  // with the opening tag's id (`</pasted_content id="1a2f">`), so pasted text
+  // cannot end the block. --check reported the tag gone while every paste
+  // still carried it (#997). Nobody else writes a closing tag with an
+  // attribute, so that shape names a wrapper wherever it is declared.
+  it('takes a tag declared apart from the lists when its closing tag repeats an attribute', () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal minified-bundle fixture
+    const far = bundle + 'var grt="pasted_content",_Ne=\'<pasted_content id="\',Rvs=\'</pasted_content id="\';function G_n(e){return`</pasted_content id="${e}">\n`}function U(d,g){return`<other-sessions nonce="${d}" untrusted="true">\n${g}\n</other-sessions nonce="${d}">`}'
+    const { tags } = extractClaudeCodeTags(far)
+    expect(tags).toContain('pasted_content')
+    expect(tags).toContain('other-sessions')
+    expect(tags.filter(t => !extractClaudeCodeTags(bundle).tags.includes(t))).toEqual(['other-sessions', 'pasted_content'])
+    // An ordinary closing tag in a template, a regex or a sentence names nothing.
+    const plain = `${bundle}var d1="</result>",d2=/<\\/event(?: nonce="x")?>/,d3="close it with </div> or </span class>";`
+    expect(extractClaudeCodeTags(plain).tags).toEqual(extractClaudeCodeTags(bundle).tags)
+  })
+
   it('fails instead of guessing when the anchor list is gone', () => {
     expect(() => extractClaudeCodeTags(bundle.replace('"system-reminder","system_reminder"', '"system-reminder"'))).toThrow(/anchor/)
   })

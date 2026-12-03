@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.1
+
+Unchanged from 2026.11.131: the opt-in classifier (Stage 2.5) reads the tags Claude Code 2.1.336 writes, and closes an element at the tag that repeats its opening tag's first attribute (`</pasted_content id="1a2f">`, #997); the cheap pipeline this gate runs does not include it. `npm run fpr` re-run 2026-12-03: within the SLO, unchanged (benign-realistic 1.97%, the Dolly, oasst1 and Aya samples 0.00%).
+
 ## Result, ruleset 2026.11.131
 
 Unchanged from 2026.11.130: the response exfil scan decodes every HTML named character reference in a destination (#674); it reads model responses, which this gate does not scan.
