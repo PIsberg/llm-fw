@@ -9,6 +9,10 @@ Releases 0.1.0 to 0.8.0 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ## [Unreleased]
 
+### Security
+
+- **Two advisories in development tooling are closed, and the audit step passes again.** `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m, critical: command injection on Windows when a batch file is spawned) and `minimatch` 11.0.3 (GHSA-cf2h-pxjq-68xw and two more, high) reach this repository through ESLint, typescript-eslint and Stryker only. `npm audit --omit=dev` reported 0 vulnerabilities before and after, so nothing llm-fw ships or runs at a user's site was affected. The lockfile moves to cross-spawn 7.1.2 and minimatch 11.0.9. Until it did, `npm run audit` failed Build & Test on every pull request.
+
 ## [0.9.9] - 2026-11-30
 
 ### Upgrading
