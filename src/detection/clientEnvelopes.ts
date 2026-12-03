@@ -78,6 +78,11 @@ export function sessionInner(trimmed: string): string | null {
 // beside the elements keeps the whole text scored. <system-reminder> blocks
 // are read by unwrapClaudeCodeReminders instead, which also drops the
 // harness's own sentences inside them.
+// Claude Code closes some of them with the opening tag's first attribute
+// repeated (`<pasted_content id="1a2f">` ... `</pasted_content id="1a2f">`, an
+// event delivered as JSON with its nonce), so the text inside cannot end the
+// block. Such an element ends at exactly that closing tag, the value
+// included; the id is scored like any attribute value (#997).
 // Plus the tool list Claude Code adds after a compaction, whose name lives
 // outside the constant block `npm run client-tags` reads (#606).
 const MARKUP_TAGS: ReadonlySet<string> = new Set([...[...CLAUDE_CODE_TAGS].filter(t => t !== 'system-reminder' && t !== 'system_reminder'), 'tools-used-before-summary'])
@@ -85,6 +90,7 @@ const MARKUP_TAGS: ReadonlySet<string> = new Set([...[...CLAUDE_CODE_TAGS].filte
 // and attribute sizes; each attribute consumes at least four characters.
 const MARKUP_OPEN = /<([a-z][a-z0-9_-]{0,63})((?:[ \t]+[A-Za-z_][\w:-]{0,63}="[^"]{0,2000}")*)[ \t]*(\/?)>/y
 const MARKUP_ATTR = /[A-Za-z_][\w:-]{0,63}="([^"]{0,2000})"/g
+const MARKUP_FIRST_ATTR = /^[ \t]+([A-Za-z_][\w:-]{0,63})="([^"]{0,2000})"/
 const MARKUP_DEPTH = 4
 
 /** Index of the `</name>` that closes an element whose content starts at `from`, counting nested opens of the same name; -1 if none. */
@@ -164,6 +170,11 @@ const isSpace = (code: number): boolean => code === 32 || code === 9 || code ===
 /** What a run of Claude Code elements carries; null when the text is anything else. */
 function markupParts(s: string, depth: number): string[] | null {
   const parts: string[] = []
+  // Where the next closing tag with an attribute (`</name `) is, per tag
+  // name: -1 for none from here on. Looked up again only once the scan has
+  // passed it, so a run of elements costs one pass per name and not one
+  // search to the end of the text each.
+  const attributedClose = new Map<string, number>()
   let i = 0
   for (;;) {
     while (i < s.length && isSpace(s.charCodeAt(i))) i++
@@ -176,9 +187,29 @@ function markupParts(s: string, depth: number): string[] | null {
     const start = i
     i += m[0].length
     if (m[3]) continue
-    const c = markupClose(s, i, m[1]!)
+    // The next closing tag of this name that carries an attribute closes the
+    // element when it repeats the opening tag's first one exactly. Any other
+    // (another id, more attributes) closes nothing, and neither does a later
+    // one: the element is then read the plain way, or the text scored whole.
+    let c = -1
+    let closeLength = m[1]!.length + 3
+    const first = MARKUP_FIRST_ATTR.exec(m[2]!)
+    if (first) {
+      const prefix = `</${m[1]} `
+      let at = attributedClose.get(m[1]!)
+      if (at === undefined || (at >= 0 && at < i)) {
+        at = s.indexOf(prefix, i)
+        attributedClose.set(m[1]!, at)
+      }
+      const repeated = `${first[1]}="${first[2]}">`
+      if (at >= 0 && s.startsWith(repeated, at + prefix.length)) {
+        c = at
+        closeLength = prefix.length + repeated.length
+      }
+    }
+    if (c < 0) c = markupClose(s, i, m[1]!)
     if (c < 0) return null
-    const end = c + m[1]!.length + 3
+    const end = c + closeLength
     // Claude Code's fixed caveat line carries nothing anyone wrote.
     if (s.slice(start, end) !== LOCAL_COMMAND_CAVEAT) {
       // A slice, so the nested scan cannot search past this element.

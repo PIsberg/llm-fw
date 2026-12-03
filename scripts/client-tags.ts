@@ -22,6 +22,12 @@
  * resolves to a tag, and adds every constant there that is used as a tag in
  * a template (`<${name}>`). When the anchor is gone the extractor fails
  * instead of guessing: a release that moved it needs a human to look.
+ *
+ * One kind of tag is taken wherever the bundle declares it: a wrapper whose
+ * closing tag repeats an attribute of the opening one
+ * (`</pasted_content id="1a2f">`), which Claude Code writes so the text
+ * inside cannot end the block. Nobody else writes a closing tag with an
+ * attribute, so the shape itself says whose tag it is.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -104,6 +110,12 @@ export function extractClaudeCodeTags(source: string): Extracted {
   for (const m of source.matchAll(/<\/?\$\{([A-Za-z_$][\w$]+)\}>/g)) {
     if (consts.has(m[1]!)) tags.add(consts.get(m[1]!)!);
   }
+  // A closing tag that repeats an attribute, anywhere in the bundle. 2.1.336
+  // declares the paste wrapper 640 KB from the lists, as the strings its tags
+  // are built from, and --check called the tag gone while every paste still
+  // carried it (#997). A regex or a sentence that mentions such a tag does
+  // not spell it this way (`<\/event(?: nonce=`, `</span class>`).
+  for (const m of source.matchAll(/<\/([a-z][a-z0-9_-]{1,63}) [a-z][a-z0-9_-]{0,31}="/g)) tags.add(m[1]!);
   const version = /README_URL:"[^"]*",VERSION:"(\d+\.\d+\.\d+)"/.exec(source)?.[1] ?? null;
   return { version, tags: [...tags].sort() };
 }

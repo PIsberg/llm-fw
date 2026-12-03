@@ -65,7 +65,11 @@ Tool Filter is not detection). When it
 fails on tags, a release added or dropped a tag: run
 `npm run client-tags` against that release, look at what each new tag wraps
 (a tag that wraps third-party text keeps that text scored, only the tag goes),
-and cut the ruleset. An exemption for a fixed harness sentence or field shape
+and cut the ruleset. A tag reported gone may only have moved or changed shape:
+search the release for it before dropping it (`pasted_content` was reported
+gone when Claude Code had begun closing it with its id, `</pasted_content
+id="1a2f">`; the extractor now takes such a tag wherever it is declared, #997).
+An exemption for a fixed harness sentence or field shape
 keeps everything else scored, and gets a guard test that puts an attack in
 the exempted slot.
 

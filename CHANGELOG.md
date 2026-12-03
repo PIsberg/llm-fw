@@ -9,6 +9,14 @@ Releases 0.1.0 to 0.8.0 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ## [Unreleased]
 
+### Security
+
+- **Two advisories in development tooling are closed, and the audit step passes again.** `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m, critical: command injection on Windows when a batch file is spawned) and `minimatch` 11.0.3 (GHSA-cf2h-pxjq-68xw and two more, high) reach this repository through ESLint, typescript-eslint and Stryker only. `npm audit --omit=dev` reported 0 vulnerabilities before and after, so nothing llm-fw ships or runs at a user's site was affected. The lockfile moves to cross-spawn 7.1.2 and minimatch 11.0.9. Until it did, `npm run audit` failed Build & Test on every pull request.
+
+### Fixed
+
+- **The classifier reads the tags current Claude Code and Codex releases write, and the weekly Client Tags check passes again (ruleset 2026.12.1, #997).** The check had failed on `main` since 2026-11-23: Claude Code had added `<failures>` (what a workflow's failed agents reported, in its task notification) and appeared to drop `<pasted_content>`, and Codex had added `<catalog_apps_instructions>`. The paste wrapper was not gone. Claude Code 2.1.336 declares it in another part of its bundle, and closes it with the id its opening tag carries (`</pasted_content id="1a2f">`, in real turns since 2.1.306) so pasted text cannot end the block. So the extractor would have removed a tag every paste still carries, and the opt-in classifier (Stage 2.5) looked for `</pasted_content>` only and never unwrapped a turn that was nothing but a paste: 9 of the 19 paste-carrying texts in one machine's transcripts. An element now also ends at the closing tag that repeats its opening tag's first attribute exactly, which is how an event delivered as JSON closes too (`</event nonce="...">`); a close with another id or with more attributes closes nothing, and the text is scored whole. `npm run client-tags` takes a tag whose closing tag repeats an attribute wherever the bundle declares it, which also lists `<cell>` and `<other-sessions>`: 72 tags from Claude Code 2.1.336, against 69. Only the tags go: what a paste, a failures field or an id carries is still scored. No block was measured before or after: the real model scored the 9 real paste-only turns 0.0004 to 0.026 with their tags and 0.0000 to 0.027 without, against a 0.9 threshold. `scripts/codex-tags.json` is regenerated from rust-v0.173.0; `catalog_apps_instructions` is a developer message beside `apps_instructions`, and neither has a rule in `clientEnvelopes.ts`.
+
 ## [0.9.9] - 2026-11-30
 
 ### Upgrading

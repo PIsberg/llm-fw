@@ -1,8 +1,9 @@
 {
   "generatedBy": "npm run codex-tags",
-  "release": "rust-v0.167.0",
+  "release": "rust-v0.173.0",
   "tags": [
     "apps_instructions",
+    "catalog_apps_instructions",
     "codex_internal_context",
     "collaboration_mode",
     "context_window",
