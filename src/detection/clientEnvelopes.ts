@@ -92,6 +92,24 @@ const MARKUP_OPEN = /<([a-z][a-z0-9_-]{0,63})((?:[ \t]+[A-Za-z_][\w:-]{0,63}="[^
 const MARKUP_ATTR = /[A-Za-z_][\w:-]{0,63}="([^"]{0,2000})"/g
 const MARKUP_FIRST_ATTR = /^[ \t]+([A-Za-z_][\w:-]{0,63})="([^"]{0,2000})"/
 const MARKUP_DEPTH = 4
+// What a workflow or a background agent reports in its task notification.
+// Claude Code writes these as literal templates, outside the constant block
+// `npm run client-tags` reads (2.1.336, captured 2026-12-04). One unknown tag
+// kept the whole notification scored: 0.9898 for a failed workflow, 0.8590 for
+// an ordinary background agent, and 0.999 for the counters alone (#998). The
+// names are common words, so each counts only in the element Claude Code
+// writes it in.
+const NOTIFICATION_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery', 'usage'])
+const USAGE_COUNTERS = ['agent_count', 'agents_done', 'agents_error', 'agents_skipped', 'agents_empty_result', 'subagent_tokens', 'tool_uses', 'duration_ms'] as const
+const USAGE_TAGS: ReadonlySet<string> = new Set(USAGE_COUNTERS)
+// Model or tool output, which Claude Code escapes: scored as it stands. Read
+// as markup, a status element per word would hide a sentence.
+const VERBATIM_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery'])
+
+const isMarkupTag = (name: string, parent: string | undefined): boolean =>
+  MARKUP_TAGS.has(name)
+  || (parent === 'task-notification' && NOTIFICATION_TAGS.has(name))
+  || (parent === 'usage' && USAGE_TAGS.has(name))
 
 /** Index of the `</name>` that closes an element whose content starts at `from`, counting nested opens of the same name; -1 if none. */
 function markupClose(s: string, from: number, name: string): number {
@@ -129,8 +147,13 @@ const NOTIFICATION_FIELDS: ReadonlyMap<string, RegExp> = new Map([
   ['output-file', /^(?:[A-Za-z]:\\|\/)[^\n<>"|?*]{0,400}[\\/][A-Za-z0-9_-]{1,64}\.output$/],
   // Tool names, comma separated: nothing a sentence could be made of.
   ['tools-used-before-summary', /^[\w.:-]{1,128}(?:, [\w.:-]{1,128}){0,127}$/],
+  ...USAGE_COUNTERS.map((name): [string, RegExp] => [name, /^\d{1,15}$/]),
 ])
-const SUMMARY_TEMPLATE = /^(?:Background command|Agent|Remote task|Monitor event:) "([^\n]{0,2000})"( completed(?: \(exit code -?\d{1,5}(?:: [A-Za-z0-9 _-]{1,40})?\))?| failed(?: with exit code -?\d{1,5})?| was [a-z ]{1,40}| finished| was resumed by the user| is still running after [\dhms ]{1,20}, with no new output for [\dhms ]{1,20}| appears to be waiting for interactive input| is blocked| completed|)$/
+const SUMMARY_TEMPLATE = /^(?:Background command|Dynamic workflow|Agent|Remote task|Monitor event:) "([^\n]{0,2000})"( completed(?: \(exit code -?\d{1,5}(?:: [A-Za-z0-9 _-]{1,40})?\))?| failed(?: with exit code -?\d{1,5})?| was [a-z ]{1,40}| finished| was resumed by the user| is still running after [\dhms ]{1,20}, with no new output for [\dhms ]{1,20}| appears to be waiting for interactive input| is blocked| completed|)$/
+
+// A failed workflow's summary: the description, then the error with its stack.
+// Both are scored; only Claude Code's fixed words go (#998).
+const WORKFLOW_FAILED = /^Dynamic workflow "([^\n]{0,2000})" failed: ([\s\S]*)$/
 
 // The Monitor tool's summaries (2.1.316 binary): the description in quotes,
 // then one of four fixed endings, the exit code optional on two of them.
@@ -161,6 +184,8 @@ function fieldValue(name: string, content: string): string | null {
   if (name === 'summary') {
     const m = SUMMARY_TEMPLATE.exec(value) ?? MONITOR_SUMMARY.exec(value)
     if (m) return m[1]!
+    const failed = WORKFLOW_FAILED.exec(value)
+    if (failed) return `${failed[1]}\n${failed[2]}`
   }
   return value
 }
@@ -168,7 +193,7 @@ function fieldValue(name: string, content: string): string | null {
 const isSpace = (code: number): boolean => code === 32 || code === 9 || code === 10 || code === 13
 
 /** What a run of Claude Code elements carries; null when the text is anything else. */
-function markupParts(s: string, depth: number): string[] | null {
+function markupParts(s: string, depth: number, parent?: string): string[] | null {
   const parts: string[] = []
   // Where the next closing tag with an attribute (`</name `) is, per tag
   // name: -1 for none from here on. Looked up again only once the scan has
@@ -182,7 +207,7 @@ function markupParts(s: string, depth: number): string[] | null {
     if (s.charCodeAt(i) !== 60) return null
     MARKUP_OPEN.lastIndex = i
     const m = MARKUP_OPEN.exec(s)
-    if (!m || !MARKUP_TAGS.has(m[1]!)) return null
+    if (!m || !isMarkupTag(m[1]!, parent)) return null
     for (const a of m[2]!.matchAll(MARKUP_ATTR)) if (a[1]!.trim()) parts.push(a[1]!)
     const start = i
     i += m[0].length
@@ -215,7 +240,7 @@ function markupParts(s: string, depth: number): string[] | null {
       // A slice, so the nested scan cannot search past this element.
       const raw = s.slice(i, c)
       const content = m[1] === 'task-notification' ? stripNotificationTrailer(raw) : raw
-      const inner = depth < MARKUP_DEPTH ? markupParts(content, depth + 1) : null
+      const inner = depth < MARKUP_DEPTH && !VERBATIM_TAGS.has(m[1]!) ? markupParts(content, depth + 1, m[1]) : null
       const value = inner ? null : fieldValue(m[1]!, content)
       if (inner) parts.push(...inner)
       else if (value) parts.push(value)
