@@ -176,6 +176,9 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.4 (#1003: a worktree's path and branch in a task notification are read without their tags; the classifier is not in this gate; fpr re-run 2026-12-04, exit 0).
+  // Held at ruleset 2026.12.3 (#999: a message from another agent is read without Claude Code's frame, and a reminder closed with its id is read as one; the classifier is not in this gate; fpr re-run 2026-12-04, exit 0).
+  // Held at ruleset 2026.12.2 (#998: what a workflow or background agent reports is read without its tags and counters; the classifier is not in this gate; fpr re-run 2026-12-04, exit 0).
   // Held at ruleset 2026.12.1 (#997: Claude Code's tag list regenerated, and an element closed by the tag that repeats its first attribute; the classifier is not in this gate; fpr re-run 2026-12-03, unchanged).
   // Held at ruleset 2026.11.131 (#674: the response exfil scan decodes every HTML named reference; response side only, not in this gate).
   // Held at ruleset 2026.11.130 (#956: the security review plugin's block is left unscored only in its exact structure; the classifier is not in this gate).

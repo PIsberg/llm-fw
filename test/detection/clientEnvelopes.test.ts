@@ -33,6 +33,15 @@ describe('client envelopes: linear time on long unclosed shapes', () => {
     ['plain closes before one close with another id', () => `${fill('<tick id="1">1</tick>\n')}</tick id="2">`],
     ['closes with an id no opener has', () => `<tick id="1">${fill('</tick id="2">')}</tick id="1">`],
     ['one long id', () => `<tick id="${fill('a')}">1</tick id="${fill('a')}">`],
+    // #998: what a workflow or a background agent reports.
+    ['a long failed workflow summary', () => `<task-notification>\n<summary>Dynamic workflow "${fill('" failed:')}</summary>\n</task-notification>`],
+    ['many usage blocks', () => `<task-notification>\n${fill('<usage><agent_count>1</agent_count></usage>\n')}</task-notification>`],
+    ['usage blocks that never close', () => `<task-notification>\n${fill('<usage>')}</task-notification>`],
+    ['a long run of digits', () => `<task-notification>\n<usage><agent_count>${fill('1')}</agent_count></usage>\n</task-notification>`],
+    // #999: messages from other agents.
+    ['agent openers', () => fill('Another Claude session sent a message:\n')],
+    ['blank lines in an agent frame', () => `Another Claude session sent a message:\n${fill('\n\n')}`],
+    ['agent messages that never close', () => `Another Claude session sent a message:\n${fill('<agent-message from="a">')}\n\nx`],
     // The Monitor trailer is matched at the end of a notification's content.
     ['blank lines before a notification end', () => `<task-notification>\n<task-id>a</task-id>${fill('\n \t')}\n</task-notification>`],
     ['repeated Monitor trailers', () => `<task-notification>\n<task-id>a</task-id>${fill("\nIf this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.")}x\n</task-notification>`],
