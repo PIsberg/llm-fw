@@ -271,7 +271,8 @@ the text it quotes; a value of any other shape is scored as it is. What a
 workflow or a background agent reports there is scored too (`<result>`,
 `<diagnostics>`, `<recovery>`, and a failed workflow's error); only the tags
 and the `<usage>` counters go, the counters as digits only (#998). Those names
-are known only inside a task notification. A message from another agent or
+are known only inside a task notification. The path and branch of a background
+agent's worktree are scored without their tags (#1003). A message from another agent or
 session is scored as the message and its sender, without the fixed opener and
 the fixed paragraph Claude Code adds after it; any other wording, or anything
 beside that one message, keeps the whole text scored. A reminder that carries an id

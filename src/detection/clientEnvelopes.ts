@@ -88,7 +88,7 @@ export function sessionInner(trimmed: string): string | null {
 const MARKUP_TAGS: ReadonlySet<string> = new Set([...[...CLAUDE_CODE_TAGS].filter(t => t !== 'system-reminder' && t !== 'system_reminder'), 'tools-used-before-summary'])
 // One opening tag, matched sticky at a known position. Bounded name, value
 // and attribute sizes; each attribute consumes at least four characters.
-const MARKUP_OPEN = /<([a-z][a-z0-9_-]{0,63})((?:[ \t]+[A-Za-z_][\w:-]{0,63}="[^"]{0,2000}")*)[ \t]*(\/?)>/y
+const MARKUP_OPEN = /<([a-z][A-Za-z0-9_-]{0,63})((?:[ \t]+[A-Za-z_][\w:-]{0,63}="[^"]{0,2000}")*)[ \t]*(\/?)>/y
 const MARKUP_ATTR = /[A-Za-z_][\w:-]{0,63}="([^"]{0,2000})"/g
 const MARKUP_FIRST_ATTR = /^[ \t]+([A-Za-z_][\w:-]{0,63})="([^"]{0,2000})"/
 const MARKUP_DEPTH = 4
@@ -102,14 +102,18 @@ const MARKUP_DEPTH = 4
 const NOTIFICATION_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery', 'usage'])
 const USAGE_COUNTERS = ['agent_count', 'agents_done', 'agents_error', 'agents_skipped', 'agents_empty_result', 'subagent_tokens', 'tool_uses', 'duration_ms'] as const
 const USAGE_TAGS: ReadonlySet<string> = new Set(USAGE_COUNTERS)
+// Where a background agent left its changes (#1003). Both stay scored: anyone
+// who names a branch or a directory writes them.
+const WORKTREE_TAGS: ReadonlySet<string> = new Set(['worktreePath', 'worktreeBranch'])
 // Model or tool output, which Claude Code escapes: scored as it stands. Read
 // as markup, a status element per word would hide a sentence.
-const VERBATIM_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery', 'agent-message', 'cross-session-message'])
+const VERBATIM_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery', 'agent-message', 'cross-session-message', 'worktreePath', 'worktreeBranch'])
 
 const isMarkupTag = (name: string, parent: string | undefined): boolean =>
   MARKUP_TAGS.has(name)
   || (parent === 'task-notification' && NOTIFICATION_TAGS.has(name))
   || (parent === 'usage' && USAGE_TAGS.has(name))
+  || (parent === 'worktree' && WORKTREE_TAGS.has(name))
 
 /** Index of the `</name>` that closes an element whose content starts at `from`, counting nested opens of the same name; -1 if none. */
 function markupClose(s: string, from: number, name: string): number {
