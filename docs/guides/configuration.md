@@ -273,8 +273,8 @@ workflow or a background agent reports there is scored too (`<result>`,
 and the `<usage>` counters go, the counters as digits only (#998). Those names
 are known only inside a task notification. A message from another agent or
 session is scored as the message and its sender, without the fixed opener and
-the fixed paragraph Claude Code adds after it; any other wording keeps the whole
-text scored. A reminder that carries an id
+the fixed paragraph Claude Code adds after it; any other wording, or anything
+beside that one message, keeps the whole text scored. A reminder that carries an id
 (`<system-reminder id="...">`, 16 to 32 hex digits) is read like a plain one
 when its closing tag repeats the id (#999). A few
 fixed lines Claude Code writes as a whole user turn are not scored either
