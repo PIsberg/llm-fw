@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.2
+
+Unchanged from 2026.12.1: the opt-in classifier (Stage 2.5) reads what a workflow or a background agent reports in its task notification without Claude Code's tags and counters (#998); the cheap pipeline this gate runs does not include it. `npm run fpr` re-run 2026-12-04: within the SLO.
+
 ## Result, ruleset 2026.12.1
 
 Unchanged from 2026.11.131: the opt-in classifier (Stage 2.5) reads the tags Claude Code 2.1.336 writes, and closes an element at the tag that repeats its opening tag's first attribute (`</pasted_content id="1a2f">`, #997); the cheap pipeline this gate runs does not include it. `npm run fpr` re-run 2026-12-03: within the SLO, unchanged (benign-realistic 1.97%, the Dolly, oasst1 and Aya samples 0.00%).
