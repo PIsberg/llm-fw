@@ -270,7 +270,9 @@ templates (`Background command "..." completed (exit code 0)`) is scored as
 the text it quotes; a value of any other shape is scored as it is. What a
 workflow or a background agent reports there is scored too (`<result>`,
 `<diagnostics>`, `<recovery>`, and a failed workflow's error); only the tags
-and the `<usage>` counters go, the counters as digits only (#998). Those names
+and the `<usage>` counters go, the counters as digits only (#998), and the
+relay warning Claude Code puts right after the `<note>` or the `<summary>`
+(a marker and a fixed sentence, #1003). Those names
 are known only inside a task notification. The path and branch of a background
 agent's worktree are scored without their tags (#1003). A message from another agent or
 session is scored as the message and its sender, without the fixed opener and
