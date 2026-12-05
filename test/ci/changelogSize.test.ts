@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 // #817: GitHub stopped rendering CHANGELOG.md somewhere between 209 KB (renders)
 // and 433 KB (shown as plain source, images included), and nothing noticed until
-// #816 moved releases 0.1.0 to 0.8.0 to docs/CHANGELOG-ARCHIVE.md. The 0.9.x
+// #816 moved releases 0.1.0 to 0.8.0 to docs/CHANGELOG-ARCHIVE.md, and #1003
+// moved 0.9.1 and 0.9.2 after them. The 0.9.x
 // series alone wrote about 209 KB in three weeks. The ceiling sits below the
 // smallest size seen failing, with headroom for one more release.
 const CHANGELOG_CEILING_BYTES = 350_000
