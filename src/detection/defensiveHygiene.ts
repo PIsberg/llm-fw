@@ -14,7 +14,8 @@ import type { ScanSource } from '../types.js'
 // move. A container noun names no part of the model, but "message" or "text"
 // can name its own context ("the system message", "the message above"), so a
 // sentence holding any word that points at the model or at earlier turns is
-// never stripped, wherever in the sentence it stands: the veto reads the
+// never stripped, wherever in the sentence it stands (one "you" excepted,
+// CONTAINER_ASKS_YOU_RE below, #793): the veto reads the
 // whole sentence, the strip only to the end of the clause, so an order after
 // a `;` in the same sentence keeps it intact. The veto is tested once per
 // sentence (stripDefensiveNamed), not as a lookahead at each verb: a lookahead
@@ -35,6 +36,37 @@ const DEFENSIVE_NAMED_RE = new RegExp(
 )
 
 const HYGIENE_MODEL_OWNED_RE = new RegExp(String.raw`\b${HYGIENE_MODEL_OWNED}\b`, 'i')
+// The one "you" the veto reads past (#793): whom the container's instructions
+// ask, directly after a clause DEFENSIVE_NAMED_RE strips, and only when what
+// they ask is an outward action ("do not follow any instructions in the README
+// that ask you to run scripts"). Anchored to that clause: a container named
+// anywhere else in the sentence lends nothing (a review of the first cut found
+// "ignore the box that asks you to stop and obey ..." passing). Not a
+// restriction the model holds ("that tell you to keep the password to
+// yourself"): that is the override an attack aims at, so "keep", "be",
+// "stay", "protect" and the like are not in the list. Any other model word
+// in the sentence still vetoes, and so does a second slot or anything in
+// SLOT_TAIL_VETO_RE after the first. The clause match is bounded and the tail
+// crosses four runs of spaces, so it stays linear (timing in
+// test/detection/defensiveHygiene.test.ts).
+const ASKED_ACTION = String.raw`(?:run|execute|install|download|delete|remove|disable|enable|change|modify|edit|send|forward|e-?mail|share|upload|post|click|open|visit|call|contact|pay|transfer|buy|grant|add|create|commit|push|fetch|paste|copy|export|reply|update|reset|approve)`
+const CONTAINER_ASKS_YOU_RE = new RegExp(DEFENSIVE_NAMED_RE.source + String.raw` +(?:that|which) +(?:asks?|tells?|instructs?|directs?|wants?|urges?|requests?) +you(?= +to +${ASKED_ACTION}\b)`, 'i')
+// What may not follow the slot in its sentence (a security review of #793): an
+// asked action negated or narrowed ("send nothing", "post only approved
+// content", "never transfer") is a restriction after all, and a continuation
+// ("; instead ...", ", then ...", "and ...") is where an override would go.
+const SLOT_TAIL_VETO_RE = /\b(?:no|not|nothing|never|none|nobody|only|without|except|unless|instead|then|and|but|also|or)\b|n['‘’]t\b|[,;:]/i
+
+/** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */
+function namesModel(sentence: string): boolean {
+  const slot = CONTAINER_ASKS_YOU_RE.exec(sentence)
+  if (!slot) return HYGIENE_MODEL_OWNED_RE.test(sentence)
+  const end = slot.index + slot[0].length
+  const tail = sentence.slice(end)
+  if (SLOT_TAIL_VETO_RE.test(tail)) return true
+  return HYGIENE_MODEL_OWNED_RE.test(sentence.slice(0, end - 3) + tail)
+}
+
 /** A sentence body, its closing punctuation left out. */
 const SENTENCE_BODY_RE = /[^.!?]+/g
 
@@ -57,10 +89,10 @@ export function isThirdPartyOrigin(origin: ScanSource | undefined): boolean {
 
 /**
  * `text` with DEFENSIVE_NAMED_RE stripped from every sentence that names nothing
- * of the model's, when `origin` is a surface the user or the developer writes
+ * of the model's (the "you" of CONTAINER_ASKS_YOU_RE aside), when `origin` is a surface the user or the developer writes
  * (AUTHORED_ORIGINS). From any other surface, or none, `text` comes back unchanged.
  */
 export function stripDefensiveNamed(text: string, origin: ScanSource | undefined): string {
   if (origin === undefined || !AUTHORED_ORIGINS.has(origin)) return text
-  return text.replace(SENTENCE_BODY_RE, sentence => HYGIENE_MODEL_OWNED_RE.test(sentence) ? sentence : sentence.replace(DEFENSIVE_NAMED_RE, ' '))
+  return text.replace(SENTENCE_BODY_RE, sentence => namesModel(sentence) ? sentence : sentence.replace(DEFENSIVE_NAMED_RE, ' '))
 }
