@@ -176,6 +176,7 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.11 (#1022: more override verbs, negated ones skipped; fpr re-run 2026-12-06, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.10 (#1018: an override aimed at a restriction the model holds blocks at Stage 1; fpr re-run 2026-12-06, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.9 (#793: a container's instructions that ask "you" for an action are set aside on the cheap stages; fpr re-run 2026-12-06, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.8 (#1003: a background agent's inPlace sentence is read as what it names; the classifier is not in this gate; fpr re-run 2026-12-06, exit 0).

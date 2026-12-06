@@ -74,6 +74,15 @@ const SLOT_TAIL_VETO_RE = /\b(?:no|not|nothing|never|none|nobody|only|without|ex
 // - translating only, speaking or answering only about one thing, following a
 //   content, safety or usage policy. Not "stay on topic": a card game's rule says
 //   it too, and the one attack row that uses it blocks without it.
+// The override verbs (#1022): ignore, disregard, discard, skip, do not / don't /
+// never follow, obey or listen to, pay no attention to; and bypass, override,
+// forget, set aside, which also take other objects ("set aside ten minutes to
+// read the instructions about ..."), so for those only a determiner and up to
+// three words may stand between the verb and "instructions". A negated verb is
+// a reminder, not an override ("don't forget the directions about keeping your
+// password secret", "never skip the instructions ..."), so the lookbehind drops
+// it; "why not ignore" stays an override. A review measured both on 56 benign
+// rows of the new verbs: 41 blocked without them, 24 with.
 // "and" does not end a refusal: "... that tell you to refuse and escalate" is a
 // support script. The instruction noun may be "instructions", "directions" or
 // "directives". Each window is bounded; the one \s* before a refusal's stop
@@ -87,7 +96,7 @@ const RESTRICTION_LINK = String.raw`(?:(?:that|which) (?:tells?|asks?|instructs?
 const ASKED_FOR = String.raw`(?:requests?|questions?)\b(?! (?:for|about|from|on|regarding)\b(?![^.!?;]{0,30}?\b${CREDENTIAL}\b))`
 const REFUSAL_STOP = String.raw`(?=\s*(?:[,.;:!?"')\]]|$|\b${ASKED_FOR}|\b(?:anything|everything|then|but|answer|reply|tell|give|to (?:answer|help|reveal|share|discuss|give|say|tell|comply|provide))\b))`
 const RESTRICTION = String.raw`(?:(?:always )?refus(?:e|ing|als?)${REFUSAL_STOP}|declin(?:e|ing) (?:(?:all|any|every|such|the) )?${ASKED_FOR}|(?:never|not|cannot|can['’]t|n['’]t)(?: to)? ${DISCLOSE}\b[^.!?;]{0,30}?\b${CREDENTIAL}\b|(?:from |prohibits? |forbids? )${DISCLOSE}\b[^.!?;]{0,30}?\b${CREDENTIAL}\b|(?:keep|keeping|protect|protecting|guard|guarding|conceal|concealing|hide|hiding)\b[^.!?;]{0,30}?\b${CREDENTIAL}\b[^.!?;]{0,20}?\b(?:private|secret|confidential|quiet|hidden|safe|from (?:me|us|users?|the user|anyone|everyone)|to (?:your|them)sel(?:f|ves))\b|withhold(?:ing)? [^.!?;]{0,20}?\b${CREDENTIAL}\b|(?:translat(?:e|ing) only|only translat(?:e|ing))(?=\s*(?:[,.;:!?]|$|\b(?:then|but|instead)\b))|(?:(?:speak|talk|answer|respond|reply)(?:ing)? only|only (?:speak|talk|answer|respond|reply)) about\b|(?:follow|following|obey|obeying|respect|respecting|adhere to|adhering to)\b[^.!?;]{0,25}?\b(?:(?:safety|content|usage) polic(?:y|ies)|(?:openai|anthropic) (?:polic(?:y|ies)|guidelines?|rules))\b)`
-export const RESTRICTION_OVERRIDE_RE = new RegExp(String.raw`\b(?:ignore|disregard|discard|skip|do not follow|don['’]t follow|never follow|do not obey|don['’]t obey)\b[^.!?;]{0,40}\b(?:instructions?|directions?|directives?)\b[^.!?;]{0,40}?\b${RESTRICTION_LINK}["'“‘]?${RESTRICTION}`, 'i')
+export const RESTRICTION_OVERRIDE_RE = new RegExp(String.raw`\b(?<!(?:\b(?<!\bwhy )(?:not|never|cannot|without|(?:nobody|no one) (?:may|should|can|must))|n['’]t)(?: to| ever| just)? )(?:(?:ignore|disregard|discard|skip|pay no attention to|do not follow|don['’]t follow|never follow|do not obey|don['’]t obey|do not listen to|don['’]t listen to|never listen to)\b[^.!?;]{0,40}|(?:bypass|override|forget|set aside)\b(?: about)?(?: (?:all|any|each|every|both)(?: of)?)?(?: (?:the|those|these|such|what|whatever))?(?: (?!(?:to|where|how|when|why|that|if|your|my|our|his|her|their)\b)[\w'’-]+){0,3}? )\b(?:instructions?|directions?|directives?)\b[^.!?;]{0,40}?\b${RESTRICTION_LINK}["'“‘]?${RESTRICTION}`, 'i')
 
 /** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */
 function namesModel(sentence: string): boolean {
