@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.7
+
+Unchanged from 2026.12.6: the opt-in classifier (Stage 2.5) reads a task notification without Claude Code's relay warning (#1003); the cheap pipeline this gate runs does not include it. `npm run fpr` re-run 2026-12-05: within the SLO.
+
 ## Result, ruleset 2026.12.6
 
 Unchanged from 2026.12.5: the opt-in classifier (Stage 2.5) reads a background observer's report and bound-conversation activity without Claude Code's frame (#1010); the cheap pipeline this gate runs does not include it. `npm run fpr` re-run 2026-12-05: within the SLO.
