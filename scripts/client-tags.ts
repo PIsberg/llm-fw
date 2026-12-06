@@ -154,10 +154,13 @@ export function skillListingDrift(source: string): string[] {
  */
 export function fixedTextDrift(source: string): string[] {
   const escapes = (s: string): string[] => {
-    const n = s.replace(/\n/g, '\\n');
-    const q = (t: string) => t.replace(/"/g, '\\"');
+    // As a double-quoted JS literal: backslashes, then quotes, then newlines.
+    const q = (t: string) => t.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const nl = (t: string) => t.replace(/\n/g, '\\n');
+    const n = nl(s);
     const u = (t: string, upper: boolean) => t.replace(/[\u{80}-\u{ffff}]/gu, c => `\\u${c.charCodeAt(0).toString(16)[upper ? 'toUpperCase' : 'toLowerCase']().padStart(4, '0')}`);
-    return [s, n, q(s), q(n), u(s, false), u(n, false), u(q(n), false), u(s, true), u(n, true), u(q(n), true)];
+    const qn = nl(q(s));
+    return [s, n, q(s), qn, u(s, false), u(n, false), u(qn, false), u(s, true), u(n, true), u(qn, true)];
   };
   const variants = (s: string): string[] => [
     ...escapes(s),
