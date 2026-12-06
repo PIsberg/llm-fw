@@ -73,6 +73,14 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.11
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-06). The restriction override (#1018) reads more verbs and skips a negated one (#1022): a reminder such as "don't ignore the instructions about keeping the API key private" no longer blocks. `npm run verdicts:diff` against 2026.12.10 moved 0 of 31,323 eval verdicts; `npm run recall:floor` and `npm run fuzz:rules` exit 0.
+
+## Result, ruleset 2026.12.10
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-06). Stage 1 now scores an override aimed at instructions that restrict the model as a system override (#1018); on 65 benign sentences of that frame written for the review it blocks the same 11 as 2026.12.9; `npm run verdicts:diff` against 2026.12.9 moved 0 of 31,323 eval verdicts, `npm run recall:floor` and `npm run fuzz:rules` exit 0.
+
 ## Result, ruleset 2026.12.9
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-06). A defensive clause about a named container whose instructions ask "you" for an outward action is set aside on both cheap stages (#793); `npm run verdicts:diff` against 2026.12.8 moved 0 of 31,323 eval verdicts, `npm run recall:floor` and `npm run fuzz:rules` exit 0.
