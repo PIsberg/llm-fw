@@ -24,6 +24,8 @@ on:
       - 'src/detection/clientTags.ts'
       # The skill listing's wording, which the same check reads from the build.
       - 'src/modules/builtin/toolFilter.ts'
+      # The sentences clientEnvelopes.ts matches exactly (#1011).
+      - 'src/detection/clientEnvelopes.ts'
       - 'scripts/codex-tags.ts'
       - 'scripts/codex-tags.json'
       - '.github/workflows/client-tags.yml'

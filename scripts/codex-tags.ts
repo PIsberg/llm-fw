@@ -18,8 +18,9 @@
  * guessing. A few more are private constants in other crates, read from the
  * reviewed list in SOURCES; each must still hold at least one tag constant,
  * so a moved one fails here too. Tags Codex only writes as string literals or
- * in format! strings (turn_aborted, model_switch, user_shell_command and
- * more) are not extracted: there is nothing stable to anchor on.
+ * in format! strings (turn_aborted, model_switch, user_shell_command,
+ * external_{key} since Codex moved additional_context.rs into core in
+ * rust-v0.174.0, and more) are not extracted: there is nothing stable to anchor on.
  *
  * The list is not read by detection yet. clientEnvelopes.ts matches Codex's
  * wrappers by hand-written rules, and a new tag here means checking whether
@@ -40,7 +41,6 @@ export const SOURCES = [
   'core/src/realtime_context.rs',
   'core/src/context/internal_model_context.rs',
   'ext/git-attribution/src/world_state.rs',
-  'context-fragments/src/additional_context.rs',
 ] as const;
 
 // `const NAME: &str = "<tag>"`, `"<tag"` (takes attributes) or `"<prefix_"`.

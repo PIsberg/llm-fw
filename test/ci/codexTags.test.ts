@@ -14,9 +14,10 @@ const PROTOCOL = [
 const files = (): Record<string, string> => ({
   [ANCHOR]: PROTOCOL,
   'core/src/realtime_context.rs': 'const STARTUP_CONTEXT_OPEN_TAG: &str = "<startup_context>";\nconst STARTUP_CONTEXT_CLOSE_TAG: &str = "</startup_context>";',
-  'core/src/context/internal_model_context.rs': 'const CONTEXT_START_MARKER: &str = "<codex_internal_context";\nconst LEGACY_GOAL_CONTEXT_START_MARKER: &str = "<goal_context>";',
+  // A prefix constant, as context-fragments/src/additional_context.rs held one
+  // until rust-v0.174.0 (which builds it in a format! string instead).
+  'core/src/context/internal_model_context.rs': 'const CONTEXT_START_MARKER: &str = "<codex_internal_context";\nconst LEGACY_GOAL_CONTEXT_START_MARKER: &str = "<goal_context>";\nconst ADDITIONAL_CONTEXT_START_MARKER_PREFIX: &str = "<external_";',
   'ext/git-attribution/src/world_state.rs': 'const START_MARKER: &str = "<git_attribution>";',
-  'context-fragments/src/additional_context.rs': 'const ADDITIONAL_CONTEXT_START_MARKER_PREFIX: &str = "<external_";',
 })
 
 describe('Codex tag extraction', () => {
@@ -51,7 +52,7 @@ describe('Codex tag extraction', () => {
     const committed = JSON.parse(fs.readFileSync(new URL('../../scripts/codex-tags.json', import.meta.url), 'utf8')) as { release: string; tags: string[] }
     expect(committed.release).toMatch(/^rust-v\d+\.\d+\.\d+$/)
     // One tag from the anchor block and one from each private-constant file.
-    for (const t of ['environment_context', 'startup_context', 'goal_context', 'git_attribution', 'external_*']) expect(committed.tags).toContain(t)
+    for (const t of ['environment_context', 'startup_context', 'goal_context', 'git_attribution']) expect(committed.tags).toContain(t)
     expect(SOURCES[0]).toBe(ANCHOR)
   })
 })
