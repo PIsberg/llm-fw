@@ -99,15 +99,16 @@ const MARKUP_DEPTH = 4
 // an ordinary background agent, and 0.999 for the counters alone (#998). The
 // names are common words, so each counts only in the element Claude Code
 // writes it in.
-const NOTIFICATION_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery', 'usage'])
+const NOTIFICATION_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery', 'usage', 'inPlace'])
 const USAGE_COUNTERS = ['agent_count', 'agents_done', 'agents_error', 'agents_skipped', 'agents_empty_result', 'subagent_tokens', 'tool_uses', 'duration_ms'] as const
 const USAGE_TAGS: ReadonlySet<string> = new Set(USAGE_COUNTERS)
 // Where a background agent left its changes (#1003). Both stay scored: anyone
 // who names a branch or a directory writes them.
 const WORKTREE_TAGS: ReadonlySet<string> = new Set(['worktreePath', 'worktreeBranch'])
 // Model or tool output, which Claude Code escapes: scored as it stands. Read
-// as markup, a status element per word would hide a sentence.
-const VERBATIM_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery', 'agent-message', 'cross-session-message', 'worktreePath', 'worktreeBranch'])
+// as markup, a status element per word would hide a sentence. inPlace holds
+// Claude Code's own sentence, read whole by fieldValue below.
+const VERBATIM_TAGS: ReadonlySet<string> = new Set(['result', 'diagnostics', 'recovery', 'agent-message', 'cross-session-message', 'worktreePath', 'worktreeBranch', 'inPlace'])
 
 const isMarkupTag = (name: string, parent: string | undefined): boolean =>
   MARKUP_TAGS.has(name)
@@ -215,10 +216,21 @@ function relayEnd(s: string, at: number, closed: string): number {
   return at
 }
 
+// An agent that worked in the folder it was started from (2.1.337, read from
+// the binary): one fixed sentence naming the version control, a slug, and,
+// only for a copy a mod made, the branch as a JSON string. It took a
+// notification from 0.0000 to 0.8090-0.9209 on the real model (#1003). Only
+// that exact shape is read, as the slug and the branch; any other value,
+// sentence included, is scored as it stands.
+const IN_PLACE_SENTENCE = 'The agent worked in place, in the folder it was started from, with no separate copy. Its work is kept under '
+const IN_PLACE_REST = /^([a-z][a-z0-9-]{0,31})(?:, branch "([A-Za-z0-9._/@#:+-]{1,100})")?\.$/
+
 /** What one element of Claude Code's markup carries for scoring; null for nothing. */
 function fieldValue(name: string, content: string): string | null {
   const value = content.trim()
   if (NOTIFICATION_FIELDS.get(name)?.test(value)) return null
+  const inPlace = name === 'inPlace' && value.startsWith(IN_PLACE_SENTENCE) ? IN_PLACE_REST.exec(value.slice(IN_PLACE_SENTENCE.length)) : null
+  if (inPlace) return inPlace[2] === undefined ? inPlace[1]! : `${inPlace[1]}\n${inPlace[2]}`
   if (name === 'summary') {
     const m = SUMMARY_TEMPLATE.exec(value) ?? MONITOR_SUMMARY.exec(value)
     if (m) return m[1]!
