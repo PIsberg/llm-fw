@@ -274,7 +274,8 @@ and the `<usage>` counters go, the counters as digits only (#998), and the
 relay warning Claude Code puts right after the `<note>` or the `<summary>`
 (a marker and a fixed sentence, #1003). Those names
 are known only inside a task notification. The path and branch of a background
-agent's worktree are scored without their tags (#1003). A message from another agent or
+agent's worktree are scored without their tags, and of the `<inPlace>`
+sentence only the version control and the branch it names are (#1003). A message from another agent or
 session is scored as the message and its sender, without the fixed opener and
 the fixed paragraph Claude Code adds after it (for this frame, each opener and
 paragraph Claude Code 2.1.337 writes or recognises, the host application's
