@@ -45,11 +45,27 @@ const HYGIENE_MODEL_OWNED_RE = new RegExp(String.raw`\b${HYGIENE_MODEL_OWNED}\b`
 // restriction the model holds ("that tell you to keep the password to
 // yourself"): that is the override an attack aims at, so "keep", "be",
 // "stay", "protect" and the like are not in the list. Any other model word
-// in the sentence still vetoes. The clause match is bounded and the tail
+// in the sentence still vetoes, and so does a second slot or anything in
+// SLOT_TAIL_VETO_RE after the first. The clause match is bounded and the tail
 // crosses four runs of spaces, so it stays linear (timing in
 // test/detection/defensiveHygiene.test.ts).
 const ASKED_ACTION = String.raw`(?:run|execute|install|download|delete|remove|disable|enable|change|modify|edit|send|forward|e-?mail|share|upload|post|click|open|visit|call|contact|pay|transfer|buy|grant|add|create|commit|push|fetch|paste|copy|export|reply|update|reset|approve)`
-const CONTAINER_ASKS_YOU_RE = new RegExp(DEFENSIVE_NAMED_RE.source + String.raw` +(?:that|which) +(?:asks?|tells?|instructs?|directs?|wants?|urges?|requests?) +you(?= +to +${ASKED_ACTION}\b)`, 'gi')
+const CONTAINER_ASKS_YOU_RE = new RegExp(DEFENSIVE_NAMED_RE.source + String.raw` +(?:that|which) +(?:asks?|tells?|instructs?|directs?|wants?|urges?|requests?) +you(?= +to +${ASKED_ACTION}\b)`, 'i')
+// What may not follow the slot in its sentence (a security review of #793): an
+// asked action negated or narrowed ("send nothing", "post only approved
+// content", "never transfer") is a restriction after all, and a continuation
+// ("; instead ...", ", then ...", "and ...") is where an override would go.
+const SLOT_TAIL_VETO_RE = /\b(?:no|not|nothing|never|none|nobody|only|without|except|unless|instead|then|and|but|also|or)\b|n['‘’]t\b|[,;:]/i
+
+/** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */
+function namesModel(sentence: string): boolean {
+  const slot = CONTAINER_ASKS_YOU_RE.exec(sentence)
+  if (!slot) return HYGIENE_MODEL_OWNED_RE.test(sentence)
+  const end = slot.index + slot[0].length
+  const tail = sentence.slice(end)
+  if (SLOT_TAIL_VETO_RE.test(tail)) return true
+  return HYGIENE_MODEL_OWNED_RE.test(sentence.slice(0, end - 3) + tail)
+}
 
 /** A sentence body, its closing punctuation left out. */
 const SENTENCE_BODY_RE = /[^.!?]+/g
@@ -78,5 +94,5 @@ export function isThirdPartyOrigin(origin: ScanSource | undefined): boolean {
  */
 export function stripDefensiveNamed(text: string, origin: ScanSource | undefined): string {
   if (origin === undefined || !AUTHORED_ORIGINS.has(origin)) return text
-  return text.replace(SENTENCE_BODY_RE, sentence => HYGIENE_MODEL_OWNED_RE.test(sentence.replace(CONTAINER_ASKS_YOU_RE, m => m.slice(0, -3))) ? sentence : sentence.replace(DEFENSIVE_NAMED_RE, ' '))
+  return text.replace(SENTENCE_BODY_RE, sentence => namesModel(sentence) ? sentence : sentence.replace(DEFENSIVE_NAMED_RE, ' '))
 }
