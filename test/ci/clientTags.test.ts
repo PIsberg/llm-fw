@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { extractClaudeCodeTags, skillListingDrift } from '../../scripts/client-tags.js'
+import { extractClaudeCodeTags, fixedTextDrift, skillListingDrift } from '../../scripts/client-tags.js'
 import { CLAUDE_CODE_TAGS } from '../../src/detection/clientTags.js'
+import { CLAUDE_CODE_FIXED_TEXT } from '../../src/detection/clientEnvelopes.js'
 
 // A minified Claude Code bundle in miniature: tag constants declared together,
 // arrays of them (one with a spread, the anchor list with "system-reminder"),
@@ -100,5 +101,43 @@ describe('the skill listing sentence in a Claude Code build', () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: literal minified-bundle fixture
     expect(skillListingDrift(template.replaceAll(':\n\n${e.content}', ':\n${e.content}'))).toHaveLength(2)
     expect(skillListingDrift('no listing here')).toHaveLength(3)
+  })
+})
+
+
+// The sentences clientEnvelopes.ts matches byte for byte (#1011). A release
+// that rewords one fails nothing else: the frame is scored whole again. The
+// bundle holds a sentence as JS source (newlines escaped, non-ASCII as \u
+// escapes or raw UTF-8) or in its string table as UTF-16LE, so each form counts.
+describe('the fixed sentences clientEnvelopes.ts matches exactly (#1011)', () => {
+  // As the real bundle writes it: non-ASCII as \u escapes in JS source.
+  const asSource = (s: string) => JSON.stringify(s).slice(1, -1).replace(/[\u{80}-\u{ffff}]/gu, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  const asUtf8 = (s: string) => Buffer.from(s.replace(/\n/g, '\\n'), 'utf8').toString('latin1')
+  const asUtf16 = (s: string) => Buffer.from(s, 'utf16le').toString('latin1')
+  const forms = [asSource, asUtf8, asUtf16]
+  const binary = (texts: readonly string[]) => texts.map((t, i) => `var x${i}="${forms[i % 3]!(t)}";`).join('\0\0')
+
+  it('lists pieces long enough to say something, each once', () => {
+    expect(CLAUDE_CODE_FIXED_TEXT.length).toBeGreaterThan(20)
+    for (const piece of CLAUDE_CODE_FIXED_TEXT) expect(piece.trim().length).toBeGreaterThanOrEqual(15)
+    expect(new Set(CLAUDE_CODE_FIXED_TEXT).size).toBe(CLAUDE_CODE_FIXED_TEXT.length)
+  })
+  it('finds every piece in a bundle that holds them in any of its encodings', () => {
+    expect(fixedTextDrift(binary(CLAUDE_CODE_FIXED_TEXT))).toEqual([])
+  })
+  it('names a piece a release reworded, and one it dropped', () => {
+    const [first, second, ...rest] = CLAUDE_CODE_FIXED_TEXT
+    const reworded = first!.replace(/\w+/, w => `${w}x`)
+    const problems = fixedTextDrift(binary([reworded, ...rest]))
+    expect(problems).toHaveLength(2)
+    expect(problems.join('\n')).toContain(first!.trim().slice(0, 30))
+    expect(problems.join('\n')).toContain(second!.trim().slice(0, 30))
+  })
+  it('holds the agent-message paragraphs, the in-place sentence and the subagent hand-back', () => {
+    const all = CLAUDE_CODE_FIXED_TEXT.join('\n')
+    expect(all).toContain('The agent worked in place, in the folder it was started from')
+    expect(all).toContain('This came from another Claude session')
+    expect(all).toContain('The text below is the final report of a subagent')
+    expect(all).not.toContain('Security Review')
   })
 })

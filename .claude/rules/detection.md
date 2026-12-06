@@ -61,7 +61,16 @@ Claude Code binary by `npm run client-tags`: never edit it by hand. When the
 scheduled Client Tags workflow fails on a `skill listing:` line, the release
 reworded the sentence its skill listing starts with: update `SKILL_LISTING`
 in `src/modules/builtin/toolFilter.ts` and its tests (no ruleset cut, the
-Tool Filter is not detection). When it
+Tool Filter is not detection). When it fails on a `fixed text no longer in
+the bundle:` line, a release reworded or dropped a sentence
+`src/detection/clientEnvelopes.ts` matches exactly (`CLAUDE_CODE_FIXED_TEXT`,
+#1011): an exact match on it now fails silently and the frame is scored whole.
+Read the release for the new wording, match it with a test (keep the old
+wording while older releases are in use), update the list and cut the ruleset. Nothing adds a new exact sentence to
+that list for you: add it in the same change, cut where the bundle
+interpolates (a tool name, an optional clause), so each piece is a literal
+the bundle holds.
+When it
 fails on tags, a release added or dropped a tag: run
 `npm run client-tags` against that release, look at what each new tag wraps
 (a tag that wraps third-party text keeps that text scored, only the tag goes),
