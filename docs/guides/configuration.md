@@ -277,7 +277,10 @@ session is scored as the message and its sender, without the fixed opener and
 the fixed paragraph Claude Code adds after it (for this frame, each opener and
 paragraph Claude Code 2.1.337 writes or recognises, the host application's
 note among them, #1003); any other wording, or anything
-beside that one message, keeps the whole text scored. A reminder that carries an id
+beside that one message, keeps the whole text scored. A background observer's
+report and activity in a bound conversation are read the same way: only the
+fixed opener and paragraph go, and the observer's name and the content stay
+scored, as text; a frame whose content holds a reminder is scored whole (#1010). A reminder that carries an id
 (`<system-reminder id="...">`, 16 to 32 hex digits) is read like a plain one
 when its closing tag repeats the id (#999). A few
 fixed lines Claude Code writes as a whole user turn are not scored either
