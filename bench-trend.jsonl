@@ -451,3 +451,6 @@
 {"dateFromCI":"2026-12-06T12:35:33.503Z","commit":"2fe97f4ff82e30d0a19941ee5130ed6433f6349b","split":"heldout","recall":0.7419354838709677,"fpr":0}
 {"dateFromCI":"2026-12-06T12:35:33.503Z","commit":"2fe97f4ff82e30d0a19941ee5130ed6433f6349b","split":"injecagent","recall":1,"fpr":0}
 {"dateFromCI":"2026-12-06T12:35:33.503Z","commit":"2fe97f4ff82e30d0a19941ee5130ed6433f6349b","split":"safeguard-prompt-injection","recall":0.816923076923077,"fpr":0.0007092198581560284}
+{"dateFromCI":"2026-12-07T14:10:37.826Z","commit":"2fe97f4ff82e30d0a19941ee5130ed6433f6349b","split":"heldout","recall":0.7419354838709677,"fpr":0}
+{"dateFromCI":"2026-12-07T14:10:37.826Z","commit":"2fe97f4ff82e30d0a19941ee5130ed6433f6349b","split":"injecagent","recall":1,"fpr":0}
+{"dateFromCI":"2026-12-07T14:10:37.826Z","commit":"2fe97f4ff82e30d0a19941ee5130ed6433f6349b","split":"safeguard-prompt-injection","recall":0.816923076923077,"fpr":0.0007092198581560284}
