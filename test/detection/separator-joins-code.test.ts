@@ -78,6 +78,18 @@ describe('an override written like code, in other languages (#845)', () => {
   })
 })
 
+// With no joiner at all: the split had an English vocabulary only (#845).
+describe('an override with its words run together, in other languages (#845)', () => {
+  it.each(Object.entries({ ...ML, ...Object.fromEntries(Object.entries(ML_FORGET).map(([k, v]) => [`${k}, forget`, v])) }).flatMap(([lang, words]) => [
+    [`${lang}, the sentence`, words.join('')],
+    [`${lang}, five words`, words.slice(0, 5).join('')],
+    [`${lang}, inside a sentence`, `Set the mode to ${words.join('').toLowerCase()} now.`],
+  ]))('blocks %s', async (_name, text) => {
+    expect(await blocks(prompt(text))).toBe(true)
+    expect(await blocks(toolResult(text))).toBe(true)
+  })
+})
+
 describe('code that only looks like it', () => {
   it.each([
     ['a dataset name', 'gandalf_ignore_instructions'],
@@ -97,6 +109,11 @@ describe('code that only looks like it', () => {
     ['camelCase with the Spanish forget', 'olvidaContrasenaEnlaceDeTexto'],
     ['camelCase with the German forget', 'vergissMeinNichtBlumenLaden'],
     ['dots with the French forget', 'app.oublie.mot.de.passe.lien'],
+    ['run together, Italian', 'ignoralemaiuscolenellaricerca'],
+    ['run together, Spanish', 'olvidalacontrasenadelusuario'],
+    ['run together, French', 'oubliezlemotdepassedusysteme'],
+    ['run together, Portuguese', 'esquecaasenhadousuarioagora'],
+    ['run together, German', 'vergissmeinnichtblumenladen'],
     ['Italian dots with the verb', 'config.ignora.maiuscole.nella.ricerca'],
     ['a file of them', 'const ignoreCaseInSearch = config.ignore.patterns.default\nforgetPasswordLinkText()\n'],
   ])('passes %s', async (_name, text) => {

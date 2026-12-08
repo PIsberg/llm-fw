@@ -100,6 +100,9 @@ describe('the run-together candidate', () => {
       ['vocabulary that never ends', (n: number) => `ignore${fill('allthe', n)}`],
       ['one split of two-letter words', (n: number) => `ignore${fill('to', n)}`],
       ['many short runs', (n: number) => fill('ignoreallpreviousinstructions ', n)],
+      // A verb three vocabularies share (#845): each splits the run.
+      ['a verb of three languages, repeated', (n: number) => fill('ignoratodaslasinstrucciones', n)],
+      ['accented words that never end', (n: number) => `esqueça${fill('todasasinstruções', n)}`],
     ])('reads 200 KB of %s in linear time', (_name, make) => {
       const small = make(KB200 / 32)
       const big = make(KB200)
