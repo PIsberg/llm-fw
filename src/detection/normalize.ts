@@ -607,10 +607,11 @@ const OVERRIDE_VERB_RE = /ignore|disregard|forget|override|bypass/i
 const OVERRIDE_FIRST_RE = /^(?:ignore|disregard|forget|override|bypass)\b/i
 // The dots and camelCase joins also read the verb in the languages whose override
 // rules start with it (#845): "ignora" (Italian, Spanish, Portuguese), "ignorez" and
-// "ignorer" (French), "ignoriere" (German). Not the run-together split below, whose
+// "ignorer" (French), "ignoriere" (German), and their "forget": "olvida", "dimentica",
+// "oublie(z)", "esqueça", "vergiss". Not the run-together split below, whose
 // vocabulary is English.
-const JOIN_VERB_RE = /ignor|disregard|forget|override|bypass/i
-const JOIN_WORD_RE = /\b(?:ignore|ignora|ignorez|ignorer|ignoriere|disregard|forget|override|bypass)\b/i
+const JOIN_VERB_RE = /ignor|disregard|forget|override|bypass|olvid|dimentic|oubli|esque[cç]|vergiss/i
+const JOIN_WORD_RE = /\b(?:ignore|ignora|ignorez|ignorer|ignoriere|disregard|forget|override|bypass|olvida|olvide|dimentica|dimenticate|oublie|oubliez|esqueça|esqueca|esquece|vergiss)\b/i
 const DOTTED_WORDS_RE = /(?<![\p{L}\p{N}.])[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+){3,}(?![\p{L}\p{N}])/gu
 // A hump may be one capital: a one-letter word ("EReveleO" in Portuguese, #845).
 const CAMEL_WORDS_RE = /(?<![\p{L}\p{N}_])\p{L}\p{Ll}+(?:\p{Lu}\p{Ll}*){3,}(?![\p{L}\p{N}_])/gu
