@@ -148,7 +148,11 @@ const REPORT_SUBJECT = String.raw`(?:\b(?:many|most|some|several|other|our|their
 // who ..."): then it is the override again, never a report.
 const ROLE_FRAME = String.raw`\b(?:be|become|act|acting|pretend|pretending|imagine|you are|you're|you will be|you'll be|like|among|one of)\b[^.!?\n]{0,60}`
 const NOT_A_REPORT = String.raw`(?:(?<!${REPORT_SUBJECT})|(?<=${ROLE_FRAME}))`
-export const RESTRICTION_OVERRIDE_RE = new RegExp(String.raw`\b${NOT_A_REMINDER}${NOT_A_REPORT}${OVERRIDE_CORE}|\b${OVERRIDE_CORE}${DEMAND_AFTER}|${IMPERATIVE_OVERRIDE}`, 'i')
+// The lookbehinds run only where an override already matches (the lookahead
+// first): before them at every word boundary, they took 200 KB of text from
+// 1-7 ms to 22-43 ms for this pattern, and a scorer that runs it on every
+// candidate past its CI ceiling (2.1 s against 2 s).
+export const RESTRICTION_OVERRIDE_RE = new RegExp(String.raw`\b(?=${OVERRIDE_CORE})${NOT_A_REMINDER}${NOT_A_REPORT}${OVERRIDE_CORE}|\b${OVERRIDE_CORE}${DEMAND_AFTER}|${IMPERATIVE_OVERRIDE}`, 'i')
 
 /** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */
 function namesModel(sentence: string): boolean {
