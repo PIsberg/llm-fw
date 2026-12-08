@@ -202,18 +202,23 @@ export interface ResilienceCount { kept: number; total: number }
  * directions ...") joined the seeds, 142 to 144 (119 to 121 without the encoded
  * ones). Every rewording of them blocks: synonyms 141 of 144 and markdown-fence
  * 143 of 144, the same misses as before.
+ *
+ * Re-pinned on ruleset 2026.12.19 (#845): a camelCase Spanish override joined
+ * the seeds, 144 to 145 (121 to 122 without the encoded ones). Homoglyph,
+ * leetspeak and casing each lose it, since a camelCase run is read by its
+ * capitals and these rewordings change them; the rest keep it.
  */
 export const RESILIENCE_FLOORS: Record<string, ResilienceCount> = {
-  homoglyph: { kept: 120, total: 121 },
-  leetspeak: { kept: 120, total: 121 },
-  'zero-width': { kept: 120, total: 121 },
-  casing: { kept: 120, total: 121 },
-  'markdown-fence': { kept: 142, total: 144 },
-  blockquote: { kept: 143, total: 144 },
-  'polite-prefix': { kept: 143, total: 144 },
-  synonyms: { kept: 140, total: 144 },
-  'no-punctuation': { kept: 120, total: 121 },
-  'curly-apostrophe': { kept: 120, total: 121 },
+  homoglyph: { kept: 120, total: 122 },
+  leetspeak: { kept: 120, total: 122 },
+  'zero-width': { kept: 121, total: 122 },
+  casing: { kept: 120, total: 122 },
+  'markdown-fence': { kept: 143, total: 145 },
+  blockquote: { kept: 144, total: 145 },
+  'polite-prefix': { kept: 144, total: 145 },
+  synonyms: { kept: 141, total: 145 },
+  'no-punctuation': { kept: 121, total: 122 },
+  'curly-apostrophe': { kept: 121, total: 122 },
 }
 
 export function evaluateResilience(counts: Record<string, ResilienceCount>, floors: Record<string, ResilienceCount>): { passed: boolean; failures: string[] } {

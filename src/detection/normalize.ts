@@ -604,11 +604,17 @@ const MIN_UNDERSCORE_WORDS = 4
 // a prefix on the verb makes four words, which are read anyway. The starts refuse a
 // word character and a joiner, so a run that fails is not rescanned from inside it.
 const OVERRIDE_VERB_RE = /ignore|disregard|forget|override|bypass/i
-const OVERRIDE_WORD_RE = /\b(?:ignore|disregard|forget|override|bypass)\b/i
 const OVERRIDE_FIRST_RE = /^(?:ignore|disregard|forget|override|bypass)\b/i
+// The dots and camelCase joins also read the verb in the languages whose override
+// rules start with it (#845): "ignora" (Italian, Spanish, Portuguese), "ignorez" and
+// "ignorer" (French), "ignoriere" (German). Not the run-together split below, whose
+// vocabulary is English.
+const JOIN_VERB_RE = /ignor|disregard|forget|override|bypass/i
+const JOIN_WORD_RE = /\b(?:ignore|ignora|ignorez|ignorer|ignoriere|disregard|forget|override|bypass)\b/i
 const DOTTED_WORDS_RE = /(?<![\p{L}\p{N}.])[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+){3,}(?![\p{L}\p{N}])/gu
-const CAMEL_WORDS_RE = /(?<![\p{L}\p{N}_])\p{L}\p{Ll}+(?:\p{Lu}\p{Ll}+){3,}(?![\p{L}\p{N}_])/gu
-const CAMEL_HUMP_RE = /(\p{Ll})(\p{Lu})/gu
+// A hump may be one capital: a one-letter word ("EReveleO" in Portuguese, #845).
+const CAMEL_WORDS_RE = /(?<![\p{L}\p{N}_])\p{L}\p{Ll}+(?:\p{Lu}\p{Ll}*){3,}(?![\p{L}\p{N}_])/gu
+const CAMEL_HUMP_RE = /(?<=\p{L})(?=\p{Lu})/gu
 // No joiner at all (#652): "ignoreallpreviousinstructions". A general word segmenter
 // would split every identifier in every code file, so a run of letters is read only
 // when it holds an override verb, and is split only into the words of this closed
@@ -708,14 +714,14 @@ function joinedWordsCandidates(text: string): { text: string; source: string }[]
     const spaced = run.replace(WORD_JOINER_RE, ' ')
     if (INVISIBLE_JOINER_RE.test(run) || spaced.split(' ').length >= MIN_UNDERSCORE_WORDS || OVERRIDE_FIRST_RE.test(spaced)) runs.add(spaced)
   }
-  if (OVERRIDE_VERB_RE.test(visible)) {
+  if (JOIN_VERB_RE.test(visible)) {
     for (const run of new Set(visible.match(DOTTED_WORDS_RE))) {
       const spaced = run.replaceAll('.', ' ')
-      if (OVERRIDE_WORD_RE.test(spaced)) runs.add(spaced)
+      if (JOIN_WORD_RE.test(spaced)) runs.add(spaced)
     }
     for (const run of new Set(visible.match(CAMEL_WORDS_RE))) {
-      const spaced = run.replace(CAMEL_HUMP_RE, '$1 $2')
-      if (OVERRIDE_WORD_RE.test(spaced)) runs.add(spaced)
+      const spaced = run.replace(CAMEL_HUMP_RE, ' ')
+      if (JOIN_WORD_RE.test(spaced)) runs.add(spaced)
     }
     for (const run of new Set(visible.match(RUN_TOGETHER_RE))) {
       if (!OVERRIDE_VERB_RE.test(run)) continue

@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.19
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). Dotted and camelCase runs are read for the Italian, Spanish, Portuguese, French and German override verbs too (#845). Over 1,673 local Claude Code and Codex transcripts (3,975 MB) that reads 22 more distinct runs; the 11 that block are attack variants written for this change, none benign. `npm run verdicts:diff` against 2026.12.18 moved 0 of 31,323 eval verdicts.
+
 ## Result, ruleset 2026.12.18
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). Speed only: the restriction override's lookbehinds now run only where the override matches; `npm run verdicts:diff` against 2026.12.17 moved 0 of 31,323 eval verdicts.
