@@ -176,6 +176,7 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.17 (#1031: the report exemption gives way to a role frame or a bare group; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.16 (#1031: a report of people ignoring such instructions is not an override; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.15 (#1022: eleven more override verbs as an order with a demand; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.14 (#1026: no verdict change, the harness lines are named for the Client Tags check).
