@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { extractClaudeCodeTags, fixedTextDrift, skillListingDrift } from '../../scripts/client-tags.js'
+import { checkBuild, extractClaudeCodeTags, fixedTextDrift, skillListingDrift } from '../../scripts/client-tags.js'
+import { SKILL_LISTING } from '../../src/modules/builtin/toolFilter.js'
 import { CLAUDE_CODE_TAGS } from '../../src/detection/clientTags.js'
 import { CLAUDE_CODE_FIXED_TEXT } from '../../src/detection/clientEnvelopes.js'
 
@@ -79,14 +80,18 @@ describe('extracting the tags Claude Code wraps its own text in', () => {
 // #753: dropSkills finds Claude Code's skill listing by the sentence it
 // starts with. The sentence is a template in the bundle; this is it, as
 // 2.1.321 has it, with the minifier's names.
-describe('the skill listing sentence in a Claude Code build', () => {
-  const template = [
+const skillTemplate = [
+  // Every JavaScript build holds the tag list; a bytecode build does not (#1029).
+  'var a7=["system-reminder","system_reminder"];',
     'skill_listing:(e)=>{if(!e.content)return[];let[n,r]=e.addsToEarlier===!0?["also ",". This list adds to the skills listed earlier in this conversation and is not the full list"]:["",""];',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: literal minified-bundle fixture
     'return Tu([De({content:de()&&Wi()?`The following skills are ${n}available; a script loads one with \\`await tools.Skill({skill: "name"})\\`, and its instructions arrive as a message right after the script\'s result${r}:\n\n${e.content}`',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: literal minified-bundle fixture
     ':`The following skills are ${n}available for use with the Skill tool${r}:\n\n${e.content}`,isMeta:!0})])},',
-  ].join('')
+].join('')
+
+describe('the skill listing sentence in a Claude Code build', () => {
+  const template = skillTemplate
 
   it('finds every part the Tool Filter matches on', () => {
     expect(skillListingDrift(`x${template}y`)).toEqual([])
@@ -139,5 +144,42 @@ describe('the fixed sentences clientEnvelopes.ts matches exactly (#1011)', () =>
     expect(all).toContain('This came from another Claude session')
     expect(all).toContain('The text below is the final report of a subagent')
     expect(all).not.toContain('Security Review')
+  })
+})
+
+// #1029: Claude Code 2.1.339 is a Bun bytecode build. It carries no
+// JavaScript source, only a string table where the literals sit side by side
+// with nothing between them, so the tag lists cannot be read, and the skill
+// listing's template is gone too: its pieces are separate strings.
+describe('a build that carries no JavaScript source (#1029)', () => {
+  const stringTable = (pieces: readonly string[]) => `\x00ELF\x00Bun\x00${pieces.join('')}memory_folder_closeddirectory_added`
+  const listing = [SKILL_LISTING.middles[1], SKILL_LISTING.adds, SKILL_LISTING.lead, SKILL_LISTING.middles[0]]
+
+  it('still checks the skill listing, by its pieces', () => {
+    expect(skillListingDrift(stringTable(listing))).toEqual([])
+    const reworded = stringTable(listing.map(p => p.replace('for use with the Skill tool', 'through the Skill tool')))
+    expect(skillListingDrift(reworded)).toEqual([expect.stringContaining('for use with the Skill tool')])
+    expect(skillListingDrift(stringTable([]))).toHaveLength(3)
+  })
+
+  it('runs the skill-listing and fixed-text checks when the tags cannot be read, and fails', () => {
+    const { lines, failed, extracted } = checkBuild(stringTable([...listing, ...CLAUDE_CODE_FIXED_TEXT]), CLAUDE_CODE_TAGS)
+    expect(failed).toBe(true)
+    expect(extracted).toBeNull()
+    const text = lines.join('\n')
+    expect(text).toMatch(/tags: cannot be read.*no JavaScript source/)
+    expect(text).toContain('skill listing: worded as the Tool Filter expects')
+    expect(text).toContain(`fixed text: all ${CLAUDE_CODE_FIXED_TEXT.length} pieces present`)
+    // A reworded sentence is still named beside the tag failure.
+    const [first, ...rest] = CLAUDE_CODE_FIXED_TEXT
+    const drifted = checkBuild(stringTable([...listing, first!.replace(/\w+/, w => `${w}x`), ...rest]), CLAUDE_CODE_TAGS)
+    expect(drifted.lines.join('\n')).toContain('fixed text no longer in the bundle')
+  })
+
+  it('passes a JavaScript build whose tags match the committed list', () => {
+    const { tags } = extractClaudeCodeTags(bundle)
+    const { failed, lines } = checkBuild(bundle + CLAUDE_CODE_FIXED_TEXT.join('\0') + skillTemplate, new Set(tags))
+    expect(lines.join('\n')).toContain('0 new, 0 gone')
+    expect(failed).toBe(false)
   })
 })

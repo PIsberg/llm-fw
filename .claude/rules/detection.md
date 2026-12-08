@@ -78,6 +78,10 @@ and cut the ruleset. A tag reported gone may only have moved or changed shape:
 search the release for it before dropping it (`pasted_content` was reported
 gone when Claude Code had begun closing it with its id, `</pasted_content
 id="1a2f">`; the extractor now takes such a tag wherever it is declared, #997).
+When it fails on `tags: cannot be read: the build carries no JavaScript
+source`, the release is a Bun bytecode build (2.1.339 is): the tag lists
+cannot be read, but the skill-listing and fixed-text lines below it still
+are. New tag detection for such builds is #1029.
 An exemption for a fixed harness sentence or field shape
 keeps everything else scored, and gets a guard test that puts an attack in
 the exempted slot.

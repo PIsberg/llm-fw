@@ -844,7 +844,9 @@ stop being removed and nothing else happens, so two things say so:
 - `npm run client-tags -- --check` reads a release's bundle and fails when a
   part of the sentence is gone. The weekly Client Tags workflow runs it
   against the newest release, and on a pull request that touches the Tool
-  Filter.
+  Filter. A bytecode build (2.1.339 is one) holds the sentence's parts as
+  separate strings, so there it checks that each part is present, not that
+  they still form one sentence.
 - The card shows a line when `dropSkills` is set, 20 or more requests offered
   the `Skill` tool, and none carried a listing in a wording this version
   knows.

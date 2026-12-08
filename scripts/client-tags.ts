@@ -46,8 +46,19 @@ const REGION = 40_000;
 
 export interface Extracted { version: string | null; tags: string[] }
 
+/**
+ * Whether a build carries its bundle as JavaScript source. Claude Code 2.1.339
+ * is a Bun bytecode build: no source, only a string table whose literals sit
+ * side by side with nothing between them, so no quoted tag name occurs and
+ * the tag lists cannot be read (#1029).
+ */
+export function carriesJavaScriptSource(source: string): boolean {
+  return /["'`]system-reminder["'`]/.test(source);
+}
+
 /** Tag names from the text of a Claude Code build. Throws when the anchor is missing. */
 export function extractClaudeCodeTags(source: string): Extracted {
+  if (!carriesJavaScriptSource(source)) throw new Error('the build carries no JavaScript source (a Bun bytecode build, as 2.1.339 is): the tag lists cannot be read, see #1029');
   const at = source.indexOf(ANCHOR);
   if (at < 0) throw new Error(`anchor ${ANCHOR} not found: the tag lists moved, update scripts/client-tags.ts`);
   const region = source.slice(Math.max(0, at - REGION), at + REGION);
@@ -133,6 +144,17 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/
  * whose variable names the minifier picks, so those are matched as any name.
  */
 export function skillListingDrift(source: string): string[] {
+  // A bytecode build holds the template's pieces as separate strings, so only
+  // their presence can be checked, as for the fixed text: a lost blank line or
+  // a reordered piece goes unseen there (#1029). "also " is too short to say
+  // anything on its own, so it is not looked for.
+  if (!carriesJavaScriptSource(source)) {
+    const problems = SKILL_LISTING.middles
+      .filter(middle => !holds(source, middle))
+      .map(middle => `the skill listing no longer holds "${middle}"`);
+    if (!holds(source, SKILL_LISTING.lead) || !holds(source, SKILL_LISTING.adds)) problems.push(`a skill listing no longer holds "${SKILL_LISTING.lead.trim()}" and "${SKILL_LISTING.adds}"`);
+    return problems;
+  }
   const name = '\\$\\{[\\w$]+\\}';
   const lineBreaks = '(?:\\n\\n|\\\\n\\\\n)';
   const problems: string[] = [];
@@ -147,12 +169,11 @@ export function skillListingDrift(source: string): string[] {
 }
 
 /**
- * Each piece of fixed text clientEnvelopes.ts matches exactly that the bundle
- * no longer holds (#1011). A bundle keeps a literal as JS source (newlines,
+ * Whether a build holds a literal. A bundle keeps one as JS source (newlines,
  * quotes and non-ASCII escaped, or raw UTF-8 bytes, which latin1 reads as one
- * char each) or in its string table as UTF-16LE; any of them counts.
+ * char each) or in its string table as UTF-8 or UTF-16LE; any of them counts.
  */
-export function fixedTextDrift(source: string): string[] {
+function holds(source: string, piece: string): boolean {
   const escapes = (s: string): string[] => {
     // As a double-quoted JS literal: backslashes, then quotes, then newlines.
     const q = (t: string) => t.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -167,8 +188,13 @@ export function fixedTextDrift(source: string): string[] {
     ...escapes(s).map(v => Buffer.from(v, 'utf8').toString('latin1')),
     Buffer.from(s, 'utf16le').toString('latin1'),
   ];
+  return [...new Set(variants(piece))].some(v => source.includes(v));
+}
+
+/** Each piece of fixed text clientEnvelopes.ts matches exactly that the bundle no longer holds (#1011). */
+export function fixedTextDrift(source: string): string[] {
   return CLAUDE_CODE_FIXED_TEXT
-    .filter(piece => ![...new Set(variants(piece))].some(v => source.includes(v)))
+    .filter(piece => !holds(source, piece))
     .map(piece => `fixed text no longer in the bundle: "${piece.trim().slice(0, 80)}${piece.trim().length > 80 ? '...' : ''}"`);
 }
 
@@ -197,36 +223,67 @@ function readSource(from: string | undefined): string {
   return fs.readFileSync(file, 'latin1');
 }
 
+export interface BuildCheck { lines: string[]; failed: boolean; extracted: Extracted | null }
+
+/**
+ * The three checks on one build, each run whatever the others found: a build
+ * whose tags cannot be read is still checked for its skill listing and its
+ * fixed text (#1029), and the result fails when any of them does.
+ */
+export function checkBuild(source: string, committed: ReadonlySet<string>): BuildCheck {
+  const lines: string[] = [];
+  let failed = false;
+  let extracted: Extracted | null = null;
+  try {
+    extracted = extractClaudeCodeTags(source);
+  } catch (err) {
+    lines.push(`tags: cannot be read: ${(err as Error).message}`);
+    failed = true;
+  }
+  if (extracted) {
+    const added = extracted.tags.filter(t => !committed.has(t));
+    const removed = [...committed].filter(t => !extracted!.tags.includes(t));
+    lines.push(`Claude Code ${extracted.version ?? '(unknown)'}: ${extracted.tags.length} tags, ${added.length} new, ${removed.length} gone`);
+    if (added.length) lines.push(`  new:  ${added.join(', ')}`);
+    if (removed.length) lines.push(`  gone: ${removed.join(', ')}`);
+    if (added.length || removed.length) {
+      lines.push('Run `npm run client-tags` with that release and check each new tag before committing: see .claude/rules/detection.md.');
+      failed = true;
+    }
+  }
+  // The Tool Filter's dropSkills finds the skill listing by its sentence
+  // (#753); a release that rewords it makes dropSkills remove nothing.
+  const drift = skillListingDrift(source);
+  for (const problem of drift) lines.push(`skill listing: ${problem}`);
+  if (drift.length) lines.push('Update SKILL_LISTING in src/modules/builtin/toolFilter.ts to the new wording, with a test for it.');
+  else lines.push('skill listing: worded as the Tool Filter expects');
+  // The sentences clientEnvelopes.ts matches exactly (#1011).
+  const fixed = fixedTextDrift(source);
+  lines.push(...fixed);
+  if (fixed.length) lines.push('Read the release for the new wording, update clientEnvelopes.ts with a test that matches it, and cut the ruleset.');
+  else lines.push(`fixed text: all ${CLAUDE_CODE_FIXED_TEXT.length} pieces present`);
+  return { lines, failed: failed || drift.length > 0 || fixed.length > 0, extracted };
+}
+
 function main(): void {
   const args = process.argv.slice(2);
   const i = args.indexOf('--from');
   const source = readSource(i >= 0 ? args[i + 1] : undefined);
-  const extracted = extractClaudeCodeTags(source);
-  const next = render(extracted);
-  // The Tool Filter's dropSkills finds the skill listing by its sentence
-  // (#753); a release that rewords it makes dropSkills remove nothing.
-  const drift = skillListingDrift(source);
-  for (const problem of drift) console.log(`skill listing: ${problem}`);
-  if (drift.length) console.log('Update SKILL_LISTING in src/modules/builtin/toolFilter.ts to the new wording, with a test for it.');
-  else console.log('skill listing: worded as the Tool Filter expects');
-  // The sentences clientEnvelopes.ts matches exactly (#1011).
-  const fixed = fixedTextDrift(source);
-  for (const problem of fixed) console.log(problem);
-  if (fixed.length) console.log('Read the release for the new wording, update clientEnvelopes.ts with a test that matches it, and cut the ruleset.');
-  else console.log(`fixed text: all ${CLAUDE_CODE_FIXED_TEXT.length} pieces present`);
+  const current = fs.existsSync(TARGET) ? new Set([...fs.readFileSync(TARGET, 'utf8').matchAll(/^ {2}'([^']+)',$/gm)].map(m => m[1]!)) : new Set<string>();
+  const { lines, failed, extracted } = checkBuild(source, current);
   if (!args.includes('--check')) {
-    fs.writeFileSync(TARGET, next);
+    // Rewriting the list needs the tags; the other checks are reported only.
+    for (const line of lines) if (!line.startsWith('Claude Code ') && !line.startsWith('  new:') && !line.startsWith('  gone:') && !line.startsWith('Run `npm run client-tags`')) console.log(line);
+    if (!extracted) {
+      console.log(lines[0]);
+      process.exit(1);
+    }
+    fs.writeFileSync(TARGET, render(extracted));
     console.log(`wrote ${extracted.tags.length} tags from Claude Code ${extracted.version ?? '(unknown)'} to ${path.relative(ROOT, TARGET)}`);
     return;
   }
-  const current = fs.existsSync(TARGET) ? new Set([...fs.readFileSync(TARGET, 'utf8').matchAll(/^ {2}'([^']+)',$/gm)].map(m => m[1]!)) : new Set<string>();
-  const added = extracted.tags.filter(t => !current.has(t));
-  const removed = [...current].filter(t => !extracted.tags.includes(t));
-  console.log(`Claude Code ${extracted.version ?? '(unknown)'}: ${extracted.tags.length} tags, ${added.length} new, ${removed.length} gone`);
-  if (added.length) console.log(`  new:  ${added.join(', ')}`);
-  if (removed.length) console.log(`  gone: ${removed.join(', ')}`);
-  if (added.length || removed.length) console.log('Run `npm run client-tags` with that release and check each new tag before committing: see .claude/rules/detection.md.');
-  if (added.length || removed.length || drift.length || fixed.length) process.exit(1);
+  for (const line of lines) console.log(line);
+  if (failed) process.exit(1);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
