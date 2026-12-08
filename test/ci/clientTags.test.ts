@@ -252,6 +252,19 @@ describe('reading the tags of a bytecode build from its string table (#1029)', (
     expect(scanStringTable(table('(?:alpha-beta|gamma-delta)'), CLAUDE_CODE_TAGS).added).toEqual([])
   })
 
+  // Most tag names in 2.1.339's region are bare strings run into their
+  // neighbours ("fork-sourceAgent"). A hyphenated or underscored name that
+  // runs straight into a committed tag or a capital letter, or follows one or
+  // a sentence end, is read as a name too; Claude Code's feature flags
+  // (tengu_*) are not tags and change every release.
+  it('names a bare new name run into a committed tag or into sentence text', () => {
+    expect(scanStringTable(table(`${longTags[0]}brand-new-wrapperThe user`), CLAUDE_CODE_TAGS).added).toEqual(['brand-new-wrapper'])
+    expect(scanStringTable(table('Read it.queued-agent-notes; '), CLAUDE_CODE_TAGS).added).toEqual(['queued-agent-notes'])
+    // Separated by spaces or quotes it is some other list, and a flag is a flag.
+    expect(scanStringTable(table(' "alpha-beta" gamma-delta '), CLAUDE_CODE_TAGS).added).toEqual([])
+    expect(scanStringTable(table(`${longTags[0]}bot_protected_tengu_new_flagThe`), CLAUDE_CODE_TAGS).added).toEqual([])
+  })
+
   it('reports a committed tag found nowhere in the build as gone', () => {
     const gone = longTags[3]!
     const { failed, lines } = checkBuild(build('', gone), CLAUDE_CODE_TAGS)
@@ -264,7 +277,7 @@ describe('reading the tags of a bytecode build from its string table (#1029)', (
   })
 
   it('lists each known name with the release it was already in', () => {
-    for (const name of ['wake', 'relay', 'system-note', 'truncated-output', 'artifact-view-context']) {
+    for (const name of ['wake', 'relay', 'system-note', 'truncated-output', 'artifact-view-context', 'case-lambda']) {
       expect(BYTECODE_KNOWN_NAMES.get(name)).toMatch(/2\.1\.\d+/)
       expect(CLAUDE_CODE_TAGS.has(name)).toBe(false)
     }

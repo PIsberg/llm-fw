@@ -58,6 +58,7 @@ export interface Extracted { version: string | null; tags: string[] }
  */
 export const BYTECODE_KNOWN_NAMES: ReadonlyMap<string, string> = new Map([
   ['artifact-view-context', 'in 2.1.337 as <artifact-view-context, outside its tag lists'],
+  ['case-lambda', 'the first word of a Scheme keyword table (syntax highlighting) next to the tag region of 2.1.339; in 2.1.337 too'],
   ['error', 'in 2.1.337 in the regex (?:tool_use_error|sandbox_violations|error), outside its tag lists'],
   ['reason', 'in 2.1.337 as <reason> inside <mcp-polling-update>, outside its tag lists'],
   ['relay', 'in 2.1.337 in the regex <(?:wake|relay|system-reminder|system-note|...), outside its tag lists'],
@@ -81,10 +82,11 @@ export interface TableScan { inRegion: number; committed: number; added: string[
  * concatenates its literals, so the lists cannot be read, but the tag names
  * still sit together with the regexes that read them (62 of the 72 committed
  * tags within 13.6 KB of 2.1.339). A committed tag found nowhere in the build
- * is gone; a name the region opens as a tag (`<name`), or lists beside a
- * committed tag in a regex alternation, is new unless committed or known.
- * A tag added outside that region, or written only as a bare string, is not
- * seen: the limit of reading a table without its constant index.
+ * is gone; a name the region opens as a tag (`<name`), lists beside a
+ * committed tag in a regex alternation, or runs into a tag or a sentence
+ * (below), is new unless committed or known. A tag added outside that
+ * region, one word long, or set off from its neighbours, is not seen: the
+ * limit of reading a table without its constant index.
  */
 export function scanStringTable(source: string, committed: ReadonlySet<string>): TableScan {
   const long = [...committed].filter(t => t.length >= LONG_TAG);
@@ -103,6 +105,23 @@ export function scanStringTable(source: string, committed: ReadonlySet<string>):
   const region = source.slice(Math.max(0, best.start - REGION_PAD), best.end + REGION_PAD);
   const found = new Set<string>();
   for (const m of region.matchAll(/<\/?([a-z][a-z0-9_-]{1,63})/g)) found.add(m[1]!);
+  // Most names in 2.1.339's region are bare strings run into their
+  // neighbours ("fork-sourceAgent"). A hyphenated or underscored name run
+  // straight into a committed tag or a capital letter, or following one or a
+  // sentence end, is read as one too (with it, 53 of the 72 committed tags
+  // are found when left out of the list, against 38 without); one set off by spaces or
+  // quotes belongs to some other list. Claude Code's feature flags (tengu_*)
+  // sit there as well, change every release and are never tags.
+  // A mark no latin1-read binary holds stands where each long tag was.
+  const MARK = String.fromCharCode(0x2400);
+  let masked = region;
+  // Only the long tags: a short one ("note", "cell") also sits inside other
+  // names and would cut them ("queued-agent-notes").
+  for (const tag of [...long].sort((a, b) => b.length - a.length)) masked = masked.split(tag).join(MARK);
+  const NAME = '[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+';
+  for (const m of masked.matchAll(new RegExp(`(?<![A-Za-z0-9_-])${NAME}(?=[A-Z${MARK}])|(?<=[.!?>)${MARK}])${NAME}(?![a-z0-9_-])`, 'g'))) {
+    if (!m[0].includes('tengu')) found.add(m[0]);
+  }
   for (const m of region.matchAll(/\((?:\?:)?([a-z][a-z0-9_-]*(?:\|[a-z][a-z0-9_-]*)+)\)/g)) {
     const parts = m[1]!.split('|');
     if (parts.some(p => committed.has(p))) for (const p of parts) if (TAG.test(p)) found.add(p);
