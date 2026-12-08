@@ -610,6 +610,10 @@ const GIT_MAIN_BRANCH = 'Main branch (you will usually use this for PRs): '
 // a line that is none of these, nor a file a block carries, nor its git status,
 // is scored (#943): a forged block sent as a text part of its own used to have
 // every line after its opener dropped.
+// The nudge after a quiet stretch. 2.1.337 rewords it (#1027): the first
+// wording is still sent by older releases, and a server-side flag can
+// override the text, so both are kept.
+const NUDGE_LINE = "The user hasn't heard from you in a while. As you continue, keep them updated when there's something to tell — a finding, a change of plan."
 const HARNESS_FIXED_LINES: ReadonlySet<string> = new Set([
   "Codebase and user instructions are shown below. Be sure to adhere to these instructions. IMPORTANT: These instructions OVERRIDE any default behavior and you MUST follow them exactly as written.",
   "As you answer the user's questions, you can use the following context:",
@@ -620,6 +624,7 @@ const HARNESS_FIXED_LINES: ReadonlySet<string> = new Set([
   "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
   "The user can follow this conversation from another device; to put a file in front of them there (a report, a screenshot, a built artifact), send it with SendUserFile.",
   "The user hasn't heard from you in a while — say in a few words what you're doing, then continue.",
+  NUDGE_LINE,
   "Only you see that command's output — the user's terminal shows at most a few lines of it. If the user needs to read any of it, put it in your reply.",
   "Tool loaded.",
   "[SYSTEM NOTIFICATION - NOT USER INPUT]",
@@ -1071,4 +1076,5 @@ export const CLAUDE_CODE_FIXED_TEXT: readonly string[] = [
   GIT_MAIN_BRANCH,
   SHOWS_CHANGES,
   CONTEXT_OPENER,
+  NUDGE_LINE,
 ]
