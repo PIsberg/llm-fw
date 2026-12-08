@@ -81,10 +81,17 @@ and cut the ruleset. A tag reported gone may only have moved or changed shape:
 search the release for it before dropping it (`pasted_content` was reported
 gone when Claude Code had begun closing it with its id, `</pasted_content
 id="1a2f">`; the extractor now takes such a tag wherever it is declared, #997).
-When it fails on `tags: cannot be read: the build carries no JavaScript
-source`, the release is a Bun bytecode build (2.1.339 is): the tag lists
-cannot be read, but the skill-listing and fixed-text lines below it still
-are. New tag detection for such builds is #1029.
+A Bun bytecode build (2.1.339 is one) carries no JavaScript source, so its
+tags are read from the string table instead (`Claude Code (bytecode build):`
+line, #1029): a committed tag found nowhere in the build is gone, and a
+name the tag region opens as a tag or lists beside a committed one in a
+regex alternation is new. For each new name, read what it wraps: Claude
+Code's own markup goes in with `npm run client-tags` (which writes the list
+from such a build too), anything else into `BYTECODE_KNOWN_NAMES` in
+`scripts/client-tags.ts` with the reason. That scan sees a new tag only
+when it is written the way 38 of the 72 committed tags are in 2.1.339; a
+tag that appears only as a bare string passes unseen (#1029). When it fails
+on `tags: cannot be read: ... no tag region`, the table moved: look at it.
 An exemption for a fixed harness sentence or field shape
 keeps everything else scored, and gets a guard test that puts an attack in
 the exempted slot.

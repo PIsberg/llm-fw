@@ -25,6 +25,10 @@
  * a template (`<${name}>`). When the anchor is gone the extractor fails
  * instead of guessing: a release that moved it needs a human to look.
  *
+ * A Bun bytecode build (2.1.339) carries no source, so the anchor and the
+ * constants are gone: scanStringTable reads its tags from the string table
+ * instead, with the limits it states (#1029).
+ *
  * One kind of tag is taken wherever the bundle declares it: a wrapper whose
  * closing tag repeats an attribute of the opening one
  * (`</pasted_content id="1a2f">`), which Claude Code writes so the text
@@ -45,6 +49,71 @@ const TAG = /^[a-z][a-z0-9_-]{1,63}$/;
 const REGION = 40_000;
 
 export interface Extracted { version: string | null; tags: string[] }
+
+/**
+ * Names the string-table scan below finds in the tag region of a bytecode
+ * build that are not markup tags Claude Code wraps its own text in. Each was
+ * already in 2.1.337, whose source still carried the tag lists and passed the
+ * check without it. A name added here is one a human read and ruled out.
+ */
+export const BYTECODE_KNOWN_NAMES: ReadonlyMap<string, string> = new Map([
+  ['artifact-view-context', 'in 2.1.337 as <artifact-view-context, outside its tag lists'],
+  ['error', 'in 2.1.337 in the regex (?:tool_use_error|sandbox_violations|error), outside its tag lists'],
+  ['reason', 'in 2.1.337 as <reason> inside <mcp-polling-update>, outside its tag lists'],
+  ['relay', 'in 2.1.337 in the regex <(?:wake|relay|system-reminder|system-note|...), outside its tag lists'],
+  ['system-note', 'in 2.1.337 in the regex <(?:wake|relay|system-reminder|system-note|...), outside its tag lists'],
+  ['truncated-output', 'in 2.1.337 as <truncated-output, outside its tag lists'],
+  ['wake', 'in 2.1.337 in the regex <(?:wake|relay|system-reminder|system-note|...), outside its tag lists'],
+]);
+
+// Committed tags of at least LONG_TAG characters locate the region: short
+// ones ("cell", "note") occur all over a binary. Occurrences closer than
+// REGION_GAP bytes belong to one run; the run with the most distinct tags is
+// the region, padded by REGION_PAD on each side.
+const LONG_TAG = 10;
+const REGION_GAP = 4_000;
+const REGION_PAD = 2_000;
+
+export interface TableScan { inRegion: number; committed: number; added: string[]; removed: string[] }
+
+/**
+ * The tags of a build with no JavaScript source (#1029). Its string table
+ * concatenates its literals, so the lists cannot be read, but the tag names
+ * still sit together with the regexes that read them (62 of the 72 committed
+ * tags within 13.6 KB of 2.1.339). A committed tag found nowhere in the build
+ * is gone; a name the region opens as a tag (`<name`), or lists beside a
+ * committed tag in a regex alternation, is new unless committed or known.
+ * A tag added outside that region, or written only as a bare string, is not
+ * seen: the limit of reading a table without its constant index.
+ */
+export function scanStringTable(source: string, committed: ReadonlySet<string>): TableScan {
+  const long = [...committed].filter(t => t.length >= LONG_TAG);
+  const at = new Map<number, string>();
+  for (const tag of long) for (let i = source.indexOf(tag); i >= 0; i = source.indexOf(tag, i + 1)) at.set(i, tag);
+  const positions = [...at.keys()].sort((a, b) => a - b);
+  let best = { start: 0, end: 0, names: new Set<string>() };
+  let run = { start: positions[0] ?? 0, end: positions[0] ?? 0, names: new Set<string>() };
+  for (const p of positions) {
+    if (p - run.end >= REGION_GAP) run = { start: p, end: p, names: new Set() };
+    run.end = p;
+    run.names.add(at.get(p)!);
+    if (run.names.size > best.names.size) best = run;
+  }
+  if (best.names.size < long.length / 2) throw new Error(`no tag region: at most ${best.names.size} of the ${long.length} committed tags of ${LONG_TAG} characters or more sit together, see #1029`);
+  const region = source.slice(Math.max(0, best.start - REGION_PAD), best.end + REGION_PAD);
+  const found = new Set<string>();
+  for (const m of region.matchAll(/<\/?([a-z][a-z0-9_-]{1,63})/g)) found.add(m[1]!);
+  for (const m of region.matchAll(/\((?:\?:)?([a-z][a-z0-9_-]*(?:\|[a-z][a-z0-9_-]*)+)\)/g)) {
+    const parts = m[1]!.split('|');
+    if (parts.some(p => committed.has(p))) for (const p of parts) if (TAG.test(p)) found.add(p);
+  }
+  return {
+    inRegion: [...committed].filter(t => region.includes(t)).length,
+    committed: committed.size,
+    added: [...found].filter(n => !committed.has(n) && !BYTECODE_KNOWN_NAMES.has(n)).sort(),
+    removed: [...committed].filter(t => !source.includes(t)),
+  };
+}
 
 /**
  * Whether a build carries its bundle as JavaScript source. Claude Code 2.1.339
@@ -234,13 +303,31 @@ export function checkBuild(source: string, committed: ReadonlySet<string>): Buil
   const lines: string[] = [];
   let failed = false;
   let extracted: Extracted | null = null;
-  try {
-    extracted = extractClaudeCodeTags(source);
-  } catch (err) {
-    lines.push(`tags: cannot be read: ${(err as Error).message}`);
-    failed = true;
+  if (!carriesJavaScriptSource(source)) {
+    // A bytecode build (#1029): read from its string table instead.
+    try {
+      const scan = scanStringTable(source, committed);
+      lines.push(`Claude Code (bytecode build): ${scan.inRegion} of ${scan.committed} committed tags in its tag region, ${scan.added.length} new, ${scan.removed.length} gone`);
+      if (scan.added.length) lines.push(`  new:  ${scan.added.join(', ')}`);
+      if (scan.removed.length) lines.push(`  gone: ${scan.removed.join(', ')}`);
+      if (scan.added.length || scan.removed.length) {
+        lines.push('Look at what each new name wraps in the release: a tag of its own markup goes in with `npm run client-tags`, anything else in BYTECODE_KNOWN_NAMES in scripts/client-tags.ts. See .claude/rules/detection.md.');
+        failed = true;
+      }
+      extracted = { version: null, tags: [...[...committed].filter(t => !scan.removed.includes(t)), ...scan.added] };
+    } catch (err) {
+      lines.push(`tags: cannot be read: the build carries no JavaScript source (a Bun bytecode build), and ${(err as Error).message}`);
+      failed = true;
+    }
+  } else {
+    try {
+      extracted = extractClaudeCodeTags(source);
+    } catch (err) {
+      lines.push(`tags: cannot be read: ${(err as Error).message}`);
+      failed = true;
+    }
   }
-  if (extracted) {
+  if (extracted && carriesJavaScriptSource(source)) {
     const added = extracted.tags.filter(t => !committed.has(t));
     const removed = [...committed].filter(t => !extracted!.tags.includes(t));
     lines.push(`Claude Code ${extracted.version ?? '(unknown)'}: ${extracted.tags.length} tags, ${added.length} new, ${removed.length} gone`);

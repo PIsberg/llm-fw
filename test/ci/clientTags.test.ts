@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { checkBuild, extractClaudeCodeTags, fixedTextDrift, skillListingDrift } from '../../scripts/client-tags.js'
+import { BYTECODE_KNOWN_NAMES, checkBuild, extractClaudeCodeTags, fixedTextDrift, scanStringTable, skillListingDrift } from '../../scripts/client-tags.js'
 import { SKILL_LISTING } from '../../src/modules/builtin/toolFilter.js'
 import { CLAUDE_CODE_TAGS } from '../../src/detection/clientTags.js'
 import { CLAUDE_CODE_FIXED_TEXT, HARNESS_LINE_PIECES } from '../../src/detection/clientEnvelopes.js'
@@ -217,5 +217,56 @@ describe('the harness lines and regex templates in the fixed-text list (#1026)',
       '\', summary: \'<5-10 word recap>\' to continue this agent)',
       'REDIRECT DETECTED: The URL redirects to a location that was not fetched automatically.',
     ]) expect(all).toContain(piece)
+  })
+})
+
+// Step 2 of #1029: in a bytecode build the tag names still sit together in one
+// region of the string table (62 of the 72 committed tags within 13.6 KB of
+// 2.1.339), concatenated with the regexes that read them. The check takes that
+// region, reports a committed tag found nowhere in the build as gone, and a
+// name the region opens as a tag (`<name`) or lists beside a committed tag in
+// a regex alternation as new, unless it is a known name.
+describe('reading the tags of a bytecode build from its string table (#1029)', () => {
+  const committed = [...CLAUDE_CODE_TAGS]
+  const longTags = committed.filter(t => t.length >= 10)
+  const table = (extra = '', drop: string | null = null) =>
+    `\x00ELF\x00Bun\x00${'q'.repeat(20_000)}${longTags.filter(t => t !== drop).join('')}${committed.filter(t => t.length < 10 && t !== drop).map(t => `<${t}>`).join('')}^<(?:wake|relay|system-reminder|system-note)(?:[\\s>]|$)${extra}${'z'.repeat(20_000)}`
+  const listing = [SKILL_LISTING.middles[1], SKILL_LISTING.adds, SKILL_LISTING.lead, SKILL_LISTING.middles[0]]
+  const build = (extra = '', drop: string | null = null) => table(extra, drop) + [...listing, ...CLAUDE_CODE_FIXED_TEXT].join('')
+
+  it('passes a build whose tag region holds the committed tags and only known names', () => {
+    const { failed, lines } = checkBuild(build(), CLAUDE_CODE_TAGS)
+    expect(lines.join('\n')).toMatch(/bytecode build\): \d+ of \d+ committed tags in its tag region, 0 new, 0 gone/)
+    expect(failed).toBe(false)
+  })
+
+  it('names a tag the region opens that is neither committed nor known, and fails', () => {
+    const { failed, lines } = checkBuild(build('<brand-new-envelope>'), CLAUDE_CODE_TAGS)
+    expect(lines.join('\n')).toContain('new:  brand-new-envelope')
+    expect(failed).toBe(true)
+  })
+
+  it('names one listed beside a committed tag in a regex alternation', () => {
+    expect(scanStringTable(table('(?:task-notification|agent-dispatch-note)'), CLAUDE_CODE_TAGS).added).toEqual(['agent-dispatch-note'])
+    // An alternation with no committed tag in it is some other regex.
+    expect(scanStringTable(table('(?:alpha-beta|gamma-delta)'), CLAUDE_CODE_TAGS).added).toEqual([])
+  })
+
+  it('reports a committed tag found nowhere in the build as gone', () => {
+    const gone = longTags[3]!
+    const { failed, lines } = checkBuild(build('', gone), CLAUDE_CODE_TAGS)
+    expect(lines.join('\n')).toContain(`gone: ${gone}`)
+    expect(failed).toBe(true)
+  })
+
+  it('fails rather than guess when no region holds the committed tags', () => {
+    expect(() => scanStringTable('\x00ELF\x00Bun\x00nothing here', CLAUDE_CODE_TAGS)).toThrow(/tag region/)
+  })
+
+  it('lists each known name with the release it was already in', () => {
+    for (const name of ['wake', 'relay', 'system-note', 'truncated-output', 'artifact-view-context']) {
+      expect(BYTECODE_KNOWN_NAMES.get(name)).toMatch(/2\.1\.\d+/)
+      expect(CLAUDE_CODE_TAGS.has(name)).toBe(false)
+    }
   })
 })
