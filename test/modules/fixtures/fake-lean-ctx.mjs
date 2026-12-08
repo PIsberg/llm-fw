@@ -7,7 +7,8 @@
 // gets lean-ctx's omission line plus the retrieve instruction lean-ctx
 // appends to a lossy result. Text containing SLOW is answered after 1.5 s
 // the first time it is seen. FAKE_LEAN_CTX_LISTEN_DELAY_MS holds off
-// listening, like a lean-ctx that is slow to start.
+// listening, like a lean-ctx that is slow to start. A port it cannot bind is
+// logged as { listenError: code } and it exits 1, as lean-ctx does (#1013).
 import { createServer } from 'node:http'
 import { appendFileSync } from 'node:fs'
 
@@ -43,4 +44,5 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify({ messages, stats: {} }))
   })
 })
+server.once('error', (err) => { log({ listenError: err.code }); process.exit(1) })
 setTimeout(() => server.listen(port, '127.0.0.1'), Number(process.env.FAKE_LEAN_CTX_LISTEN_DELAY_MS ?? 0))

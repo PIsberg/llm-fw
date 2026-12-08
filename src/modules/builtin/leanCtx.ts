@@ -75,6 +75,9 @@ async function by<T>(promise: Promise<T>, deadline: number, fallback: T): Promis
 /** A private `lean-ctx proxy` on a loopback port, used only for POST /v1/compress. */
 class Sidecar {
   alive = true
+  // The binary could not be run at all (not installed, not executable), as
+  // against a lean-ctx that ran and exited.
+  spawnFailed = false
   ready: Promise<boolean> = Promise.resolve(false)
   private readonly exited: Promise<boolean>
   private readonly child: ChildProcess
@@ -123,7 +126,7 @@ class Sidecar {
         process.removeListener('exit', this.onExit)
         resolve(false)
       }
-      this.child.once('error', err => done(err.message))
+      this.child.once('error', err => { this.spawnFailed = true; done(err.message) })
       this.child.once('exit', code => done(`exit ${String(code)}`))
     })
     this.exited = exited
@@ -247,6 +250,9 @@ export class LeanCtxModule extends SlotModule<LeanCtxConfig> {
   private decidedChars = 0
   private sidecar: Promise<Sidecar | null> | null = null
   private retryAt = 0
+  // One start at once on a new port per RETRY_MS window, for a lean-ctx that
+  // exited before it answered (#1013).
+  private mayRestart = false
   // The last reason lean-ctx stopped, logged once rather than on every
   // retry: without lean-ctx installed, a start is tried once a minute.
   private lastStop = ''
@@ -317,18 +323,35 @@ export class LeanCtxModule extends SlotModule<LeanCtxConfig> {
   private async client(deadline: number): Promise<Sidecar | null> {
     const pending = this.sidecar
     const sidecar = pending ? await pending : null
+    let restart = false
     if (sidecar?.alive) {
-      if (!await by(sidecar.ready, deadline, false)) return null
-      this.lastStop = ''
-      return sidecar
+      if (await by(sidecar.ready, deadline, false)) {
+        this.lastStop = ''
+        return sidecar
+      }
+      // Still starting when the deadline passed, or the binary cannot run.
+      if (sidecar.alive || sidecar.spawnFailed) return null
+      // It ran and exited before it answered. The port it was given was free
+      // when picked, then released, so in a busy moment another process can
+      // bind it first, and lean-ctx exits on EADDRINUSE (#1013). Start it once
+      // more at once on a new port rather than forward every shell result
+      // whole for RETRY_MS.
+      if (this.sidecar !== pending) return this.client(deadline)
+      if (!this.mayRestart) return null
+      this.mayRestart = false
+      restart = true
+    } else if (this.sidecar !== pending) {
+      // Another request replaced it while this one waited: use that one.
+      return this.client(deadline)
     }
-    // Another request replaced it while this one waited: use that one.
-    if (this.sidecar !== pending) return this.client(deadline)
     // Never started, failed to start, or stopped since: start one, at most
-    // once per RETRY_MS. Assigned before any await, so concurrent requests
-    // share the one start.
-    if (Date.now() < this.retryAt) return null
-    this.retryAt = Date.now() + RETRY_MS
+    // once per RETRY_MS (plus the one restart above). Assigned before any
+    // await, so concurrent requests share the one start.
+    if (!restart) {
+      if (Date.now() < this.retryAt) return null
+      this.retryAt = Date.now() + RETRY_MS
+      this.mayRestart = true
+    }
     const onStop = (reason: string, detail: Record<string, string>): void => {
       if (reason === this.lastStop) return
       this.lastStop = reason

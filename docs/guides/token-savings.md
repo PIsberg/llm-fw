@@ -678,6 +678,10 @@ How llm-fw runs lean-ctx:
   cannot be read there, so its socket counts as someone else's, as with `ss`,
   the fallback (else `lsof`). If the check fails, or nothing can tell, the
   module forwards results whole and logs why, as when lean-ctx is missing.
+  A lean-ctx that exits before it answers, which is what it does when another
+  process took its port first, is started once more at once on a new port
+  (#1013); after that, or when the binary cannot run at all, a start is tried
+  once a minute.
 - Its own data, config, state and cache folders under `<LLM_FW_DIR>/lean-ctx/`,
   a random token, and telemetry off (`DO_NOT_TRACK=1`,
   `LEAN_CTX_TELEMETRY=off`; lean-ctx sends telemetry by default). Of

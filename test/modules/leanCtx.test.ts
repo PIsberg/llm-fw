@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
@@ -289,6 +290,41 @@ describe('LeanCtxModule', { timeout: 40_000 }, () => {
     } finally {
       clock.mockRestore()
       warn.mockRestore()
+    }
+  })
+
+  // #1013: the port is picked free and released before lean-ctx binds it, so
+  // in a full parallel run another listener can take it first. lean-ctx then
+  // exits at once, and the module forwarded every shell result whole for
+  // RETRY_MS. Here a listener takes the port before the first lean-ctx starts.
+  it('starts lean-ctx once more on another port when the first one loses its port (#1013)', async () => {
+    const dir = fs.mkdtempSync(join(tmpdir(), 'llm-fw-lean-ctx-'))
+    process.env.LLM_FW_DIR = dir
+    const logFile = join(dir, 'fake.log')
+    const children: ReturnType<typeof spawn>[] = []
+    const squatters: net.Server[] = []
+    const launch: LeanCtxSpawn = (_command, args, options) => {
+      if (children.length === 0) {
+        const port = Number(args.find(a => a.startsWith('--port='))?.slice(7))
+        const squatter = net.createServer()
+        squatters.push(squatter)
+        // Bound synchronously enough: the fake below needs ~100 ms to start node.
+        squatter.listen(port, '127.0.0.1')
+      }
+      const child = spawn(process.execPath, [FAKE, ...args], { ...options, env: { ...options.env, FAKE_LEAN_CTX_LOG: logFile } })
+      children.push(child)
+      return child
+    }
+    const mod = new LeanCtxModule({ ...structuredClone(DEFAULT_CONFIG.modules!.leanCtx!), enabled: true, timeoutMs: START_BUDGET_MS }, launch)
+    modules.push(mod)
+    try {
+      const out = JSON.parse((await mod.transformRequest(JSON.stringify({ messages: turn([bash('t1', 'npm test', log(40, 'one'))]) }), ctx)).body).messages[1].content[0].content as string
+      expect(out).toBe('[INFO] one 1\n[INFO] one 2\n[38 lines omitted]')
+      expect(children).toHaveLength(2)
+      const lines = fs.readFileSync(logFile, 'utf8').trim().split('\n').map(l => JSON.parse(l) as { listenError?: string })
+      expect(lines.some(l => l.listenError === 'EADDRINUSE')).toBe(true)
+    } finally {
+      for (const s of squatters) s.close()
     }
   })
 
