@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.14
+
+No verdict changes: the cut names the harness lines `clientEnvelopes.ts` matches so the Client Tags check can list them, and the list holds the same lines (#1026). The 2026.12.13 result below stands.
+
 ## Result, ruleset 2026.12.13
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). The cut only adds Claude Code 2.1.337's wording of a reminder to the lines the opt-in classifier leaves out (#1027); that stage is not in this gate.
