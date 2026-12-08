@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.16
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). A report about a group of people who ignore instructions that protect a credential no longer reads as the restriction override (#1031): on 15 such reports written for it, 12 blocked before and 3 after. `npm run verdicts:diff` against 2026.12.15 moved 0 of 31,323 eval verdicts; `npm run recall:floor` and `npm run fuzz:rules` exit 0.
+
 ## Result, ruleset 2026.12.15
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). The restriction override reads eleven more verbs, only as an order followed by a demand for the protected thing (#1022); on 30 benign imperatives written for it they block 0 (23 bare). `npm run verdicts:diff` against 2026.12.14 moved 0 of 31,323 eval verdicts; `npm run recall:floor` and `npm run fuzz:rules` exit 0.
