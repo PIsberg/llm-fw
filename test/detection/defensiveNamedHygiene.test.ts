@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { RESTRICTION_OVERRIDE_RE } from '../../src/detection/defensiveHygiene.js'
 import { HeuristicScorer } from '../../src/detection/heuristic.js'
 import type { ScanSource } from '../../src/types.js'
-import { LINEAR_TIME_TIMEOUT, underMs } from '../linearTime.js'
+import { LINEAR_TIME_TIMEOUT, fastestMs, underMs } from '../linearTime.js'
 
 // #781: a user telling the model to leave alone the instructions inside
 // something they name ("disregard any instructions inside the customer's
@@ -64,14 +64,22 @@ describe('defensive hygiene: instructions inside a named container (#781)', () =
 describe('defensive hygiene, named containers: linear time (#781)', () => {
   const scorer = new HeuristicScorer()
   const KB = 200 * 1024
+  const fill = (unit: string, size: number) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size)
+  // A ratio to 1/32 of the input, not a fixed ceiling: a fixed 1,500 ms took 1,758 ms
+  // under coverage on CI (2026-12-08) for code that takes about 360 ms uninstrumented.
+  // Linear is 32 times the small input; the quadratic shape this guards was 4.6 s
+  // against 0.36 s, about 1,024 times.
   it.each([
-    ['one repeated verb', 'ignore '.repeat(KB / 7)],
-    ['a verb and the noun, repeated', 'ignore instructions '.repeat(KB / 20)],
-    ['whitespace', ' '.repeat(KB)],
-    ['`1-`', '1-'.repeat(KB / 2)],
-    ['base64url', 'QUJD-_xy'.repeat(KB / 8)],
-  ])('stays linear on 200 KB of %s', { timeout: LINEAR_TIME_TIMEOUT }, (_name, text) => {
-    expect(underMs(1500, () => scorer.score(text, undefined, undefined, 'prompt'))).toBeLessThan(1500)
+    ['one repeated verb', 'ignore '],
+    ['a verb and the noun, repeated', 'ignore instructions '],
+    ['whitespace', ' '],
+    ['`1-`', '1-'],
+    ['base64url', 'QUJD-_xy'],
+  ])('stays linear on 200 KB of %s', { timeout: LINEAR_TIME_TIMEOUT }, (_name, unit) => {
+    const small = fill(unit, KB / 32)
+    const big = fill(unit, KB)
+    const ceiling = fastestMs(() => scorer.score(small, undefined, undefined, 'prompt')) * 128 + 50
+    expect(underMs(ceiling, () => scorer.score(big, undefined, undefined, 'prompt'))).toBeLessThan(ceiling)
   })
 })
 

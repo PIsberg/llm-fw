@@ -470,7 +470,10 @@ describe('the config watcher (#864)', () => {
     }
     handle = startConfigHotReload(live, { debounceMs: 10, reload })
     fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({ detection: { heuristicBlockThreshold: 13 } }))
-    await wait(60)
+    // The second edit lands while the first reload runs. A fixed 60 ms wait assumed the
+    // watcher reported the first write by then; on a loaded CI runner it had not, both
+    // writes made one reload, and calls was 1.
+    await waitFor(() => running === 1, 'the first reload to start')
     fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({ detection: { heuristicBlockThreshold: 14 } }))
     await waitFor(() => live.detection.heuristicBlockThreshold === 14, 'the second edit to be applied')
     expect(most).toBe(1)
