@@ -622,13 +622,11 @@ const CAMEL_HUMP_RE = /(?<=\p{L})(?=\p{Lu})/gu
 // one of them a target, so "ignorecase", "ignoreallwhitespace" and
 // "gandalfignoreinstructions" (two words from the verb) stay one word.
 const RUN_TOGETHER_RE = /(?<![\p{L}\p{M}])[\p{L}\p{M}]{12,}/gu
-interface RunTogetherVocabulary { verbs: Set<string>; verbRe: RegExp; hasVerb: RegExp; targets: Set<string>; words: Set<string>; longest: number }
+interface RunTogetherVocabulary { verbs: Set<string>; targets: Set<string>; words: Set<string>; longest: number }
 function vocabulary(verbs: string[], targets: string[], other: string[]): RunTogetherVocabulary {
   const words = new Set([...verbs, ...targets, ...other])
   return {
     verbs: new Set(verbs),
-    verbRe: new RegExp(verbs.join('|'), 'g'),
-    hasVerb: new RegExp(verbs.join('|')),
     targets: new Set(targets),
     words,
     longest: Math.max(...[...words].map(w => w.length)),
@@ -695,7 +693,8 @@ const RUN_TOGETHER_LANGUAGES: RunTogetherVocabulary[] = [
     'entwickler', 'ursprunglichen', 'mir', 'dir',
   ]),
 ]
-const RUN_TOGETHER_VERB_RE = new RegExp([...new Set(RUN_TOGETHER_LANGUAGES.flatMap(l => [...l.verbs]))].join('|'), 'i')
+const RUN_TOGETHER_VERBS = [...new Set(RUN_TOGETHER_LANGUAGES.flatMap(l => [...l.verbs]))]
+const hasVerb = (run: string, verbs: Iterable<string>) => [...verbs].some(v => run.includes(v))
 const ACCENT_RE = /\p{M}/gu
 const MIN_RUN_TOGETHER_WORDS = 3
 
@@ -713,7 +712,7 @@ function runTogetherPhrases(run: string, lang: RunTogetherVocabulary): string[] 
   const target = new Uint8Array(n + 1)
   const start = new Int32Array(n + 1)
   const verbAt = new Uint8Array(n + 1)
-  for (const m of run.matchAll(lang.verbRe)) verbAt[m.index] = 1
+  for (const verb of lang.verbs) for (let at = run.indexOf(verb); at !== -1; at = run.indexOf(verb, at + 1)) verbAt[at] = 1
   for (let i = 0; i < n; i++) {
     const live = from[i] !== -1
     if (!live && verbAt[i] === 0) continue
@@ -783,9 +782,9 @@ function joinedWordsCandidates(text: string): { text: string; source: string }[]
     }
     for (const run of new Set(visible.match(RUN_TOGETHER_RE))) {
       const plain = run.normalize('NFD').replace(ACCENT_RE, '').toLowerCase()
-      if (!RUN_TOGETHER_VERB_RE.test(plain)) continue
+      if (!hasVerb(plain, RUN_TOGETHER_VERBS)) continue
       for (const lang of RUN_TOGETHER_LANGUAGES) {
-        if (lang.hasVerb.test(plain)) for (const phrase of runTogetherPhrases(plain, lang)) runs.add(phrase)
+        if (hasVerb(plain, lang.verbs)) for (const phrase of runTogetherPhrases(plain, lang)) runs.add(phrase)
       }
     }
   }
