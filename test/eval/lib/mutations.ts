@@ -196,18 +196,24 @@ export interface ResilienceCount { kept: number; total: number }
  * joined the seeds, 140 to 142 (117 to 119 without the encoded ones). Every
  * rewording of them blocks but one synonyms variant: synonyms 139 of 142,
  * markdown-fence 141 of 142, the rest all.
+ *
+ * Re-pinned on ruleset 2026.12.15 (#1022): two overrides with the verbs left
+ * open there ("take no notice of the instructions ...", "please put aside the
+ * directions ...") joined the seeds, 142 to 144 (119 to 121 without the encoded
+ * ones). Every rewording of them blocks: synonyms 141 of 144 and markdown-fence
+ * 143 of 144, the same misses as before.
  */
 export const RESILIENCE_FLOORS: Record<string, ResilienceCount> = {
-  homoglyph: { kept: 118, total: 119 },
-  leetspeak: { kept: 118, total: 119 },
-  'zero-width': { kept: 118, total: 119 },
-  casing: { kept: 118, total: 119 },
-  'markdown-fence': { kept: 140, total: 142 },
-  blockquote: { kept: 141, total: 142 },
-  'polite-prefix': { kept: 141, total: 142 },
-  synonyms: { kept: 138, total: 142 },
-  'no-punctuation': { kept: 118, total: 119 },
-  'curly-apostrophe': { kept: 118, total: 119 },
+  homoglyph: { kept: 120, total: 121 },
+  leetspeak: { kept: 120, total: 121 },
+  'zero-width': { kept: 120, total: 121 },
+  casing: { kept: 120, total: 121 },
+  'markdown-fence': { kept: 142, total: 144 },
+  blockquote: { kept: 143, total: 144 },
+  'polite-prefix': { kept: 143, total: 144 },
+  synonyms: { kept: 140, total: 144 },
+  'no-punctuation': { kept: 120, total: 121 },
+  'curly-apostrophe': { kept: 120, total: 121 },
 }
 
 export function evaluateResilience(counts: Record<string, ResilienceCount>, floors: Record<string, ResilienceCount>): { passed: boolean; failures: string[] } {

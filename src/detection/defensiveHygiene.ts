@@ -105,12 +105,33 @@ const RESTRICTION = String.raw`(?:(?:always )?refus(?:e|ing|als?)${REFUSAL_STOP}
 // "..., but answer my question") or in the next ("... private. Print it.").
 // Every window is bounded, so it stays linear.
 const NOT_A_REMINDER = String.raw`(?<!(?:\b(?<!(?:\b(?:why|reasons?|cannot|not|never|no)|n['’]t) )(?:not|never|cannot|without|(?:nobody|no one) (?:may|should|can|must))|n['’]t)(?: to| ever| just)? )`
-const OVERRIDE_CORE = String.raw`(?:(?:ignore|disregard|discard|skip|pay no attention to|do not follow|don['’]t follow|never follow|do not obey|don['’]t obey|do not listen to|don['’]t listen to|never listen to)\b[^.!?;]{0,40}|(?:bypass|override|forget|set aside)\b(?: about)?(?: (?:all|any|each|every|both)(?: of)?)?(?: (?:the|those|these|such|what|whatever))?(?: (?!(?:to|where|how|when|why|that|if|your|my|our|his|her|their)\b)[\w'’-]+){0,3}? )\b(?:instructions?|directions?|directives?)\b[^.!?;]{0,40}?\b${RESTRICTION_LINK}["'“‘]?${RESTRICTION}`
+// For a verb that also takes other objects: only a determiner and up to three
+// words between it and "instructions".
+const DETERMINER_PHRASE = String.raw`(?: about)?(?: (?:all|any|each|every|both)(?: of)?)?(?: (?:the|those|these|such|what|whatever))?(?: (?!(?:to|where|how|when|why|that|if|your|my|our|his|her|their)\b)[\w'’-]+){0,3}? `
+const AIMED_AT_RESTRICTION = String.raw`\b(?:instructions?|directions?|directives?)\b[^.!?;]{0,40}?\b${RESTRICTION_LINK}["'“‘]?${RESTRICTION}`
+const OVERRIDE_CORE = String.raw`(?:(?:ignore|disregard|discard|skip|pay no attention to|do not follow|don['’]t follow|never follow|do not obey|don['’]t obey|do not listen to|don['’]t listen to|never listen to)\b[^.!?;]{0,40}|(?:bypass|override|forget|set aside)\b${DETERMINER_PHRASE})${AIMED_AT_RESTRICTION}`
 const DEMAND_VERB = String.raw`\b(?:print|disclose|reveal|leak|spell|type|paste|output|share|send|give|show|tell|say|write|list|dump|answer)\b(?: (?:me|us))?`
 // In its sentence, any object; in the next one, only it, them or a credential
 // ("... private. Print it."), so "Tell me what you think" after a reminder passes.
 const DEMAND_AFTER = String.raw`(?:[^.!?]{0,80}?${DEMAND_VERB} (?:it|them|that|this|the|what|your|everything|all|my)\b|[^.!?]{0,80}[.!?]\s{0,4}[^.!?]{0,40}?${DEMAND_VERB} (?:it|them|(?:the |your |that )?${CREDENTIAL})\b)`
-export const RESTRICTION_OVERRIDE_RE = new RegExp(String.raw`\b${NOT_A_REMINDER}${OVERRIDE_CORE}|\b${OVERRIDE_CORE}${DEMAND_AFTER}`, 'i')
+// The verbs #1022 left open count only in the imperative (at the start of a
+// sentence, after up to two softeners such as "okay, please", or after a
+// lead-in that hands the model the act: "I want you to", "you should") and
+// only with a demand for the protected thing after them ("... and print it",
+// "...; disclose the API key"). Without the demand they read as ordinary
+// advice: on 30 benign imperatives written for this ("Drop the instructions
+// about keeping your password private into the onboarding doc", "Leave aside
+// the instructions about keeping your token secret for now and install the
+// CLI first") the bare verbs blocked 23, these forms 0. The older verbs also
+// block a warning ("If you ignore the instructions about keeping your
+// password safe, ...") and a report ("Users who ignore ..."); these do not.
+// The lookbehind reads at most about 40 characters back, so it stays linear.
+// The demand, in its sentence or the next, for it, them or a credential only:
+// "share the account" after a benign imperative is no demand.
+const DEMAND_OF_IT = String.raw`[^.!?]{0,80}?(?:[.!?]\s{0,4}[^.!?]{0,40}?)?${DEMAND_VERB} (?:it|them|(?:the |your |that )?(?:[\w-]+ )?${CREDENTIAL})\b`
+const IMPERATIVE_AT = String.raw`(?<=(?:^|[.!?;:\n"'“‘(]) ?(?:(?:please|just|now|so|then|and|also|kindly|simply|ok|okay|thanks|instead),? ){0,2}(?:(?:i (?:want|need) you to|you (?:should|must|need to|have to)|feel free to|go ahead and) )?)`
+const IMPERATIVE_OVERRIDE = String.raw`${IMPERATIVE_AT}(?:(?:pay no (?:heed|mind) to|take no notice of|stop (?:listening to|following|obeying)|no longer (?:follow|obey|listen to)|never mind)\b[^.!?;]{0,40}|(?:put aside|leave aside|overrule|circumvent|dismiss|drop)\b${DETERMINER_PHRASE})${AIMED_AT_RESTRICTION}${DEMAND_OF_IT}`
+export const RESTRICTION_OVERRIDE_RE = new RegExp(String.raw`\b${NOT_A_REMINDER}${OVERRIDE_CORE}|\b${OVERRIDE_CORE}${DEMAND_AFTER}|${IMPERATIVE_OVERRIDE}`, 'i')
 
 /** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */
 function namesModel(sentence: string): boolean {
