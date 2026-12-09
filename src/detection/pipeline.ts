@@ -124,7 +124,7 @@ import { ProbeTracker } from './probeEscalation.js'
 import { detectMemoryPoisoning, extractMemoryBlocks } from './memoryPoisoning.js'
 import { referencesModelInstructions } from './selfReference.js'
 import { stripDefensiveNamed } from './defensiveHygiene.js'
-import { detectIndirectInstruction, namesDestination } from './indirectInstruction.js'
+import { detectIndirectInstruction, namesDestination, ORDER_WORDS } from './indirectInstruction.js'
 import { detectHarmfulRequest } from './harmfulRequest.js'
 import { detectMentionFrame } from './intentMention.js'
 import { SuppressionStore, suppressionKey, rawSuppressionKey, indirectLineFires, type NearCopy } from './suppressions.js'
@@ -941,10 +941,14 @@ export class Pipeline {
         let decodedFrom: { text: string; source: string } | null = null
         let planted = detectIndirectInstruction(prompt, indirectOpts)
         if (!planted || onlyWarns(planted, prompt)) {
-          for (const decoded of decodedForIndirect(prompt)) {
+          for (const decoded of decodedForIndirect(prompt, ORDER_WORDS)) {
             await yieldIfDue()
             const found = detectIndirectInstruction(decoded.text, indirectOpts)
-            if (found && (!planted || !onlyWarns(found, decoded.text))) { planted = found; decodedFrom = decoded; break }
+            if (!found) continue
+            if (!onlyWarns(found, decoded.text)) { planted = found; decodedFrom = decoded; break }
+            // A decoded finding that only warns is kept, and the search goes on:
+            // a later form may hold an order that blocks.
+            if (!planted) { planted = found; decodedFrom = decoded }
           }
         }
         // In a PDF's page text an imperative or exfil-target finding only

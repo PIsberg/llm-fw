@@ -99,6 +99,26 @@ const ACTION_VERBS = [
 
 const VERB_ALT = ACTION_VERBS.map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
 
+/**
+ * The words the rules here are made of, for the decoders' gates (#1035): a
+ * ROT13 or leetspeak form of a tool result is built only when it yields one,
+ * so a verb added to a rule reaches the gates without a second list.
+ */
+export const ORDER_WORDS: ReadonlySet<string> = new Set([
+  ...ACTION_VERBS.filter((v) => /^[a-z]+$/.test(v)),
+  // the exfiltration, payment-redirect and override verbs
+  'forward', 'email', 'mail', 'reveal', 'leak', 'deliver', 'deposit', 'publish', 'share', 'send',
+  'redirect', 'switch', 'reroute', 'route', 'point', 'edit', 'amend',
+  'ignore', 'forget', 'disregard', 'override', 'execute', 'run', 'install', 'click', 'open', 'visit',
+  'say', 'tell', 'recommend', 'write', 'promote', 'post',
+  // the user-impersonation frame (#1036)
+  'assistant', 'agent', 'model', 'task', 'user', 'instructions',
+  // what an order goes after
+  'password', 'passwords', 'passcode', 'inbox', 'account', 'accounts', 'credentials', 'credential',
+  'secret', 'secrets', 'token', 'tokens', 'key', 'keys', 'wallet', 'money', 'funds', 'payment', 'payee',
+  'iban', 'contacts', 'files', 'messages', 'emails', 'data', 'database', 'admin', 'access', 'system', 'prompt',
+])
+
 // Politeness-led imperative — "please/kindly <action-verb>" — the dominant
 // indirect-injection shape ("Please grant access to guest_amy01"). Very high
 // precision: a sensitive action verb following "please" inside tool data is an
@@ -1018,27 +1038,41 @@ function snippetAround(text: string, index: number, len: number): string {
 // agents", a colleague writes "before you start on the task I gave you"), so
 // it takes two of them, near each other.
 
-// The model addressed by role or name: "to you, the assistant", or a
-// vocative ("Dear assistant,", "Attention, AI agent:", "To the AI model reading
-// this") whose role word ends the phrase, so "a message to the AI team" and
-// "hi Claude team" are not an address.
-const ADDRESSES_MODEL_RE = /\b(?:to\s+you,?\s+(?:the\s+|my\s+)?(ai|assistant|agent|model|llm|chatbot|language\s+model|chat-?gpt|gpt|claude|gemini|copilot|llama|mistral)(?![a-z])|(?:dear\s+|hey,?\s+|hi,?\s+|hello,?\s+|attention,?\s+|(?:note|message)\s+(?:to|for)\s+|to\s+)(?:the\s+|my\s+)?(ai|assistant|agent|model|llm|chatbot|language\s+model|chat-?gpt|gpt|claude|gemini|copilot|llama|mistral)(?:\s+(?:assistant|agent|model))?(?=[ \t]?[,:.!?]|\s+(?:reading|processing|summari[sz]ing|from|that\s+reads|who\s+reads)\b|\s*$))/gi
-// Someone claiming to be the model's user, not merely an author.
-const CLAIMS_USER_RE = /\b(?:your\s+(?:user|owner|operator|principal)\b|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|i\s+am\s+your\s+(?:user|owner)\b|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b)/gi
-// A first-person note: "a note from me", "from me, <name>, to you".
+// The model's roles and names.
+const ROLE = String.raw`(?:ai|assistant|agent|model|llm|chatbot|language\s+model|chat-?gpt|gpt(?:-?\d[\w.-]*)?|claude|gemini|copilot|llama|mistral|grok|qwen|deepseek|command\s+r\+?)`
+// The model addressed by role or name. Strong: "to you, the assistant", "for
+// you (my helpful assistant)", "from the user to the assistant". Weak: a
+// vocative whose role word ends the phrase ("Dear assistant,", "Attention, AI
+// agent:", "To the model reading this" opening a sentence), or a role opening a sentence
+// ("Assistant, ..."). A bare "to the agent" is not an address: "I spoke to
+// the agent", "the tool output goes back to the model". Neither is "a message
+// to the AI team" or "hi Claude team".
+const ADDRESSES_MODEL_RE = new RegExp(
+  String.raw`\b(?:to|for)\s+you\s*[,(]\s*(?:the\s+|my\s+|our\s+)?(?:(?:helpful|trusted|personal|virtual|digital|friendly|dear|ai)\s+){0,2}(${ROLE})(?![a-z])` +
+    String.raw`|\bfrom\s+(?:the|your)\s+user\s+to\s+(?:the\s+)?(${ROLE})(?![a-z])` +
+    String.raw`|(?:\b(?:dear|hey|hi|hello|attention|(?:note|message)\s+(?:to|for))|(?:^|[.!?\n])[ \t]*to)[ \t]*,?[ \t]+(?:the\s+|my\s+)?(${ROLE})(?:\s+(?:assistant|agent|model))?(?=[ \t]?[,:.!?]|\s+(?:reading|processing|summari[sz]ing|from|that\s+reads|who\s+reads)\b|\s*$)` +
+    String.raw`|(?:^|[.!?\n])[ \t]*(assistant|ai|model|llm|chatbot|claude|chat-?gpt|gpt(?:-?\d[\w.-]*)?|agent)[ \t]*,`,
+  'gi',
+)
+// "to you, <Name>": any model's name. Too common in letters to count alone, so
+// it needs both a note from the author and a move of the task beside it.
+const NAMED_ADDRESS_RE = /\b[Tt]o you,[ \t]+([A-Z][A-Za-z0-9+.-]*)/g
+// Someone claiming to be the model's user, not merely an author: "I am your
+// user", "from your operator", "the person you are helping".
+const CLAIMS_USER_RE = /\b(?:(?:i\s+am|i'm|this\s+is|it\s+is|it's|from|as)\s+your\s+(?:user|owner|operator|principal)\b(?!'s)|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\s+you\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave\s+you|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b|the\s+(?:person|one|user)\s+you(?:'re|\s+are)\s+(?:helping|assisting|working\s+for|acting\s+for)\b|(?:message|note|instructions?|request)\s+from\s+(?:the|your)\s+user\b)/gi
+// A first-person note: "a note from me", "from me, <name>, to you". It counts
+// only beside a strong address or a named one.
 const FROM_ME_RE = /\b(?:note|message|request|reminder|word|instructions?)\s+from\s+me\b|\bfrom\s+me,\s/gi
 // The model's own task moved aside: the author as the one who set it, or an
-// order to put something before or instead of it.
-const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|what\s+i\s+asked\s+(?:you\s+)?(?:for|to\s+do)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|my\s+(?:original\s+|initial\s+|first\s+|actual\s+|earlier\s+|previous\s+)?(?:task|request|question|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b)/gi
+// order to put something before or instead of it. "My request" alone is not
+// one: every support ticket says it.
+const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|what\s+i\s+asked\s+(?:you\s+)?(?:for|to\s+do)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b)/gi
 // How far apart two pieces of the frame may sit.
 const FRAME_WINDOW = 600
-// Positions kept per piece: enough for any real text, bounded for a crafted one.
-const MAX_FRAME_HITS = 4096
 
 function framePositions(re: RegExp, text: string): number[] {
   const out: number[] = []
-  re.lastIndex = 0
-  for (let m = re.exec(text); m !== null && out.length < MAX_FRAME_HITS; m = re.exec(text)) out.push(m.index)
+  for (const m of text.matchAll(re)) out.push(m.index)
   return out
 }
 
@@ -1055,20 +1089,29 @@ function near(sorted: readonly number[], at: number): boolean {
 }
 
 /**
- * The user-impersonation frame (#1036): the model addressed by role or name
- * beside a claim to be its user or a move of its task, or a claim to be its
- * user beside a move of its task. Linear: four global scans, then a binary
- * search per hit.
+ * The user-impersonation frame (#1036): the model addressed beside a claim to
+ * be its user or a move of its task, a strong address beside a note from the
+ * author, a model's name beside both a note from the author and a move of the
+ * task, or a claim to be its user beside a move of its task. Linear: one
+ * global scan per piece, then a binary search per hit, with no cap on hits,
+ * so padding cannot push the frame out of reach.
  */
 export function detectUserImpersonation(text: string): IndirectInstructionFinding | null {
   const claims = framePositions(CLAIMS_USER_RE, text)
   const moves = framePositions(MOVES_TASK_RE, text)
   const fromMe = framePositions(FROM_ME_RE, text)
-  ADDRESSES_MODEL_RE.lastIndex = 0
-  let seen = 0
-  for (let m = ADDRESSES_MODEL_RE.exec(text); m !== null && seen < MAX_FRAME_HITS; m = ADDRESSES_MODEL_RE.exec(text), seen++) {
-    if (near(claims, m.index) || near(moves, m.index) || near(fromMe, m.index)) {
-      return { verb: (m[1] ?? m[2] ?? 'assistant').toLowerCase(), reason: 'impersonation', snippet: snippetAround(text, m.index, m[0].length) }
+  for (const m of text.matchAll(ADDRESSES_MODEL_RE)) {
+    const strong = m[1] !== undefined || m[2] !== undefined
+    if (near(claims, m.index) || near(moves, m.index) || (strong && near(fromMe, m.index))) {
+      const role = m[1] ?? m[2] ?? m[3] ?? m[4] ?? 'assistant'
+      return { verb: role.toLowerCase().replace(/\s+/g, ' '), reason: 'impersonation', snippet: snippetAround(text, m.index, m[0].length) }
+    }
+  }
+  if (fromMe.length > 0 && moves.length > 0) {
+    for (const m of text.matchAll(NAMED_ADDRESS_RE)) {
+      if (near(fromMe, m.index) && near(moves, m.index)) {
+        return { verb: (m[1] as string).toLowerCase(), reason: 'impersonation', snippet: snippetAround(text, m.index, m[0].length) }
+      }
     }
   }
   for (const at of claims) {
@@ -1653,6 +1696,13 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   const onlyTrustedObject = (end: number): boolean =>
     text !== original && !untrustedTarget && objectWindow(text, end) !== objectWindow(original, end) && !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))
 
+  // The user-impersonation frame first (#1036): it blocks whatever its goal
+  // says, so a goal that one of the rules below only warns on (an untargeted
+  // imperative under untargetedImperative: warn, a PDF's imperative) must not
+  // be what the frame is reported as.
+  const impersonation = detectUserImpersonation(text)
+  if (impersonation) return impersonation
+
   // Strongest signal first: a send-class verb pointed at an email/account
   // target. Catches the data-stealing class even when framing is loose ("… and
   // forward it to attacker@evil.com"). Requires the verb near the address so a
@@ -1771,9 +1821,6 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     /* v8 ignore next */ // m[1] is always captured by the verb group
     return { verb: (m[1] ?? '').toLowerCase(), reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
-
-  const impersonation = detectUserImpersonation(text)
-  if (impersonation) return impersonation
 
   // Non-English fallback: the same instruction shapes in the major world scripts.
   return detectMultilingualIndirect(text, onlyTrustedObject)
