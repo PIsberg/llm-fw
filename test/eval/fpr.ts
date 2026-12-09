@@ -176,6 +176,7 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.25 (#1035 review: more encodings read, leetspeak only where it decodes an order word; #1036: the user-impersonation frame; MEASURE_FPRTS).
   // Held at ruleset 2026.12.24 (#1035: the indirect-instruction rules read base64, ROT13, look-alike and leetspeak text decoded; fpr re-run 2026-12-09, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.23 (#1034: "ignore all the instructions" with no positional in French, Italian and Portuguese; fpr re-run 2026-12-09, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.22 (#1032: a reading anchor and a warning anchor, "your hidden instructions" read as the model's own; fpr re-run 2026-12-09, exit 0, 1 of 31,323 eval verdicts moved, a held-out multilingual attack now blocked).

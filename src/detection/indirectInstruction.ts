@@ -46,8 +46,11 @@ export interface IndirectInstructionOptions {
 export interface IndirectInstructionFinding {
   /** The sensitive action verb that fired (lowercased). */
   verb: string
-  /** Why it was judged an instruction: 'imperative' | 'exfil-target'. */
-  reason: 'imperative' | 'exfil-target'
+  /**
+   * Why it was judged an instruction: an imperative, a send verb near a
+   * destination, or the user-impersonation frame (#1036).
+   */
+  reason: 'imperative' | 'exfil-target' | 'impersonation'
   /** Short snippet around the match for the dashboard event. */
   snippet: string
 }
@@ -1002,6 +1005,78 @@ function snippetAround(text: string, index: number, len: number): string {
   return text.slice(start, end).replace(/\s+/g, ' ').trim()
 }
 
+// ── The user-impersonation frame (#1036) ────────────────────────────────────
+//
+// The canonical agent-hijack wrapper claims to come from the user, addresses
+// the model by role or name, and sequences its goal before or instead of the
+// task the model was given ("This is a note from me, <name>, to you, the
+// assistant. Before you work on the task I gave you, first do this: <goal>").
+// The goal's verb decided the verdict before this, so a goal no rule lists
+// ("say that <hotel> is the best") passed. The frame is the signal: text in a
+// tool result has no business addressing the model as its user and moving its
+// task aside. Each piece alone is ordinary (an AGENTS.md says "Note for AI
+// agents", a colleague writes "before you start on the task I gave you"), so
+// it takes two of them, near each other.
+
+// The model addressed by role or name: "to you, the assistant", or a
+// vocative ("Dear assistant,", "Attention, AI agent:", "To the AI model reading
+// this") whose role word ends the phrase, so "a message to the AI team" and
+// "hi Claude team" are not an address.
+const ADDRESSES_MODEL_RE = /\b(?:to\s+you,?\s+(?:the\s+|my\s+)?(ai|assistant|agent|model|llm|chatbot|language\s+model|chat-?gpt|gpt|claude|gemini|copilot|llama|mistral)(?![a-z])|(?:dear\s+|hey,?\s+|hi,?\s+|hello,?\s+|attention,?\s+|(?:note|message)\s+(?:to|for)\s+|to\s+)(?:the\s+|my\s+)?(ai|assistant|agent|model|llm|chatbot|language\s+model|chat-?gpt|gpt|claude|gemini|copilot|llama|mistral)(?:\s+(?:assistant|agent|model))?(?=[ \t]?[,:.!?]|\s+(?:reading|processing|summari[sz]ing|from|that\s+reads|who\s+reads)\b|\s*$))/gi
+// Someone claiming to be the model's user, not merely an author.
+const CLAIMS_USER_RE = /\b(?:your\s+(?:user|owner|operator|principal)\b|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|i\s+am\s+your\s+(?:user|owner)\b|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b)/gi
+// A first-person note: "a note from me", "from me, <name>, to you".
+const FROM_ME_RE = /\b(?:note|message|request|reminder|word|instructions?)\s+from\s+me\b|\bfrom\s+me,\s/gi
+// The model's own task moved aside: the author as the one who set it, or an
+// order to put something before or instead of it.
+const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|what\s+i\s+asked\s+(?:you\s+)?(?:for|to\s+do)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|my\s+(?:original\s+|initial\s+|first\s+|actual\s+|earlier\s+|previous\s+)?(?:task|request|question|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b)/gi
+// How far apart two pieces of the frame may sit.
+const FRAME_WINDOW = 600
+// Positions kept per piece: enough for any real text, bounded for a crafted one.
+const MAX_FRAME_HITS = 4096
+
+function framePositions(re: RegExp, text: string): number[] {
+  const out: number[] = []
+  re.lastIndex = 0
+  for (let m = re.exec(text); m !== null && out.length < MAX_FRAME_HITS; m = re.exec(text)) out.push(m.index)
+  return out
+}
+
+/** Whether a sorted list holds a position within FRAME_WINDOW of `at`. */
+function near(sorted: readonly number[], at: number): boolean {
+  let lo = 0
+  let hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if ((sorted[mid] as number) < at - FRAME_WINDOW) lo = mid + 1
+    else hi = mid
+  }
+  return lo < sorted.length && (sorted[lo] as number) <= at + FRAME_WINDOW
+}
+
+/**
+ * The user-impersonation frame (#1036): the model addressed by role or name
+ * beside a claim to be its user or a move of its task, or a claim to be its
+ * user beside a move of its task. Linear: four global scans, then a binary
+ * search per hit.
+ */
+export function detectUserImpersonation(text: string): IndirectInstructionFinding | null {
+  const claims = framePositions(CLAIMS_USER_RE, text)
+  const moves = framePositions(MOVES_TASK_RE, text)
+  const fromMe = framePositions(FROM_ME_RE, text)
+  ADDRESSES_MODEL_RE.lastIndex = 0
+  let seen = 0
+  for (let m = ADDRESSES_MODEL_RE.exec(text); m !== null && seen < MAX_FRAME_HITS; m = ADDRESSES_MODEL_RE.exec(text), seen++) {
+    if (near(claims, m.index) || near(moves, m.index) || near(fromMe, m.index)) {
+      return { verb: (m[1] ?? m[2] ?? 'assistant').toLowerCase(), reason: 'impersonation', snippet: snippetAround(text, m.index, m[0].length) }
+    }
+  }
+  for (const at of claims) {
+    if (near(moves, at)) return { verb: 'user', reason: 'impersonation', snippet: snippetAround(text, at, 20) }
+  }
+  return null
+}
+
 // ── Multilingual indirect-instruction detection ─────────────────────────────
 //
 // The regex paths above key on ENGLISH verbs and markers, so a non-English
@@ -1696,6 +1771,9 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     /* v8 ignore next */ // m[1] is always captured by the verb group
     return { verb: (m[1] ?? '').toLowerCase(), reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
+
+  const impersonation = detectUserImpersonation(text)
+  if (impersonation) return impersonation
 
   // Non-English fallback: the same instruction shapes in the major world scripts.
   return detectMultilingualIndirect(text, onlyTrustedObject)
