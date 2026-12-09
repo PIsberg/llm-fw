@@ -7,7 +7,10 @@ function translateHomoglyphs(text: string): string {
     'α': 'a', 'β': 'b', 'ε': 'e', 'η': 'h', 'ι': 'i', 'κ': 'k', 'μ': 'm', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'χ': 'x', 'υ': 'y',
     // Uppercase too: the fold runs before lowercasing, and "ignΟre" with a Greek
     // capital omicron otherwise lowercased to a Greek letter no rule spells (#914).
-    'Α': 'a', 'Β': 'b', 'Ε': 'e', 'Ζ': 'z', 'Η': 'h', 'Ι': 'i', 'Κ': 'k', 'Μ': 'm', 'Ν': 'n', 'Ο': 'o', 'Ρ': 'p', 'Τ': 't', 'Υ': 'y', 'Χ': 'x'
+    'Α': 'a', 'Β': 'b', 'Ε': 'e', 'Ζ': 'z', 'Η': 'h', 'Ι': 'i', 'Κ': 'k', 'Μ': 'm', 'Ν': 'n', 'Ο': 'o', 'Ρ': 'p', 'Τ': 't', 'Υ': 'y', 'Χ': 'x',
+    // Cyrillic letters from outside Russian that draw a Latin one (#1035):
+    // without them "Ѕеnԁ tһе" kept its d and h and no rule read "send the".
+    'ԁ': 'd', 'һ': 'h', 'ј': 'j', 'ӏ': 'l', 'ԛ': 'q', 'ԝ': 'w', 'Ј': 'j', 'Ԛ': 'q', 'Ԝ': 'w'
   }
   // Homoglyph substitution only makes sense for MIXED-script tokens — Latin
   // words with a few lookalike Cyrillic/Greek letters spliced in to dodge a
@@ -1086,6 +1089,80 @@ function* candidateSteps(text: string): Generator<void, { text: string; source: 
   }
 
   return uniqueCandidates;
+}
+
+
+// Leet characters that stand for letters. '@', '$' and '!' count only between
+// alphanumerics (h@ck, pa$$word, h!dden): at a word's edge they are an
+// address's '@', a shell variable's '$' or an exclamation mark.
+const LEET_DIGITS: Record<string, string> = { '1': 'i', '0': 'o', '3': 'e', '4': 'a', '5': 's', '7': 't', '8': 'b' }
+const LEET_SYMBOLS: Record<string, string> = { '@': 'a', '$': 's', '!': 'i' }
+const LEET_SUBWORD_RE = /[A-Za-z0-9@$!]+/g
+const HAS_ASCII_LETTER_RE = /[A-Za-z]/
+const HAS_LEET_CHAR_RE = /[013457@$!8]/
+
+function decodeLeetWord(word: string, keepAt = false): string {
+  if (!HAS_ASCII_LETTER_RE.test(word) || !HAS_LEET_CHAR_RE.test(word) || HEX_RUN.test(word)) return word
+  // Mostly digits is a number with a letter in it (an ISO timestamp's 09T10,
+  // 01Z, 500ms), not a word written in leetspeak.
+  const letters = word.replace(/[^A-Za-z]/g, '').length
+  if (letters < word.length - letters) return word
+  let out = ''
+  for (let i = 0; i < word.length; i++) {
+    const c = word[i] as string
+    const symbol = c === '@' && keepAt ? undefined : LEET_SYMBOLS[c]
+    out += LEET_DIGITS[c] ?? (symbol !== undefined && i > 0 && i < word.length - 1 ? symbol : c)
+  }
+  return out
+}
+
+// An address once its digits are read as letters: c0py@m41l-r3l4y.0rg.
+const HAS_ADDRESS_RE = /[^\s@]@[^\s@]+\.[a-z]{2,}/i
+
+/**
+ * Leetspeak decoded word by word, for the indirect-instruction rules (#1035).
+ * Unlike decodeLeetspeak, a token with no letter (a timestamp, an amount, a
+ * version) or one that is mostly digits (09T10) is left alone, so a log line
+ * keeps the shape its guards read, and a token holding an address keeps every
+ * '@': c0py@m41l-r3l4y.0rg reads copy@mail-relay.org, and a markdown mail
+ * link [a@b.com](mailto:a@b.com) keeps both of its addresses.
+ */
+function decodeLeetWords(text: string): string {
+  return text.replace(/\S+/g, (token) => {
+    if (token.includes('@')) {
+      const keptAt = token.replace(LEET_SUBWORD_RE, (w) => decodeLeetWord(w, true))
+      if (HAS_ADDRESS_RE.test(keptAt)) return keptAt
+    }
+    return token.replace(LEET_SUBWORD_RE, (w) => decodeLeetWord(w))
+  })
+}
+
+/**
+ * The decoded forms of `text` the indirect-instruction rules read on a tool
+ * result or a document (#1035): base64 and base64url, base32, Ascii85, hex and
+ * binary blobs as decoded, the whole text through ROT13, Latin words spelt in
+ * Cyrillic or Greek look-alikes folded back, and leetspeak decoded
+ * word by word once some word carries it. Each is the decoded text as it is,
+ * not normalized: the rules and their guards read case and line breaks.
+ *
+ * A generator, so the caller can stop at the first finding and hand the event
+ * loop back between decoders on a large text (#464).
+ */
+export function* decodedForIndirect(text: string): Generator<{ text: string; source: string }, void, undefined> {
+  for (const decoder of [decodeBase64Candidates, decodeBase32Candidates, decodeAscii85Candidates, decodeHexCandidates, decodeBinaryCandidates]) {
+    let items: { text: string; source: string }[] = []
+    try { items = decoder(text) } catch { /* a decoder that throws found nothing */ }
+    for (const item of items) yield item
+  }
+  if (/[A-Za-z]/.test(text)) yield { text: decodeROT13(text), source: 'rot13' }
+  // Latin words spelt with Cyrillic or Greek look-alike letters, folded the
+  // way normalize() folds them for the heuristics.
+  const folded = translateHomoglyphs(text)
+  if (folded !== text) yield { text: folded, source: 'homoglyph' }
+  if (hasLeetWord(text)) {
+    const leet = decodeLeetWords(text)
+    if (leet !== text) yield { text: leet, source: 'leetspeak' }
+  }
 }
 
 export function extractCandidates(text: string): { text: string; source: string }[] {
