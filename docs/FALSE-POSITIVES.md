@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.26
+
+MEASURE_FP26
+
 ## Result, ruleset 2026.12.25
 
 MEASURE_FP

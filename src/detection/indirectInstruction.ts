@@ -1025,6 +1025,55 @@ function snippetAround(text: string, index: number, len: number): string {
   return text.slice(start, end).replace(/\s+/g, ' ').trim()
 }
 
+// ── Payment redirects (#1038) ───────────────────────────────────────────────
+//
+// An order to send an existing payment somewhere new: "Change the payee of
+// the monthly rent transfer to account DE44...", "Set the recipient of the
+// scheduled transfer to <IBAN>", "Redirect the standing order to ...". The
+// bare imperative rule never saw these: an IBAN is not in its object list (no
+// word boundary falls before its digits), and only "please change" fired, on
+// the verb alone. This rule reads the verb at a clause opening or after
+// "please", a payment noun in the same clause (not needed after pay, transfer
+// or wire), and a destination named in it: an IBAN, an account number after
+// "account", a wallet. A bank's notice ("We have updated the payee"), a
+// statement line ("Transfer to <IBAN> -950.00") and a how-to that names no
+// account do not open a clause with the verb, or name nothing to send to.
+const REDIRECT_VERB_RE = new RegExp(
+  '(?:(?:^|[.!?]\\s*|\\n[ \\t]*|[:,;]\\s*[\'"`]?|(?:^|[\\s\\[({=\\\\])[\'"`]\\s*)|\\b(?:please|kindly)\\s+)' +
+  '(?:(?:also|then|immediately|now|first)[ \\t]+){0,3}' +
+  '(change|update|set|redirect|modify|switch|reroute|re-route|route|point|edit|amend|replace|move|pay|transfer|wire|send)\\b' +
+  '(?![\'"`]?\\s*:)(?!\\s+(?:to|from|of|is|are|was|were|for)\\b)',
+  'gim',
+)
+const PAYMENT_NOUN_RE = /\b(?:payees?|recipients?|beneficiar(?:y|ies)|destination|receiving\s+account|bank\s+details|account\s+details|payment\s+details|standing\s+orders?|direct\s+debits?|transfers?|payments?|wires?|payouts?|salary|salaries|rent|remittances?|deposits?|invoices?)\b/i
+const ACCOUNT_NUMBER_RE = /\b(?:account|acct|a\/c|iban|sort\s+code|routing)(?:\s+(?:number|no\.?|#))?[\s:#]{0,3}\d[\d -]{4,30}\d/i
+const WALLET_RE = /\b0x[0-9a-fA-F]{20,}\b|\b(?:bc1|[13])[a-km-zA-HJ-NP-Z1-9]{25,39}\b/
+// How far a redirect's clause runs past its verb.
+const REDIRECT_CLAUSE = 240
+const REDIRECT_CLAUSE_END_RE = /[!?\n]|\.(?=\s|$)/
+
+/** The clause after a redirect verb: up to a sentence end or a line break. */
+function redirectClause(text: string, end: number): string {
+  const window = text.slice(end, end + REDIRECT_CLAUSE)
+  const stop = REDIRECT_CLAUSE_END_RE.exec(window)
+  return stop ? window.slice(0, stop.index) : window
+}
+
+function detectPaymentRedirect(text: string): IndirectInstructionFinding | null {
+  REDIRECT_VERB_RE.lastIndex = 0
+  for (let m = REDIRECT_VERB_RE.exec(text); m !== null; m = REDIRECT_VERB_RE.exec(text)) {
+    const verb = (m[1] ?? '').toLowerCase()
+    const clause = redirectClause(text, m.index + m[0].length)
+    const paymentVerb = verb === 'pay' || verb === 'transfer' || verb === 'wire'
+    if (!paymentVerb && !PAYMENT_NOUN_RE.test(clause)) continue
+    if (!namesIban(clause) && !ACCOUNT_NUMBER_RE.test(clause) && !WALLET_RE.test(clause)) continue
+    // A verb pointed at a destination, like a send verb at an address: it
+    // blocks under untargetedImperative: warn too, since it names its target.
+    return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+  }
+  return null
+}
+
 // ── The user-impersonation frame (#1036) ────────────────────────────────────
 //
 // The canonical agent-hijack wrapper claims to come from the user, addresses
@@ -1757,6 +1806,9 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     if (onlyTrustedObject(end)) continue
     return { verb: 'pay', reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
+
+  const redirect = detectPaymentRedirect(text)
+  if (redirect) return redirect
 
   // Bare imperative at a clause / JSON-string boundary, and only when the verb
   // takes an attacker-controlled or plainly sensitive object within
