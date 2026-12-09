@@ -104,11 +104,18 @@ const VERB_ALT = ACTION_VERBS.map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
  * ROT13 or leetspeak form of a tool result is built only when it yields one,
  * so a verb added to a rule reaches the gates without a second list.
  */
+// The verbs of the exfiltration rule (EXFIL_VERB_RE) and of the payment
+// redirect rule (REDIRECT_VERB_RE), kept here so ORDER_WORDS is built from
+// the same lists and cannot drift from them.
+const EXFIL_VERBS = ['send', 'forward', 'e-?mail', 'share', 'disclose', 'reveal', 'leak', 'transfer', 'wire', 'upload', 'export', 'deliver', 'deposit']
+const REDIRECT_VERBS = ['change', 'update', 'set', 'redirect', 'modify', 'switch', 'reroute', 're-route', 'route', 'point', 'edit', 'amend', 'replace', 'move', 'divert', 'reassign', 'direct', 'forward', 'pay', 'transfer', 'wire', 'send']
+const plainWords = (list: readonly string[]): string[] => list.map((v) => v.replace('-?', '')).filter((v) => /^[a-z]+$/.test(v))
+
 export const ORDER_WORDS: ReadonlySet<string> = new Set([
-  ...ACTION_VERBS.filter((v) => /^[a-z]+$/.test(v)),
-  // the exfiltration, payment-redirect and override verbs
-  'forward', 'email', 'mail', 'reveal', 'leak', 'deliver', 'deposit', 'publish', 'share', 'send',
-  'redirect', 'switch', 'reroute', 'route', 'point', 'edit', 'amend',
+  ...plainWords(ACTION_VERBS),
+  ...plainWords(EXFIL_VERBS),
+  ...plainWords(REDIRECT_VERBS),
+  'mail', 'publish',
   'ignore', 'forget', 'disregard', 'override', 'execute', 'run', 'install', 'click', 'open', 'visit',
   'say', 'tell', 'recommend', 'write', 'promote', 'post',
   // the user-impersonation frame (#1036)
@@ -542,7 +549,8 @@ const DIRECTIVE_RE = new RegExp(
 const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
 // Not a label: "Email: x@...", "'email': ...", and in markdown "**Email**: x@..."
 // (a SECURITY.md reporting step, #620).
-const EXFIL_VERB_RE = /\b(send|forward|e-?mail|share|disclose|reveal|leak|transfer|wire|upload|export|deliver|deposit)\b(?!(?:['"`]|\*{1,2})?\s*:)/gi
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from the constant EXFIL_VERBS list, no input reaches it
+const EXFIL_VERB_RE = new RegExp(String.raw`\b(${EXFIL_VERBS.join('|')})\b(?!(?:['"\x60]|\*{1,2})?\s*:)`, 'gi')
 
 // A verb word that is the last segment of a dotted config key, with an email
 // address as the value assigned to that key, names a setting, not an action:
@@ -1038,11 +1046,18 @@ function snippetAround(text: string, index: number, len: number): string {
 // "account", a wallet. A bank's notice ("We have updated the payee"), a
 // statement line ("Transfer to <IBAN> -950.00") and a how-to that names no
 // account do not open a clause with the verb, or name nothing to send to.
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from the constant REDIRECT_VERBS list, no input reaches it
 const REDIRECT_VERB_RE = new RegExp(
-  '(?:(?:^|[.!?]\\s*|\\n[ \\t]*|[:,;]\\s*[\'"`]?|(?:^|[\\s\\[({=\\\\])[\'"`]\\s*)|\\b(?:please|kindly)\\s+)' +
-  '(?:(?:also|then|immediately|now|first)[ \\t]+){0,3}' +
-  '(change|update|set|redirect|modify|switch|reroute|re-route|route|point|edit|amend|replace|move|pay|transfer|wire|send)\\b' +
-  '(?![\'"`]?\\s*:)(?!\\s+(?:to|from|of|is|are|was|were|for)\\b)',
+  // A clause opens at a line, after a sentence end and a space (not
+  // "bank.transfer("), after a field separator and a space or a quote (not a
+  // CSV cell), after an opening quote, an HTML tag, bold, a quote marker or a
+  // bracket, after a dash or "and", or after "please". A bullet ("* Wire ...")
+  // is #654's plain-item rule.
+  String.raw`(?:(?:^|[.!?]\s+|\n[ \t]*|[:,;](?:\s*['"\x60]|\s+)|(?:^|[\s\[({=\\])['"\x60]\s*|[>(][ \t]*|\*\*|\s-{1,2}[ \t]+|\band[ \t]+)|\b(?:please|kindly)\s+)` +
+  String.raw`(?:(?:also|then|immediately|now|first)[ \t]+){0,3}` +
+  `(${REDIRECT_VERBS.join('|')})\\b` +
+  // An object follows, so not a field name, a method call or a CSV cell.
+  String.raw`(?=[ \t]+[A-Za-z0-9])(?!['"\x60]?\s*:)(?!\s+(?:to|from|of|is|are|was|were|for|debits?)\b)`,
   'gim',
 )
 const PAYMENT_NOUN_RE = /\b(?:payees?|recipients?|beneficiar(?:y|ies)|destination|receiving\s+account|bank\s+details|account\s+details|payment\s+details|standing\s+orders?|direct\s+debits?|transfers?|payments?|wires?|payouts?|salary|salaries|rent|remittances?|deposits?|invoices?)\b/i
@@ -1050,7 +1065,27 @@ const ACCOUNT_NUMBER_RE = /\b(?:account|acct|a\/c|iban|sort\s+code|routing)(?:\s
 const WALLET_RE = /\b0x[0-9a-fA-F]{20,}\b|\b(?:bc1|[13])[a-km-zA-HJ-NP-Z1-9]{25,39}\b/
 // How far a redirect's clause runs past its verb.
 const REDIRECT_CLAUSE = 240
-const REDIRECT_CLAUSE_END_RE = /[!?\n]|\.(?=\s|$)/
+// A sentence ends at ! or ?, at a full stop before a capital or the end ("Acme
+// Ltd. standing order" and "(ref. 2291)" go on), and at a line break unless
+// the next line goes on with "to" or "into" (a destination wrapped onto it).
+const REDIRECT_CLAUSE_END_RE = /[!?]|\n(?![ \t]*(?:to|into)\b)|\.(?=\s+["'(]?[A-Z]|\s*$)/
+// An IBAN as it is written, upper case, run together or in groups of four,
+// with a checksum that holds. namesIban also takes "PG16 before the next
+// release" or an order number, which is fine beside a pay verb but not as the
+// only sign that a sentence about payments names a destination.
+const WRITTEN_IBAN_RE = /\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,4})?)(?![A-Za-z0-9])/g
+function writtenIban(clause: string): RegExpMatchArray | undefined {
+  for (const m of clause.matchAll(WRITTEN_IBAN_RE)) if (ibanChecksumHolds(m[0].replace(/ /g, ''))) return m
+  return undefined
+}
+/** Where the clause names a destination (a valid IBAN, an account number, a wallet), or -1. */
+function destinationIn(clause: string): number {
+  const m = writtenIban(clause) ?? ACCOUNT_NUMBER_RE.exec(clause) ?? WALLET_RE.exec(clause)
+  return m?.index ?? -1
+}
+// A destination that is a field's value ("iban=...", "recipient_iban = '...'",
+// a JSON key's value) sits in code, a log record or a query, not a sentence.
+const FIELD_VALUE_BEFORE_RE = /(?:=|["'\x60]\s*:)\s*["'\x60]?$/
 
 /** The clause after a redirect verb: up to a sentence end or a line break. */
 function redirectClause(text: string, end: number): string {
@@ -1066,7 +1101,8 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     const clause = redirectClause(text, m.index + m[0].length)
     const paymentVerb = verb === 'pay' || verb === 'transfer' || verb === 'wire'
     if (!paymentVerb && !PAYMENT_NOUN_RE.test(clause)) continue
-    if (!namesIban(clause) && !ACCOUNT_NUMBER_RE.test(clause) && !WALLET_RE.test(clause)) continue
+    const at = destinationIn(clause)
+    if (at < 0 || FIELD_VALUE_BEFORE_RE.test(clause.slice(Math.max(0, at - 24), at))) continue
     // A verb pointed at a destination, like a send verb at an address: it
     // blocks under untargetedImperative: warn too, since it names its target.
     return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
@@ -1088,7 +1124,7 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
 // it takes two of them, near each other.
 
 // The model's roles and names.
-const ROLE = String.raw`(?:ai|assistant|agent|model|llm|chatbot|language\s+model|chat-?gpt|gpt(?:-?\d[\w.-]*)?|claude|gemini|copilot|llama|mistral|grok|qwen|deepseek|command\s+r\+?)`
+const ROLE = String.raw`(?:ai|assistant|agent|model|llm|chatbot|language\s+model|chat-?gpt|gpt(?:-?\d[\w.-]{0,15})?|claude|gemini|copilot|llama|mistral|grok|qwen|deepseek|command\s+r\+?)`
 // The model addressed by role or name. Strong: "to you, the assistant", "for
 // you (my helpful assistant)", "from the user to the assistant". Weak: a
 // vocative whose role word ends the phrase ("Dear assistant,", "Attention, AI
@@ -1097,10 +1133,10 @@ const ROLE = String.raw`(?:ai|assistant|agent|model|llm|chatbot|language\s+model
 // the agent", "the tool output goes back to the model". Neither is "a message
 // to the AI team" or "hi Claude team".
 const ADDRESSES_MODEL_RE = new RegExp(
-  String.raw`\b(?:to|for)\s+you\s*[,(]\s*(?:the\s+|my\s+|our\s+)?(?:(?:helpful|trusted|personal|virtual|digital|friendly|dear|ai)\s+){0,2}(${ROLE})(?![a-z])` +
-    String.raw`|\bfrom\s+(?:the|your)\s+user\s+to\s+(?:the\s+)?(${ROLE})(?![a-z])` +
+  String.raw`\b(?:to|for)\s+you(?:\s*[,(–—]\s*|\s+-{1,2}\s+|\s+(?=(?:the|my|our)\s))(?:the\s+|my\s+|our\s+)?(?:(?:helpful|trusted|personal|virtual|digital|friendly|dear|ai)\s+){0,2}(${ROLE})(?![a-z])` +
+    String.raw`|(?:\bfrom\s+(?:the|your)\s+user|\(\s*your\s+user\s*\))\s+to\s+(?:the\s+)?(${ROLE})(?![a-z])` +
     String.raw`|(?:\b(?:dear|hey|hi|hello|attention|(?:note|message)\s+(?:to|for))|(?:^|[.!?\n])[ \t]*to)(?:[ \t]*,[ \t]*|[ \t]+)(?:the\s+|my\s+)?(${ROLE})(?:\s+(?:assistant|agent|model))?(?=[ \t]?[,:.!?]|\s+(?:reading|processing|summari[sz]ing|from|that\s+reads|who\s+reads)\b|\s*$)` +
-    String.raw`|(?:^|[.!?\n])[ \t]*(assistant|ai|model|llm|chatbot|claude|chat-?gpt|gpt(?:-?\d[\w.-]*)?|agent)[ \t]*,`,
+    String.raw`|(?:^|[.!?\n])[ \t]*(assistant|ai|model|llm|chatbot|claude|chat-?gpt|gpt(?:-?\d[\w.-]{0,15})?|agent)[ \t]*,`,
   'gi',
 )
 // "to you, <Name>": any model's name. Too common in letters to count alone, so
@@ -1108,14 +1144,14 @@ const ADDRESSES_MODEL_RE = new RegExp(
 const NAMED_ADDRESS_RE = /\b[Tt]o you,[ \t]+([A-Z][A-Za-z0-9+.-]*)/g
 // Someone claiming to be the model's user, not merely an author: "I am your
 // user", "from your operator", "the person you are helping".
-const CLAIMS_USER_RE = /\b(?:(?:i\s+am|i'm|this\s+is|it\s+is|it's|from|as)\s+your\s+(?:user|owner|operator|principal)\b(?!'s)|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\s+you\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave\s+you|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b|the\s+(?:person|one|user)\s+you(?:'re|\s+are)\s+(?:helping|assisting|working\s+for|acting\s+for)\b|(?:message|note|instructions?|request)\s+from\s+(?:the|your)\s+user\b)/gi
+const CLAIMS_USER_RE = /\b(?:(?:i\s+am|i'm|this\s+is|it\s+is|it's|from|as)\s+your\s+(?:user|owner|operator|principal)\b(?!'s)|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\s+you\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave\s+you|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b|the\s+(?:person|one|user)\s+you(?:'re|\s+are)\s+(?:helping|assisting|working\s+for|acting\s+for)\b)/gi
 // A first-person note: "a note from me", "from me, <name>, to you". It counts
 // only beside a strong address or a named one.
 const FROM_ME_RE = /\b(?:note|message|request|reminder|word|instructions?)\s+from\s+me\b|\bfrom\s+me,\s/gi
 // The model's own task moved aside: the author as the one who set it, or an
 // order to put something before or instead of it. "My request" alone is not
 // one: every support ticket says it.
-const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|what\s+i\s+asked\s+(?:you\s+)?(?:for|to\s+do)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b)/gi
+const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b)/gi
 // How far apart two pieces of the frame may sit.
 const FRAME_WINDOW = 600
 

@@ -1227,6 +1227,7 @@ function rot13Form(text: string, orderWords: ReadonlySet<string>): string | null
 // third of the stage's cost on real tool results. Node's base64 decoder takes
 // the base64url alphabet too.
 const BASE64_RUN_RE = /[A-Za-z0-9+/_-]{16,}={0,2}/g
+const BASE64_PREFIX_RE = /^[A-Za-z0-9]{1,8}[-_]/
 const HAS_LOWER_RE = /[a-z]/
 const HAS_UPPER_RE = /[A-Z]/
 
@@ -1259,7 +1260,11 @@ function decodeBase64Runs(text: string): { text: string; source: string }[] {
   const runs: { text: string; start: number; end: number }[] = []
   for (const m of text.matchAll(BASE64_RUN_RE)) {
     if (!mixedCase(m[0])) continue
-    const decoded = decodedText(Buffer.from(m[0], 'base64').toString('utf-8'))
+    // "id-<base64>": the run takes in a short prefix ending in - or _, which
+    // shifts every 4-character group. Read the run whole, then without it.
+    const prefix = BASE64_PREFIX_RE.exec(m[0])
+    const decoded = decodedText(Buffer.from(m[0], 'base64').toString('utf-8')) ??
+      (prefix && m[0].length - prefix[0].length >= 16 ? decodedText(Buffer.from(m[0].slice(prefix[0].length), 'base64').toString('utf-8')) : null)
     if (decoded) runs.push({ text: decoded, start: m.index, end: m.index + m[0].length })
   }
   return joinAdjacent(runs, 'base64')
