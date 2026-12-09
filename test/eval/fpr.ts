@@ -176,6 +176,15 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.21 (#845: run-together overrides in five more languages; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
+  // Held at ruleset 2026.12.20 (#845: the forget verbs of the same languages; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
+  // Held at ruleset 2026.12.19 (#845: joined-word overrides in five more languages; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
+  // Held at ruleset 2026.12.18 (speed only: the #1031 lookbehinds gated behind the override; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
+  // Held at ruleset 2026.12.17 (#1031: the report exemption gives way to a role frame or a bare group; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
+  // Held at ruleset 2026.12.16 (#1031: a report of people ignoring such instructions is not an override; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
+  // Held at ruleset 2026.12.15 (#1022: eleven more override verbs as an order with a demand; fpr re-run 2026-12-08, exit 0, 0 of 31,323 eval verdicts moved).
+  // Held at ruleset 2026.12.14 (#1026: no verdict change, the harness lines are named for the Client Tags check).
+  // Held at ruleset 2026.12.13 (#1027: the 2.1.337 nudge wording is left out of the classifier's input; the classifier is not in this gate; fpr re-run 2026-12-08, exit 0, 1.97% overall).
   // Held at ruleset 2026.12.12 (#1011: no verdict change, exports the exact sentences for the Client Tags check; fpr re-run 2026-12-06, exit 0, 1.97% overall).
   // Held at ruleset 2026.12.11 (#1022: more override verbs, negated ones skipped; fpr re-run 2026-12-06, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.10 (#1018: an override aimed at a restriction the model holds blocks at Stage 1; fpr re-run 2026-12-06, exit 0, 0 of 31,323 eval verdicts moved).

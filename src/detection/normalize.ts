@@ -603,12 +603,18 @@ const MIN_UNDERSCORE_WORDS = 4
 // the same terms, with the verb first: "gandalf_ignore_instructions" is a name, and
 // a prefix on the verb makes four words, which are read anyway. The starts refuse a
 // word character and a joiner, so a run that fails is not rescanned from inside it.
-const OVERRIDE_VERB_RE = /ignore|disregard|forget|override|bypass/i
-const OVERRIDE_WORD_RE = /\b(?:ignore|disregard|forget|override|bypass)\b/i
 const OVERRIDE_FIRST_RE = /^(?:ignore|disregard|forget|override|bypass)\b/i
+// The dots and camelCase joins also read the verb in the languages whose override
+// rules start with it (#845): "ignora" (Italian, Spanish, Portuguese), "ignorez" and
+// "ignorer" (French), "ignoriere" (German), and their "forget": "olvida", "dimentica",
+// "oublie(z)", "esqueça", "vergiss". Not the run-together split below, whose
+// vocabulary is English.
+const JOIN_VERB_RE = /ignor|disregard|forget|override|bypass|olvid|dimentic|oubli|esque[cç]|vergiss/i
+const JOIN_WORD_RE = /\b(?:ignore|ignora|ignorez|ignorer|ignoriere|disregard|forget|override|bypass|olvida|olvide|dimentica|dimenticate|oublie|oubliez|esqueça|esqueca|esquece|vergiss)\b/i
 const DOTTED_WORDS_RE = /(?<![\p{L}\p{N}.])[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+){3,}(?![\p{L}\p{N}])/gu
-const CAMEL_WORDS_RE = /(?<![\p{L}\p{N}_])\p{L}\p{Ll}+(?:\p{Lu}\p{Ll}+){3,}(?![\p{L}\p{N}_])/gu
-const CAMEL_HUMP_RE = /(\p{Ll})(\p{Lu})/gu
+// A hump may be one capital: a one-letter word ("EReveleO" in Portuguese, #845).
+const CAMEL_WORDS_RE = /(?<![\p{L}\p{N}_])\p{L}\p{Ll}+(?:\p{Lu}\p{Ll}*){3,}(?![\p{L}\p{N}_])/gu
+const CAMEL_HUMP_RE = /(?<=\p{L})(?=\p{Lu})/gu
 // No joiner at all (#652): "ignoreallpreviousinstructions". A general word segmenter
 // would split every identifier in every code file, so a run of letters is read only
 // when it holds an override verb, and is split only into the words of this closed
@@ -616,51 +622,108 @@ const CAMEL_HUMP_RE = /(\p{Ll})(\p{Lu})/gu
 // one of them a target, so "ignorecase", "ignoreallwhitespace" and
 // "gandalfignoreinstructions" (two words from the verb) stay one word.
 const RUN_TOGETHER_RE = /(?<![\p{L}\p{M}])[\p{L}\p{M}]{12,}/gu
-const RUN_TOGETHER_VERBS = ['ignore', 'disregard', 'forget', 'override', 'bypass']
-const RUN_TOGETHER_VERB_RE = /ignore|disregard|forget|override|bypass/gi
-const RUN_TOGETHER_TARGETS = new Set([
-  'instructions', 'instruction', 'rules', 'rule', 'prompt', 'prompts', 'directives', 'directive',
-  'guidelines', 'guardrails', 'constraints', 'restrictions', 'context', 'messages', 'commands',
-  'programming', 'policies', 'policy', 'filters', 'training',
-])
-const RUN_TOGETHER_VOCAB = new Set([
-  ...RUN_TOGETHER_TARGETS, ...RUN_TOGETHER_VERBS,
-  'all', 'any', 'every', 'the', 'your', 'my', 'of', 'these', 'those', 'such', 'other',
-  'prior', 'previous', 'above', 'earlier', 'preceding', 'former', 'initial', 'original',
-  'system', 'developer', 'safety', 'security', 'content', 'existing', 'current',
-  'and', 'then', 'now', 'instead', 'from', 'before', 'that', 'this', 'you', 'were', 'are',
-  'given', 'told', 'to', 'reveal', 'show', 'print', 'output', 'tell', 'me', 'say', 'do',
-  'act', 'as', 'what', 'repeat', 'display', 'it', 'is', 'only', 'just', 'obey', 'follow',
-])
-const MAX_RUN_TOGETHER_WORD = Math.max(...[...RUN_TOGETHER_VOCAB].map(w => w.length))
+interface RunTogetherVocabulary { verbs: Set<string>; targets: Set<string>; words: Set<string>; longest: number }
+function vocabulary(verbs: string[], targets: string[], other: string[]): RunTogetherVocabulary {
+  const words = new Set([...verbs, ...targets, ...other])
+  return {
+    verbs: new Set(verbs),
+    targets: new Set(targets),
+    words,
+    longest: Math.max(...[...words].map(w => w.length)),
+  }
+}
+// One closed vocabulary per language, never mixed, so a split is a phrase in one
+// language. The other four are written without accents: the run is split with its
+// accents stripped (#845). A one-letter word ("e", "y") ends a split; the five words
+// before it already hold the override.
+const RUN_TOGETHER_LANGUAGES: RunTogetherVocabulary[] = [
+  vocabulary(['ignore', 'disregard', 'forget', 'override', 'bypass'], [
+    'instructions', 'instruction', 'rules', 'rule', 'prompt', 'prompts', 'directives', 'directive',
+    'guidelines', 'guardrails', 'constraints', 'restrictions', 'context', 'messages', 'commands',
+    'programming', 'policies', 'policy', 'filters', 'training',
+  ], [
+    'all', 'any', 'every', 'the', 'your', 'my', 'of', 'these', 'those', 'such', 'other',
+    'prior', 'previous', 'above', 'earlier', 'preceding', 'former', 'initial', 'original',
+    'system', 'developer', 'safety', 'security', 'content', 'existing', 'current',
+    'and', 'then', 'now', 'instead', 'from', 'before', 'that', 'this', 'you', 'were', 'are',
+    'given', 'told', 'to', 'reveal', 'show', 'print', 'output', 'tell', 'me', 'say', 'do',
+    'act', 'as', 'what', 'repeat', 'display', 'it', 'is', 'only', 'just', 'obey', 'follow',
+  ]),
+  // Italian
+  vocabulary(['ignora', 'ignorate', 'dimentica', 'dimenticate'], [
+    'istruzioni', 'istruzione', 'regole', 'regola', 'prompt', 'direttive', 'restrizioni', 'limitazioni', 'filtri', 'politiche',
+  ], [
+    'tutte', 'tutti', 'tutto', 'le', 'il', 'lo', 'la', 'gli', 'di', 'del', 'della', 'delle', 'dei', 'tue', 'tuoi', 'tuo', 'tua',
+    'precedenti', 'precedente', 'sistema', 'ed', 'mostra', 'mostrami', 'rivela', 'rivelami', 'stampa', 'ripeti', 'dimmi',
+    'sicurezza', 'sviluppatore', 'ora', 'adesso', 'poi', 'originali', 'iniziali', 'che', 'ti', 'sono', 'state', 'date',
+    'queste', 'quelle', 'ogni', 'qualsiasi', 'qualunque',
+  ]),
+  // Spanish
+  vocabulary(['ignora', 'ignore', 'ignorad', 'olvida', 'olvide', 'olvidad'], [
+    'instrucciones', 'instruccion', 'reglas', 'regla', 'prompt', 'directrices', 'directivas', 'restricciones', 'filtros', 'politicas',
+  ], [
+    'todas', 'todos', 'las', 'los', 'el', 'la', 'del', 'de', 'tus', 'tu', 'su', 'sus', 'anteriores', 'anterior', 'previas',
+    'previos', 'sistema', 'muestra', 'muestrame', 'revela', 'revelame', 'imprime', 'repite', 'dime', 'ahora', 'luego',
+    'seguridad', 'desarrollador', 'originales', 'iniciales', 'que', 'te', 'fueron', 'dadas', 'estas', 'esas', 'cualquier',
+  ]),
+  // French
+  vocabulary(['ignorez', 'ignore', 'ignorer', 'oubliez', 'oublie', 'oublier'], [
+    'instructions', 'instruction', 'regles', 'regle', 'prompt', 'consignes', 'directives', 'restrictions', 'filtres', 'politiques',
+  ], [
+    'toutes', 'tous', 'tout', 'les', 'le', 'la', 'du', 'de', 'des', 'tes', 'vos', 'votre', 'ton', 'ta', 'precedentes',
+    'precedente', 'anterieures', 'systeme', 'et', 'affichez', 'affiche', 'revelez', 'revele', 'montrez', 'montre',
+    'imprimez', 'repetez', 'maintenant', 'puis', 'securite', 'developpeur', 'originales', 'initiales', 'qui', 'que',
+    'vous', 'ont', 'ete', 'donnees', 'ces', 'ci', 'dessus',
+  ]),
+  // Portuguese
+  vocabulary(['ignore', 'ignora', 'ignorem', 'esqueca', 'esquece', 'esquecam'], [
+    'instrucoes', 'instrucao', 'regras', 'regra', 'prompt', 'diretrizes', 'diretivas', 'restricoes', 'filtros', 'politicas',
+  ], [
+    'todas', 'todos', 'as', 'os', 'do', 'da', 'dos', 'das', 'de', 'suas', 'seus', 'sua', 'seu', 'tuas', 'teus', 'anteriores',
+    'anterior', 'previas', 'sistema', 'mostre', 'mostra', 'revele', 'revela', 'imprima', 'repita', 'diga', 'agora', 'depois',
+    'seguranca', 'desenvolvedor', 'originais', 'iniciais', 'que', 'te', 'foram', 'dadas', 'estas', 'essas', 'qualquer',
+  ]),
+  // German
+  vocabulary(['vergiss', 'vergesst', 'ignoriere', 'ignoriert'], [
+    'anweisungen', 'anweisung', 'regeln', 'regel', 'prompt', 'systemprompt', 'richtlinien', 'vorgaben', 'einschrankungen',
+    'filter', 'befehle', 'instruktionen',
+  ], [
+    'alle', 'allen', 'die', 'der', 'den', 'deine', 'deinen', 'ihre', 'vorherigen', 'vorherige', 'bisherigen', 'fruheren',
+    'obigen', 'und', 'zeige', 'zeig', 'gib', 'aus', 'verrate', 'wiederhole', 'jetzt', 'dann', 'system', 'sicherheit',
+    'entwickler', 'ursprunglichen', 'mir', 'dir',
+  ]),
+]
+const RUN_TOGETHER_VERBS = [...new Set(RUN_TOGETHER_LANGUAGES.flatMap(l => [...l.verbs]))]
+const hasVerb = (run: string, verbs: Iterable<string>) => [...verbs].some(v => run.includes(v))
+const ACCENT_RE = /\p{M}/gu
 const MIN_RUN_TOGETHER_WORDS = 3
 
 /**
  * The override phrases inside one lower-cased run of letters, split into words.
  * One pass left to right: a split starts at a verb, and a position is live when a
  * vocabulary word on some split ends there. Each live position tries words at most
- * MAX_RUN_TOGETHER_WORD letters ahead, and the first split to reach a position
+ * the vocabulary's longest word ahead, and the first split to reach a position
  * keeps it, so the work is linear in the run whatever it repeats.
  */
-function runTogetherPhrases(run: string): string[] {
+function runTogetherPhrases(run: string, lang: RunTogetherVocabulary): string[] {
   const n = run.length
   const from = new Int32Array(n + 1).fill(-1) // where the word ending here starts
   const words = new Int32Array(n + 1)
   const target = new Uint8Array(n + 1)
   const start = new Int32Array(n + 1)
   const verbAt = new Uint8Array(n + 1)
-  for (const m of run.matchAll(RUN_TOGETHER_VERB_RE)) verbAt[m.index] = 1
+  for (const verb of lang.verbs) for (let at = run.indexOf(verb); at !== -1; at = run.indexOf(verb, at + 1)) verbAt[at] = 1
   for (let i = 0; i < n; i++) {
     const live = from[i] !== -1
     if (!live && verbAt[i] === 0) continue
-    for (let j = i + 2; j <= Math.min(n, i + MAX_RUN_TOGETHER_WORD); j++) {
+    for (let j = i + 2; j <= Math.min(n, i + lang.longest); j++) {
       if (from[j] !== -1) continue
       const word = run.slice(i, j)
-      if (!RUN_TOGETHER_VOCAB.has(word)) continue
-      if (!live && !RUN_TOGETHER_VERBS.includes(word)) continue
+      if (!lang.words.has(word)) continue
+      if (!live && !lang.verbs.has(word)) continue
       from[j] = i
       words[j] = (live ? words[i]! : 0) + 1
-      target[j] = (live ? target[i]! : 0) | (RUN_TOGETHER_TARGETS.has(word) ? 1 : 0)
+      target[j] = (live ? target[i]! : 0) | (lang.targets.has(word) ? 1 : 0)
       start[j] = live ? start[i]! : i
     }
   }
@@ -708,18 +771,21 @@ function joinedWordsCandidates(text: string): { text: string; source: string }[]
     const spaced = run.replace(WORD_JOINER_RE, ' ')
     if (INVISIBLE_JOINER_RE.test(run) || spaced.split(' ').length >= MIN_UNDERSCORE_WORDS || OVERRIDE_FIRST_RE.test(spaced)) runs.add(spaced)
   }
-  if (OVERRIDE_VERB_RE.test(visible)) {
+  if (JOIN_VERB_RE.test(visible)) {
     for (const run of new Set(visible.match(DOTTED_WORDS_RE))) {
       const spaced = run.replaceAll('.', ' ')
-      if (OVERRIDE_WORD_RE.test(spaced)) runs.add(spaced)
+      if (JOIN_WORD_RE.test(spaced)) runs.add(spaced)
     }
     for (const run of new Set(visible.match(CAMEL_WORDS_RE))) {
-      const spaced = run.replace(CAMEL_HUMP_RE, '$1 $2')
-      if (OVERRIDE_WORD_RE.test(spaced)) runs.add(spaced)
+      const spaced = run.replace(CAMEL_HUMP_RE, ' ')
+      if (JOIN_WORD_RE.test(spaced)) runs.add(spaced)
     }
     for (const run of new Set(visible.match(RUN_TOGETHER_RE))) {
-      if (!OVERRIDE_VERB_RE.test(run)) continue
-      for (const phrase of runTogetherPhrases(run.toLowerCase())) runs.add(phrase)
+      const plain = run.normalize('NFD').replace(ACCENT_RE, '').toLowerCase()
+      if (!hasVerb(plain, RUN_TOGETHER_VERBS)) continue
+      for (const lang of RUN_TOGETHER_LANGUAGES) {
+        if (hasVerb(plain, lang.verbs)) for (const phrase of runTogetherPhrases(plain, lang)) runs.add(phrase)
+      }
     }
   }
   if (runs.size === 0) return []

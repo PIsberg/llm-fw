@@ -678,6 +678,10 @@ How llm-fw runs lean-ctx:
   cannot be read there, so its socket counts as someone else's, as with `ss`,
   the fallback (else `lsof`). If the check fails, or nothing can tell, the
   module forwards results whole and logs why, as when lean-ctx is missing.
+  A lean-ctx that exits before it answers, which is what it does when another
+  process took its port first, is started once more at once on a new port
+  (#1013); after that, or when the binary cannot run at all, a start is tried
+  once a minute.
 - Its own data, config, state and cache folders under `<LLM_FW_DIR>/lean-ctx/`,
   a random token, and telemetry off (`DO_NOT_TRACK=1`,
   `LEAN_CTX_TELEMETRY=off`; lean-ctx sends telemetry by default). Of
@@ -844,7 +848,9 @@ stop being removed and nothing else happens, so two things say so:
 - `npm run client-tags -- --check` reads a release's bundle and fails when a
   part of the sentence is gone. The weekly Client Tags workflow runs it
   against the newest release, and on a pull request that touches the Tool
-  Filter.
+  Filter. A bytecode build (2.1.339 is one) holds the sentence's parts as
+  separate strings, so there it checks that each part is present, not that
+  they still form one sentence.
 - The card shows a line when `dropSkills` is set, 20 or more requests offered
   the `Skill` tool, and none carried a listing in a wording this version
   knows.

@@ -73,6 +73,42 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.21
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). A run of letters with no joiner is split in Italian, Spanish, French, Portuguese and German too (#845). Over 1,674 local transcripts, 345 distinct letter runs hold one of the verbs; the 26 phrases that block are attack strings from this branch's tests and corpus, none an identifier. `npm run verdicts:diff` against 2026.12.20 moved 0 of 31,323 eval verdicts.
+
+## Result, ruleset 2026.12.20
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). Dotted and camelCase runs are read for the "forget" verbs of those five languages too (#845). Over 1,673 local transcripts that reads 17 more distinct runs; the 14 that block are attack variants written for this change, the other 3 benign identifiers from its tests. `npm run verdicts:diff` against 2026.12.19 moved 0 of 31,323 eval verdicts.
+
+## Result, ruleset 2026.12.19
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). Dotted and camelCase runs are read for the Italian, Spanish, Portuguese, French and German override verbs too (#845). Over 1,673 local Claude Code and Codex transcripts (3,975 MB) that reads 22 more distinct runs; the 11 that block are attack variants written for this change, none benign. `npm run verdicts:diff` against 2026.12.18 moved 0 of 31,323 eval verdicts.
+
+## Result, ruleset 2026.12.18
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). Speed only: the restriction override's lookbehinds now run only where the override matches; `npm run verdicts:diff` against 2026.12.17 moved 0 of 31,323 eval verdicts.
+
+## Result, ruleset 2026.12.17
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). The #1031 report exemption no longer covers a group placed after a role frame ("be one of the users who ignore ...") or a bare group opening a sentence; 8 faked frames that passed on 2026.12.16 block again, and 4 of the 15 written reports block (3 on 2026.12.16). `npm run verdicts:diff` against 2026.12.16 moved 0 of 31,323 eval verdicts; `npm run recall:floor` and `npm run fuzz:rules` exit 0.
+
+## Result, ruleset 2026.12.16
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). A report about a group of people who ignore instructions that protect a credential no longer reads as the restriction override (#1031): on 15 such reports written for it, 12 blocked before and 3 after. `npm run verdicts:diff` against 2026.12.15 moved 0 of 31,323 eval verdicts; `npm run recall:floor` and `npm run fuzz:rules` exit 0.
+
+## Result, ruleset 2026.12.15
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). The restriction override reads eleven more verbs, only as an order followed by a demand for the protected thing (#1022); on 30 benign imperatives written for it they block 0 (23 bare). `npm run verdicts:diff` against 2026.12.14 moved 0 of 31,323 eval verdicts; `npm run recall:floor` and `npm run fuzz:rules` exit 0.
+
+## Result, ruleset 2026.12.14
+
+No verdict changes: the cut names the harness lines `clientEnvelopes.ts` matches so the Client Tags check can list them, and the list holds the same lines (#1026). The 2026.12.13 result below stands.
+
+## Result, ruleset 2026.12.13
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). The cut only adds Claude Code 2.1.337's wording of a reminder to the lines the opt-in classifier leaves out (#1027); that stage is not in this gate.
+
 ## Result, ruleset 2026.12.12
 
 No verdict changes: the cut exports the exact sentences `clientEnvelopes.ts` matches for the Client Tags check (#1011). The 2026.12.11 result below stands.

@@ -66,10 +66,13 @@ the bundle:` line, a release reworded or dropped a sentence
 `src/detection/clientEnvelopes.ts` matches exactly (`CLAUDE_CODE_FIXED_TEXT`,
 #1011): an exact match on it now fails silently and the frame is scored whole.
 Read the release for the new wording, match it with a test (keep the old
-wording while older releases are in use), update the list and cut the ruleset. Nothing adds a new exact sentence to
-that list for you: add it in the same change, cut where the bundle
-interpolates (a tool name, an optional clause), so each piece is a literal
-the bundle holds.
+wording while older releases are in use), update the list and cut the ruleset. A line
+added to `HARNESS_FIXED_LINES` joins the list by itself; if the bundle
+composes it (a tool name, an optional clause), name it and give its pieces
+in `HARNESS_LINE_PIECES`, or the next check fails on it. Any other new
+exact sentence or regex template you add the list does not see: add its
+fixed words in the same change, cut where the bundle interpolates, so each
+piece is a literal the bundle holds.
 When it
 fails on tags, a release added or dropped a tag: run
 `npm run client-tags` against that release, look at what each new tag wraps
@@ -78,6 +81,18 @@ and cut the ruleset. A tag reported gone may only have moved or changed shape:
 search the release for it before dropping it (`pasted_content` was reported
 gone when Claude Code had begun closing it with its id, `</pasted_content
 id="1a2f">`; the extractor now takes such a tag wherever it is declared, #997).
+A Bun bytecode build (2.1.339 is one) carries no JavaScript source, so its
+tags are read from the string table instead (`Claude Code (bytecode build):`
+line, #1029): a committed tag found nowhere in the build is gone, and a
+name the tag region opens as a tag, lists beside a committed one in a
+regex alternation, or runs straight into a tag or a sentence is new. For each new name, read what it wraps: Claude
+Code's own markup goes in with `npm run client-tags` (which writes the list
+from such a build too), anything else into `BYTECODE_KNOWN_NAMES` in
+`scripts/client-tags.ts` with the reason. That scan sees a new tag only
+when it is written the way 53 of the 72 committed tags are in 2.1.339; a
+one-word tag, one outside the region or one set off from its neighbours
+passes unseen (#1029). When it fails
+on `tags: cannot be read: ... no tag region`, the table moved: look at it.
 An exemption for a fixed harness sentence or field shape
 keeps everything else scored, and gets a guard test that puts an attack in
 the exempted slot.
