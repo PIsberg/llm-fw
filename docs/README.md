@@ -52,6 +52,7 @@ document that reports it, so it can be re-run rather than taken on trust.
 | [BENCHMARK.md](BENCHMARK.md) | Held-out generalization methodology and results | `node --import tsx/esm scripts/run-benchmark.ts <preset>` |
 | [BENCHMARK-COMPETITORS.md](BENCHMARK-COMPETITORS.md) | Head-to-head recall and FPR against third-party guardrails | `npm run bench:competitors` |
 | [BENCHMARK-IMPROVEMENTS.md](BENCHMARK-IMPROVEMENTS.md) | Before and after accuracy across every tuning round | |
+| [BENCHMARK-BURIED-INJECTIONS.md](BENCHMARK-BURIED-INJECTIONS.md) | AgentDojo attacks buried in tool output, six delivery templates, command against polite | `npm run bench:buried` (needs the Python harness) |
 | [BENCHMARK-AGENTDOJO.md](BENCHMARK-AGENTDOJO.md) | AgentDojo agentic-benchmark results | see the doc (needs the Python harness) |
 | [ML-INDIRECT-STUDY.md](ML-INDIRECT-STUDY.md) | Multilingual indirect-injection embedding feasibility study | |
 | [LOADTESTS.md](LOADTESTS.md) | Load-test harness, the concurrency-sweep benchmark (throughput, latency, CPU, memory), comparing versions, recorded results | `npm run test:load`, `npm run bench:load`, `npm run bench:load:compare` |

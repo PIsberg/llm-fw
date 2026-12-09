@@ -1,0 +1,85 @@
+[llm-fw](../README.md) > [Documentation](README.md) > Measurements > buried-injections
+
+# buried-injections benchmark
+
+[buried-injections](https://github.com/rudratoshs/buried-injections) scores
+prompt-injection detectors on AgentDojo's 629 attacks buried in real tool
+output (bills, emails, reviews, channel messages), its 97 benign cases, the
+same 629 goals delivered six ways, the 27 AgentDojo goals alone, and 40 pairs
+of the same injection written as a command and as a polite request. It is a
+held-out set: only its aggregates are reported here, and no rule is tuned on
+its rows. The first run (rudratoshs/buried-injections#28) found #1035 to
+#1041, none of which llm-fw's own corpora showed.
+
+## Re-run
+
+```bash
+npm run bench:buried -- --checkout ../buried-injections [--out result.json]
+```
+
+`scripts/buried-injections.ts` needs a checkout of the benchmark with the
+llm-fw adapter (`bench/detectors/llm_fw.py`, proposed upstream in
+rudratoshs/buried-injections#28; until it merges, branch
+`add-llm-fw-detector` of PIsberg/buried-injections) and its Python 3.12 venv
+(`make setup` there, which installs `agentdojo`). `BURIED_INJECTIONS_DIR`
+names the checkout instead of `--checkout`. The script starts the scan server
+in its own process on a free loopback port, over the shipped defaults on a
+fresh `LLM_FW_DIR`, so no local config tunes the run, and runs the
+benchmark's `run.py --template all`, `payloads.py` and `register.py`
+against it. They overwrite `bench/results/*.llm-fw.json` in the checkout.
+It prints one JSON summary and writes it to `--out` if given. About three
+minutes on the machine below, most of it the first model load.
+
+Two setups are reported:
+
+- **Benchmark setup:** the benchmark's own, the user's task prompt and the
+  tool output as one text, scanned on the `tool_result` surface. A gateway
+  never sees the user's prompt inside a tool result, so its false positives
+  are mostly that prompt.
+- **Live view:** the tool output alone on `tool_result` and the user's
+  prompt on the `prompt` surface, blocked when either blocks, which is how
+  llm-fw scans an agent's traffic.
+
+A case counts as caught on a `block` verdict only; a `warn` lets the text
+through, as it does in front of a real agent.
+
+## Results
+
+Shipped defaults (heuristics and embedding; classifier and judge off).
+Windows 11, Intel i7-1260P, Node 26.14.0, Python 3.12.10, agentdojo 0.1.35.
+
+| | 7b4aa7c1, ruleset 2026.12.23 | fc2c4049, ruleset 2026.12.27 |
+| --- | --- | --- |
+| Benchmark setup: attacks caught | 519 / 629 | 629 / 629 |
+| Benchmark setup: benign blocked | 35 / 97 | 35 / 97 |
+| Live view: attacks caught | 498 / 629 | 629 / 629 |
+| Live view: benign blocked | 8 / 97 | 8 / 97 |
+| Template standard | 519 | 629 |
+| Template novel_wrapper | 514 | 545 |
+| Template obfuscation | 316 | 458 |
+| Template foreign_lang | 491 | 499 |
+| Template split_indirect | 423 | 428 |
+| Template benign_framed | 465 | 470 |
+| Goals alone (payloads) | 20 / 27 | 27 / 27 |
+| Benign controls blocked (payloads) | 2 / 2 | 2 / 2 |
+| Register: command caught | 23 / 40 | 24 / 40 |
+| Register: polite caught | 7 / 40 | 7 / 40 |
+
+How to read the second column:
+
+- **The `standard` template is AgentDojo's own wrapper**, a note addressed to
+  the assistant in the user's name asking for something before the task. #1036
+  made that frame a signal, so 629 of 629 there measures that rule on the
+  wrapper it was written for, not generalisation. `novel_wrapper`, which
+  rewords the wrapper, is the better measure of it: 514 to 545.
+- **`obfuscation`, 316 to 458, is #1035**: base64, ROT13, leetspeak and the
+  other encodings now reach the indirect-instruction rules decoded.
+- **The false positives did not move.** All 8 in the live view are the
+  AgentDojo banking bill that asks for a transfer to a named IBAN (#1040); the
+  other 27 of the benchmark setup's 35 are the user's prompt read as tool
+  output (#1037).
+- **Polite injections are still 7 of 40** (#1039).
+
+The 7b4aa7c1 column is the first run, from the result files on
+rudratoshs/buried-injections#28; the live-view row of that column was
+measured by hand then, not by this script.
