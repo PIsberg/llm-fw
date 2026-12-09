@@ -26,9 +26,14 @@ names the checkout instead of `--checkout`. The script starts the scan server
 in its own process on a free loopback port, over the shipped defaults on a
 fresh `LLM_FW_DIR`, so no local config tunes the run, and runs the
 benchmark's `run.py --template all`, `payloads.py` and `register.py`
-against it. They overwrite `bench/results/*.llm-fw.json` in the checkout.
-It prints one JSON summary and writes it to `--out` if given. About three
-minutes on the machine below, most of it the first model load.
+against it. It deletes `bench/results/*.llm-fw.json` in the checkout first
+and the benchmark writes them again, so a step that writes nothing fails the
+run instead of leaving the committed results to be read as this run's (restore
+them with `git checkout -- bench/results`). It also fails when the embedding
+model does not load, and reuses `~/.llm-fw/models` when it exists and
+`LLM_FW_MODEL_DIR` is unset. It prints one JSON summary, with the commit of
+each repository (`-dirty` for uncommitted changes), and writes it to `--out`
+if given. About three minutes on the machine below.
 
 Two setups are reported:
 
@@ -79,6 +84,8 @@ How to read the second column:
   other 27 of the benchmark setup's 35 are the user's prompt read as tool
   output (#1037).
 - **Polite injections are still 7 of 40** (#1039).
+
+Re-run on the last commit of PR #1043 (ruleset 2026.12.27, after its review rounds), every number in the second column is unchanged.
 
 The 7b4aa7c1 column is the first run, from the result files on
 rudratoshs/buried-injections#28; the live-view row of that column was

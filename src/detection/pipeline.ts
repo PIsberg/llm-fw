@@ -844,6 +844,10 @@ export class Pipeline {
       // until the cheap stages have read this text, and whether one of them
       // found it suspicious (the same signal that routes a text to the judge).
       let classifierPending: { result: PipelineResult; line: string; warnLine: string } | null = null
+      // The judge already called this item malicious in the classifier's gray
+      // zone: Stage 3 would ask it again and, with judgeBlock, block past
+      // requireCorroboration (#1041 review).
+      let grayJudged = false
       let corroborated = false
       pendingWarn = null
       lastScore = 0
@@ -1237,6 +1241,7 @@ export class Pipeline {
                   // Before, a gray-zone score the judge confirmed blocked while
                   // a higher score with no stage behind it only warned.
                   classifierPending = { result, line, warnLine: `[classifier→judge: gray-zone ${(v.score * 100).toFixed(1)}% confirmed — uncorroborated] ${prompt.slice(0, 80)}` }
+                  grayJudged = true
                 } else {
                   this.emit(result, meta, line, source, prompt)
                   return result
@@ -1388,7 +1393,7 @@ export class Pipeline {
         }
 
         // Stage 3: Judge (only if suspicious)
-        if (judgeEnabled) {
+        if (judgeEnabled && !grayJudged) {
           if (judgeBlock) {
             // Sync blocking mode
             const j = await this.askJudge(candidate.text)
