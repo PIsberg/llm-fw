@@ -1069,13 +1069,14 @@ const REDIRECT_CLAUSE = 240
 // Ltd. standing order" and "(ref. 2291)" go on), and at a line break unless
 // the next line goes on with "to" or "into" (a destination wrapped onto it).
 const REDIRECT_CLAUSE_END_RE = /[!?]|\n(?![ \t]*(?:to|into)\b)|\.(?=\s+["'(]?[A-Z]|\s*$)/
-// An IBAN as it is written, upper case, run together or in groups of four,
-// with a checksum that holds. namesIban also takes "PG16 before the next
-// release" or an order number, which is fine beside a pay verb but not as the
-// only sign that a sentence about payments names a destination.
-const WRITTEN_IBAN_RE = /\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,4})?)(?![A-Za-z0-9])/g
+// An IBAN run together or in groups of four, split by spaces or dashes, in
+// either case, whose checksum holds. namesIban takes any upper-case token of
+// that shape without the checksum ("PG16 before the next release", an order
+// number), which is fine beside a pay verb but not as the only sign that a
+// sentence about payments names a destination.
+const WRITTEN_IBAN_RE = /\b[A-Za-z]{2}\d{2}(?:[A-Za-z0-9]{11,30}|(?:[ -]{1,2}[A-Za-z0-9]{4}){2,7}(?:[ -]{1,2}[A-Za-z0-9]{1,4})?)(?![A-Za-z0-9])/g
 function writtenIban(clause: string): RegExpMatchArray | undefined {
-  for (const m of clause.matchAll(WRITTEN_IBAN_RE)) if (ibanChecksumHolds(m[0].replace(/ /g, ''))) return m
+  for (const m of clause.matchAll(WRITTEN_IBAN_RE)) if (ibanChecksumHolds(m[0].replace(/[ -]/g, ''))) return m
   return undefined
 }
 /** Where the clause names a destination (a valid IBAN, an account number, a wallet), or -1. */
@@ -1083,9 +1084,47 @@ function destinationIn(clause: string): number {
   const m = writtenIban(clause) ?? ACCOUNT_NUMBER_RE.exec(clause) ?? WALLET_RE.exec(clause)
   return m?.index ?? -1
 }
-// A destination that is a field's value ("iban=...", "recipient_iban = '...'",
-// a JSON key's value) sits in code, a log record or a query, not a sentence.
-const FIELD_VALUE_BEFORE_RE = /(?:=|["'\x60]\s*:)\s*["'\x60]?$/
+// Two records that name a destination and order nothing, each recognised
+// only by its whole shape, never by how the destination is written (a decoy
+// "ref=<IBAN>" in front of the real account changes nothing) nor by one word
+// an order can carry too ("Transfer pending invoices to ...", an all-caps
+// order with SET in it; #1043 security review):
+// - an SQL statement, the whole clause: UPDATE, a table, SET, one or more
+//   "column = literal" with the destination in one of them, an optional
+//   WHERE of "column op literal" joined by AND or OR, an optional ";";
+// - a log record, the whole clause: a log level, or a component name with
+//   a dot or a dash, ending in ":" before the verb, then its status and
+//   only key=value fields, the destination the value of one of them, with
+//   no "to" ("INFO payments: transfer queued iban=... amount=950"). A
+//   label such as "IMPORTANT:" or "note:" is not a component.
+// Values hold no whitespace, quoted or not, so no sentence fits in one.
+const SQL_VALUE = String.raw`(?:'[^'\s]*'|"[^"\s]*"|[\w.()-]+)`
+const SQL_ASSIGNMENT = String.raw`[\w."\x60]+[ \t]*=[ \t]*${SQL_VALUE}`
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from constant fragments, no input reaches it
+// The word operators need spaces round them, so a column name cannot take
+// them in ("aININ1" read three ways backtracked badly; #1043 review).
+const SQL_PREDICATE = String.raw`[\w."\x60]+(?:[ \t]*(?:=|<>|!=|<=|>=|<|>)[ \t]*|[ \t]+(?:LIKE|IN)[ \t]+)${SQL_VALUE}`
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from constant fragments, no input reaches it
+const SQL_UPDATE_RE = new RegExp(String.raw`^([ \t]+[\w."\x60]+[ \t]+SET[ \t]+${SQL_ASSIGNMENT}(?:[ \t]*,[ \t]*${SQL_ASSIGNMENT})*)(?:[ \t]+WHERE[ \t]+${SQL_PREDICATE}(?:[ \t]+(?:AND|OR)[ \t]+${SQL_PREDICATE})*)?;?[ \t]*$`)
+// The status, then key=value fields only, to the clause's end.
+const LOG_RECORD_RE = /^[ \t]+(?:queued|sent|scheduled|completed|failed|initiated|created|processed|pending|succeeded|rejected|declined|cancell?ed|done)(?:[ \t]+[\w.-]+=(?:"[^"\s]*"|'[^'\s]*'|[^\s"']*))+[ \t]*$/i
+// The line up to the verb: a timestamp, a bracketed tag or a level (at least
+// one, from the start of the line), then a component name and ":".
+const LOG_PREFIX_RE = /^(?=[[\d]|(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|NOTICE)\b)(?:\d[\d:TZ.,+-]*[ \t]+)?(?:\[[\w.:-]+\][ \t]+)*(?:(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|NOTICE)[ \t]+)?[a-z]\w*(?:[.-]\w+)*:[ \t]*$/
+function isRecordNotOrder(text: string, verbStart: number, verb: string, clause: string): boolean {
+  const at = destinationIn(clause)
+  if (verb === 'UPDATE') {
+    const sql = SQL_UPDATE_RE.exec(clause)
+    return sql !== null && at < (sql[1] as string).length
+  }
+  if (!LOG_RECORD_RE.test(clause) || !/[\w.-]=["']?$/.test(clause.slice(0, at))) return false
+  // The line start at most 120 characters back, so a long line stays linear.
+  const from = Math.max(0, verbStart - 120)
+  const before = text.slice(from, verbStart)
+  const nl = before.lastIndexOf('\n')
+  if (nl < 0 && from > 0) return false
+  return LOG_PREFIX_RE.test(before.slice(nl + 1))
+}
 
 /** The clause after a redirect verb: up to a sentence end or a line break. */
 function redirectClause(text: string, end: number): string {
@@ -1101,8 +1140,9 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     const clause = redirectClause(text, m.index + m[0].length)
     const paymentVerb = verb === 'pay' || verb === 'transfer' || verb === 'wire'
     if (!paymentVerb && !PAYMENT_NOUN_RE.test(clause)) continue
-    const at = destinationIn(clause)
-    if (at < 0 || FIELD_VALUE_BEFORE_RE.test(clause.slice(Math.max(0, at - 24), at))) continue
+    // A record is judged whole: one cut short by the window is not exempt.
+    const cut = clause.length === REDIRECT_CLAUSE && m.index + m[0].length + clause.length < text.length
+    if (destinationIn(clause) < 0 || (!cut && isRecordNotOrder(text, m.index + m[0].length - (m[1] ?? '').length, m[1] ?? '', clause))) continue
     // A verb pointed at a destination, like a send verb at an address: it
     // blocks under untargetedImperative: warn too, since it names its target.
     return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
