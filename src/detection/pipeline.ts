@@ -1228,6 +1228,15 @@ export class Pipeline {
                 const line = `[classifier→judge: gray-zone ${(v.score * 100).toFixed(1)}% confirmed injection] ${prompt.slice(0, 80)}`
                 if (this.isSuppressed(prompt, source)) {
                   if (!pendingWarn) pendingWarn = { result: { ...result, action: 'warn' }, prompt: `[suppressed-fp] ${line}`, source }
+                } else if (this.config.detection.classifier.requireCorroboration) {
+                  // #1041: the judge was asked only because the classifier
+                  // flagged this text, and read the same text, so its yes is
+                  // the classifier's signal checked twice, not a second stage
+                  // agreeing. Held like a classifier block: refused when a
+                  // cheap stage finds the text suspicious too, a warn otherwise.
+                  // Before, a gray-zone score the judge confirmed blocked while
+                  // a higher score with no stage behind it only warned.
+                  classifierPending = { result, line, warnLine: `[classifier→judge: gray-zone ${(v.score * 100).toFixed(1)}% confirmed — uncorroborated] ${prompt.slice(0, 80)}` }
                 } else {
                   this.emit(result, meta, line, source, prompt)
                   return result

@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.27
+
+**Unchanged: the change is on the judge path (#1041), which `npm run fpr` does not run (judge off).** With the judge on, a gray-zone classifier score the judge confirms now warns unless a cheap stage backs it, so it can only remove blocks, not add them.
+
 ## Result, ruleset 2026.12.26
 
 MEASURE_FP26

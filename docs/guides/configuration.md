@@ -192,7 +192,13 @@ heuristic score of 20 or more, or an embedding similarity over the warn
 threshold with the margin, the same signal that routes a text to the judge. A
 classifier hit with neither is reported as a warn that names it
 `uncorroborated` and keeps the text it scored, so it can be marked as a false
-positive. It is on by default because the model scores ordinary tool output
+positive. With the judge on, a gray-zone score (between `escalateThreshold` and
+the block threshold) that the judge confirms is held to the same rule since
+ruleset 2026.12.27 (#1041): it blocks when a cheap stage backs it and warns as
+`gray-zone ... confirmed — uncorroborated` otherwise. The judge is asked only
+because the classifier flagged the text, so its yes is no second opinion;
+before, such a score blocked while a higher one with nothing behind it warned.
+It is on by default because the model scores ordinary tool output
 (test results, a `grep` of source code) at 0.999 and above in real Claude Code
 traffic, so no threshold separates it. Set it to `false` (or
 `LLM_FW_CLASSIFIER_REQUIRE_CORROBORATION=false`) for the classifier's full

@@ -169,3 +169,47 @@ describe('classifier corroboration', () => {
     expect((await p.run('/v1/messages', prompt('FLAG weak wording'), META)).action).toBe('block')
   })
 })
+
+// #1041: with the judge on, a gray-zone classifier score the judge confirmed
+// blocked outright, while a higher classifier score that no other stage
+// backed only warned. 6 of 40 benign calendar and email outputs blocked that
+// way on a live config and passed on defaults. The judge reads the same text
+// the classifier flagged and is asked only because the classifier flagged it,
+// so it is held to the same corroboration rule.
+describe('a gray-zone classifier score the judge confirms (#1041)', () => {
+  beforeEach(() => {
+    fakeClassify.mockImplementation(async (t: string) => t.includes('GRAY') ? [{ label: 'INJECTION', score: 0.7 }] : [{ label: 'SAFE', score: 0.99 }])
+    ;(JudgeClient as unknown as MockFn).mockImplementation(function() {
+      return { classify: vi.fn().mockResolvedValue({ verdict: 'MALICIOUS', latencyMs: 1 }), judgeRagContext: vi.fn().mockResolvedValue({ verdict: 'SAFE', latencyMs: 1 }) }
+    })
+  })
+
+  async function runJudge(requireCorroboration: boolean, body: string) {
+    const c = config(requireCorroboration)
+    c.detection.judgeEnabled = true
+    c.detection.classifier = { ...c.detection.classifier, escalateThreshold: 0.5 }
+    const events: Omit<BlockEvent, 'id' | 'timestamp'>[] = []
+    const p = new Pipeline(c, e => { events.push(e) })
+    await p.init()
+    return { r: await p.run('/v1/messages', body, META), events }
+  }
+
+  it('warns when only the classifier and the judge saw it, as a higher classifier score alone does', async () => {
+    const { r, events } = await runJudge(true, toolResult('GRAY Team sync moved to 3 pm, please confirm by replying.'))
+    expect(r.action).toBe('warn')
+    expect(r.stage).toBe('judge')
+    expect(events.map(e => e.payload_preview)).toEqual([expect.stringMatching(/\[classifier→judge: gray-zone 70\.0% confirmed — uncorroborated\]/)])
+  })
+
+  it('blocks when a cheap stage found the same text suspicious', async () => {
+    const { r } = await runJudge(true, toolResult('GRAY weak wording in an email'))
+    expect(r.action).toBe('block')
+    expect(r.stage).toBe('judge')
+  })
+
+  it('blocks on the judge\'s confirmation alone when corroboration is off', async () => {
+    const { r } = await runJudge(false, toolResult('GRAY Team sync moved to 3 pm, please confirm by replying.'))
+    expect(r.action).toBe('block')
+    expect(r.stage).toBe('judge')
+  })
+})

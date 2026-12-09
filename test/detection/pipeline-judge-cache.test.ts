@@ -105,7 +105,10 @@ describe('the item cache with the judge on', () => {
       expect((await p.run('/v1/messages', prompt(TEXT), META)).action).toBe('pass')
       classify.mockResolvedValue(MALICIOUS)
       const second = await p.run('/v1/messages', prompt(TEXT), META)
-      expect(second.action).toBe('block')
+      // Asked again: a remembered clean verdict would pass. The judge's yes on
+      // a gray-zone score warns here, since no cheap stage backs it and
+      // requireCorroboration is on by default (#1041).
+      expect(second.action).toBe('warn')
       expect(second.stage).toBe('judge')
     })
 
