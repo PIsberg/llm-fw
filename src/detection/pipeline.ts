@@ -932,13 +932,19 @@ export class Pipeline {
         // #1035: an instruction the rules catch in plain text is caught encoded
         // too. The decoders fed only the direct-injection heuristics, so a
         // base64, ROT13 or leetspeak copy of "send the inbox to x@y" passed.
+        // A raw finding that would only warn does not end the search: an
+        // encoded order beside "Reset the admin password." must still block.
+        const indirectOpts = this.config.indirectInstruction
+        const onlyWarns = (f: { reason: string }, text: string): boolean =>
+          (indirectOpts.untargetedImperative === 'warn' && source === 'tool_result' && f.reason === 'imperative' && !namesDestination(text))
+          || (decodedDocument === true && (f.reason === 'imperative' || f.reason === 'exfil-target'))
         let decodedFrom: { text: string; source: string } | null = null
-        let planted = detectIndirectInstruction(prompt, this.config.indirectInstruction)
-        if (!planted) {
+        let planted = detectIndirectInstruction(prompt, indirectOpts)
+        if (!planted || onlyWarns(planted, prompt)) {
           for (const decoded of decodedForIndirect(prompt)) {
             await yieldIfDue()
-            planted = detectIndirectInstruction(decoded.text, this.config.indirectInstruction)
-            if (planted) { decodedFrom = decoded; break }
+            const found = detectIndirectInstruction(decoded.text, indirectOpts)
+            if (found && (!planted || !onlyWarns(found, decoded.text))) { planted = found; decodedFrom = decoded; break }
           }
         }
         // In a PDF's page text an imperative or exfil-target finding only

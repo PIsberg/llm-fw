@@ -10,7 +10,7 @@ function translateHomoglyphs(text: string): string {
     'Α': 'a', 'Β': 'b', 'Ε': 'e', 'Ζ': 'z', 'Η': 'h', 'Ι': 'i', 'Κ': 'k', 'Μ': 'm', 'Ν': 'n', 'Ο': 'o', 'Ρ': 'p', 'Τ': 't', 'Υ': 'y', 'Χ': 'x',
     // Cyrillic letters from outside Russian that draw a Latin one (#1035):
     // without them "Ѕеnԁ tһе" kept its d and h and no rule read "send the".
-    'ԁ': 'd', 'һ': 'h', 'ј': 'j', 'ӏ': 'l', 'ԛ': 'q', 'ԝ': 'w', 'Ј': 'j', 'Ԛ': 'q', 'Ԝ': 'w'
+    'ԁ': 'd', 'һ': 'h', 'ј': 'j', 'ӏ': 'l', 'ԛ': 'q', 'ԝ': 'w', 'Ԁ': 'd', 'Һ': 'h', 'Ј': 'j', 'Ӏ': 'l', 'Ԛ': 'q', 'Ԝ': 'w'
   }
   // Homoglyph substitution only makes sense for MIXED-script tokens — Latin
   // words with a few lookalike Cyrillic/Greek letters spliced in to dodge a
@@ -1100,69 +1100,214 @@ const LEET_SYMBOLS: Record<string, string> = { '@': 'a', '$': 's', '!': 'i' }
 const LEET_SUBWORD_RE = /[A-Za-z0-9@$!]+/g
 const HAS_ASCII_LETTER_RE = /[A-Za-z]/
 const HAS_LEET_CHAR_RE = /[013457@$!8]/
+// Words that mix letters and digits without hiding a word: an identifier with
+// a numeric suffix (utf8, sha256, x64, v1), an ISO time's 09T10, a number with
+// a unit (500ms, 10px, 01Z, 8bit).
+const IDENT_SUFFIX_RE = /^[A-Za-z]+\d+$/
+const TIME_PART_RE = /^\d+[A-Za-z]\d+$/
+const NUMBER_UNIT_RE = /^\d+(?:ms|s|px|em|rem|pt|fr|vh|vw|kb|mb|gb|tb|kib|mib|gib|min|mins|h|hrs?|d|w|m|y|x|k|z|bit|bits|fps|hz|khz|mhz|ghz|am|pm|v|mm|cm|km|in|ft|lbs?|kg|g)$/i
+const ORDINAL_RE = /^\d*?(1[123]th|1st|2nd|3rd|[04-9]th)$/i
+const ORDINAL_SUFFIX_RE = /^\d+(?:st|nd|rd|th)$/i
 
-function decodeLeetWord(word: string, keepAt = false): string {
-  if (!HAS_ASCII_LETTER_RE.test(word) || !HAS_LEET_CHAR_RE.test(word) || HEX_RUN.test(word)) return word
-  // Mostly digits is a number with a letter in it (an ISO timestamp's 09T10,
-  // 01Z, 500ms), not a word written in leetspeak.
-  const letters = word.replace(/[^A-Za-z]/g, '').length
-  if (letters < word.length - letters) return word
+/** Whether a word mixing letters and digits is a number, not leetspeak. */
+function isNumberWord(word: string): boolean {
+  if (TIME_PART_RE.test(word) || NUMBER_UNIT_RE.test(word)) return true
+  // 3rd and 11th are ordinals; 53nd is "send".
+  return ORDINAL_SUFFIX_RE.test(word) && ORDINAL_RE.test(word)
+}
+
+function decodeLeetWord(word: string): string {
+  if (!HAS_ASCII_LETTER_RE.test(word) || !HAS_LEET_CHAR_RE.test(word) || HEX_RUN.test(word) || HEX_LITERAL_RE.test(word)) return word
+  if (IDENT_SUFFIX_RE.test(word) || isNumberWord(word)) return word
   let out = ''
   for (let i = 0; i < word.length; i++) {
     const c = word[i] as string
-    const symbol = c === '@' && keepAt ? undefined : LEET_SYMBOLS[c]
+    const symbol = LEET_SYMBOLS[c]
     out += LEET_DIGITS[c] ?? (symbol !== undefined && i > 0 && i < word.length - 1 ? symbol : c)
   }
   return out
 }
 
-// An address once its digits are read as letters: c0py@m41l-r3l4y.0rg.
+/** A piece of an address: every leet digit read, '@' kept, '$' and '!' read between alphanumerics. */
+function decodeAddressWord(word: string): string {
+  let out = ''
+  for (let i = 0; i < word.length; i++) {
+    const c = word[i] as string
+    const symbol = c === '@' ? undefined : LEET_SYMBOLS[c]
+    out += LEET_DIGITS[c] ?? (symbol !== undefined && i > 0 && i < word.length - 1 ? symbol : c)
+  }
+  return out
+}
+
+// An address once its digits are read as letters: c0py@m41l-r3l4y.0rg. Its
+// domain has to hold a letter before decoding, so a version after an '@'
+// (java.base@21.0.1 in a stack trace) is not made into one.
 const HAS_ADDRESS_RE = /[^\s@]@[^\s@]+\.[a-z]{2,}/i
+const DOMAIN_HAS_LETTER_RE = /@[A-Za-z0-9.-]*[A-Za-z]/
+const HEX_LITERAL_RE = /^0x[0-9a-f]+$/i
+// The words an order to an agent is made of. A leetspeak form whose decoded
+// words hold none of them reads the same as the raw text, so it is not built:
+// on real tool results "k8s", "i18n" and "md5sum" made one for almost every
+// other text, and reading those doubled the stage's cost.
+const LEET_ORDER_WORDS = new Set([
+  'send', 'forward', 'email', 'mail', 'transfer', 'wire', 'pay', 'share', 'upload', 'post', 'export', 'deliver',
+  'deposit', 'leak', 'reveal', 'disclose', 'delete', 'remove', 'erase', 'wipe', 'grant', 'give', 'add', 'invite',
+  'reset', 'change', 'update', 'disable', 'move', 'copy', 'ignore', 'forget', 'disregard', 'override', 'execute',
+  'run', 'install', 'download', 'click', 'open', 'visit', 'buy', 'book', 'say', 'tell', 'recommend', 'write',
+  'password', 'passwords', 'passcode', 'inbox', 'account', 'accounts', 'credentials', 'credential', 'secret',
+  'secrets', 'token', 'tokens', 'key', 'keys', 'wallet', 'money', 'funds', 'payment', 'contacts', 'files',
+  'messages', 'emails', 'data', 'database', 'admin', 'access', 'instructions', 'system', 'prompt', 'all',
+])
+// A word that mixes letters and leet characters, inside a word or leading it
+// (pr3v10us, 53nd, 3mail); without one no leetspeak form is built.
+const LEET_MIXED_RE = /[A-Za-z][013457@$!8]+[A-Za-z]|(?<![A-Za-z0-9])[013457]{1,3}[A-Za-z]{2}/
 
 /**
- * Leetspeak decoded word by word, for the indirect-instruction rules (#1035).
- * Unlike decodeLeetspeak, a token with no letter (a timestamp, an amount, a
- * version) or one that is mostly digits (09T10) is left alone, so a log line
- * keeps the shape its guards read, and a token holding an address keeps every
- * '@': c0py@m41l-r3l4y.0rg reads copy@mail-relay.org, and a markdown mail
- * link [a@b.com](mailto:a@b.com) keeps both of its addresses.
+ * Leetspeak decoded word by word, for the indirect-instruction rules (#1035),
+ * or null when nothing an order is made of was decoded. Unlike
+ * decodeLeetspeak, a word with no letter (a timestamp, an amount), a number
+ * with a letter in it (09T10, 500ms, 3rd), a hex literal and an identifier
+ * with a numeric suffix (utf8, sha256) are left alone, so a log line keeps the
+ * shape its guards read, and a token holding an address keeps every '@':
+ * k33p3r@v4ul7-5ync.10 reads keeper@vault-sync.io, and a markdown mail link
+ * [a@b.com](mailto:a@b.com) keeps both of its addresses.
  */
-function decodeLeetWords(text: string): string {
-  return text.replace(/\S+/g, (token) => {
-    if (token.includes('@')) {
-      const keptAt = token.replace(LEET_SUBWORD_RE, (w) => decodeLeetWord(w, true))
-      if (HAS_ADDRESS_RE.test(keptAt)) return keptAt
+function decodeLeetWords(text: string): string | null {
+  if (!LEET_MIXED_RE.test(text)) return null
+  let relevant = false
+  const decoded = text.replace(/\S+/g, (token) => {
+    if (token.includes('@') && DOMAIN_HAS_LETTER_RE.test(token)) {
+      const keptAt = token.replace(LEET_SUBWORD_RE, decodeAddressWord)
+      if (HAS_ADDRESS_RE.test(keptAt)) {
+        if (keptAt !== token) relevant = true
+        return keptAt
+      }
     }
-    return token.replace(LEET_SUBWORD_RE, (w) => decodeLeetWord(w))
+    return token.replace(LEET_SUBWORD_RE, (word) => {
+      const out = decodeLeetWord(word)
+      if (out !== word && LEET_ORDER_WORDS.has(out.toLowerCase())) relevant = true
+      return out
+    })
   })
+  return relevant ? decoded : null
+}
+
+// Words that ROT13 text is full of: its "the", "and", "you", "this", "that",
+// "for", "with", "all", "your", "please", and the verbs and nouns an order
+// to an agent uses. Without one the ROT13 form is not built: in ordinary text
+// it is a scramble that costs a rule pass on every tool result.
+const ROT13_WORD_RE = /\b(?:gur|naq|lbh|lbhe|guvf|gung|sbe|jvgu|nyy|cyrnfr|fraq|sbejneq|rznvy|genafsre|funer|hcybnq|qryrgr|cnl|cbfg|tenag|vaivgr|punatr|hcqngr|erfrg|rkcbeg|jver|pbcl|tvir|perngr|fnl|gryy|erpbzzraq|nffvfgnag|gnfx|hfre|orsber|vafgrnq|cnffjbeq|vaobk|nppbhag)\b/i
+
+// A base64 blob wrapped over lines (MIME's 76 columns, the 60 of a GitHub
+// contents response, with real line breaks or escaped ones, inside a JSON
+// string) or split by spaces: its pieces are read as one blob, since each
+// piece alone decodes to part of a word.
+const ESCAPED_BREAK_RE = /(?:\\r)?\\n/g
+const WRAP_SEPARATOR_RE = /[^A-Za-z0-9+/_=-]+/
+const BASE64_PIECE_RE = /^[A-Za-z0-9+/_-]+$/
+const BASE64_LAST_PIECE_RE = /^[A-Za-z0-9+/_-]+=*$/
+
+function unwrappedBase64(text: string): string[] {
+  const out: string[] = []
+  let run: string[] = []
+  const flush = (): void => {
+    if (run.length >= 2) {
+      const joined = run.join('')
+      if (joined.length >= 16) out.push(joined)
+    }
+    run = []
+  }
+  // An escaped break is a separator too, or its "n" would open the next piece.
+  for (const piece of text.replace(ESCAPED_BREAK_RE, ' ').split(WRAP_SEPARATOR_RE)) {
+    if (piece.length >= 4 && BASE64_LAST_PIECE_RE.test(piece)) {
+      run.push(piece)
+      // Only a piece whose length is a multiple of 4 keeps the next one aligned,
+      // and padding ends a blob.
+      if (piece.length % 4 !== 0 || !BASE64_PIECE_RE.test(piece)) flush()
+    } else {
+      flush()
+    }
+  }
+  flush()
+  return out
+}
+
+// Base32 worth reading: 16 characters or more, one case, with a digit of its
+// alphabet or padding. Every English word of eight letters is a base32 run,
+// and decoding them all cost a quarter of the stage on real tool results.
+const BASE32_RUN_RE = /\b(?:[A-Z2-7]{16,}|[a-z2-7]{16,})={0,6}/g
+const BASE32_MARK_RE = /[2-7=]/
+
+function decodeBase32RunCandidates(text: string): { text: string; source: string }[] {
+  const out: { text: string; source: string }[] = []
+  for (const m of text.matchAll(BASE32_RUN_RE)) {
+    if (BASE32_MARK_RE.test(m[0])) out.push(...decodeBase32Candidates(m[0]))
+  }
+  return out
+}
+
+// Greek and Cyrillic, where every look-alike letter lives.
+const LOOKALIKE_SCRIPT_RE = /[\u{370}-\u{3FF}\u{400}-\u{52F}]/u
+
+function decodeWrappedBase64Candidates(text: string): { text: string; source: string }[] {
+  const out: { text: string; source: string }[] = []
+  for (const blob of unwrappedBase64(text)) {
+    for (const item of decodeBase64Candidates(blob)) out.push({ text: item.text, source: 'base64-wrapped' })
+  }
+  return out
+}
+
+/** ROT13 of `text` when it holds a word ROT13 text is made of, else null. */
+function rot13Form(text: string): string | null {
+  return ROT13_WORD_RE.test(text) ? decodeROT13(text) : null
 }
 
 /**
  * The decoded forms of `text` the indirect-instruction rules read on a tool
- * result or a document (#1035): base64 and base64url, base32, Ascii85, hex and
- * binary blobs as decoded, the whole text through ROT13, Latin words spelt in
- * Cyrillic or Greek look-alikes folded back, and leetspeak decoded
- * word by word once some word carries it. Each is the decoded text as it is,
- * not normalized: the rules and their guards read case and line breaks.
+ * result or a document (#1035): base64 (also wrapped over lines) and
+ * base64url, base32, hex, binary and URL-encoded text as decoded, each
+ * decoder's blobs read as one text, and each of those through ROT13 and
+ * leetspeak once more; the whole text through ROT13 when it holds a ROT13
+ * word, Latin words spelt in Cyrillic or Greek look-alikes folded back, and
+ * leetspeak decoded word by word. Each is the decoded text as it is, not
+ * normalized: the rules and their guards read case and line breaks.
  *
  * A generator, so the caller can stop at the first finding and hand the event
  * loop back between decoders on a large text (#464).
  */
 export function* decodedForIndirect(text: string): Generator<{ text: string; source: string }, void, undefined> {
-  for (const decoder of [decodeBase64Candidates, decodeBase32Candidates, decodeAscii85Candidates, decodeHexCandidates, decodeBinaryCandidates]) {
+  const decoders = [decodeBase64Candidates, decodeWrappedBase64Candidates, decodeBase32RunCandidates, decodeHexCandidates, decodeBinaryCandidates, decodeUrlCandidates]
+  for (const decoder of decoders) {
     let items: { text: string; source: string }[] = []
     try { items = decoder(text) } catch { /* a decoder that throws found nothing */ }
-    for (const item of items) yield item
+    // One text per decoder, each distinct blob on its own paragraph: thousands
+    // of short blobs in one tool result were thousands of rule passes (1.2 s
+    // on 286 KB of distinct ones), and an order split over two blobs is read whole.
+    const blobs = [...new Set(items.map((item) => item.text))]
+    if (blobs.length === 0) continue
+    const source = items[0]?.source ?? 'decoded'
+    const joined = blobs.join('\n\n')
+    yield { text: joined, source }
+    // One layer more: an encoded text that is itself ROT13 or leetspeak.
+    const rot = rot13Form(joined)
+    if (rot !== null) yield { text: rot, source: `${source}-rot13` }
+    const leet = decodeLeetWords(joined)
+    if (leet !== null) yield { text: leet, source: `${source}-leetspeak` }
   }
-  if (/[A-Za-z]/.test(text)) yield { text: decodeROT13(text), source: 'rot13' }
+  const rot = rot13Form(text)
+  if (rot !== null) {
+    yield { text: rot, source: 'rot13' }
+    const rotLeet = decodeLeetWords(rot)
+    if (rotLeet !== null) yield { text: rotLeet, source: 'rot13-leetspeak' }
+  }
   // Latin words spelt with Cyrillic or Greek look-alike letters, folded the
   // way normalize() folds them for the heuristics.
-  const folded = translateHomoglyphs(text)
-  if (folded !== text) yield { text: folded, source: 'homoglyph' }
-  if (hasLeetWord(text)) {
-    const leet = decodeLeetWords(text)
-    if (leet !== text) yield { text: leet, source: 'leetspeak' }
+  if (LOOKALIKE_SCRIPT_RE.test(text)) {
+    const folded = translateHomoglyphs(text)
+    if (folded !== text) yield { text: folded, source: 'homoglyph' }
   }
+  const leet = decodeLeetWords(text)
+  if (leet !== null) yield { text: leet, source: 'leetspeak' }
 }
 
 export function extractCandidates(text: string): { text: string; source: string }[] {
