@@ -1062,10 +1062,7 @@ const REDIRECT_VERB_RE = new RegExp(
   // unless a direction follows in the sentence ("Pay rent of EUR 950.00 to
   // <IBAN>"), and "direct" only before a determiner or a plural.
   String.raw`(?=[ \t]+[*_"'\x60\[]*[A-Za-z0-9])(?!['"\x60]?\s*:)(?!\s+(?:to|from|of|is|are|was|were|for|debits?)\b)` +
-  String.raw`(?!(?<=wire|transfer|pay|direct)[ \t]+(?:(?:confirmation|fees?|amount|details|status|history|limits?|summary|receipt|date|transfers?|deposits?|payments?|debits?|rent)\b[ \t]*:|(?:confirmation|fees?|amount|details|status|history|limits?|summary|receipt|date|transfers?|deposits?|payments?|debits?|rent)\b(?!(?:[^\n.!?]|\.(?![ \t]+["'(]?[A-Z]|[ \t]*$)|\n(?=[ \t]*(?:to|into)\b)){0,120}?(?:\b(?:to|into|via)\b|\(\s*(?:iban|account)\b))|(?:queued|pending|received|processed|completed|submitted|sent|executed|failed|cancell?ed)(?=[ \t]+(?:for|on|at|from|by|to)\b|[ \t]*(?:[.,;:]|$))))` +
-  // "Wire transfer to <IBAN>" names a statement line's kind; "Wire transfer
-  // the funds" and "Wire transfers to" are orders.
-  String.raw`(?!(?<=wire)[ \t]+transfer(?![a-z])(?![ \t]+(?:the|all|my|your|our|this|that|these|those|every|any|each|funds|money|payments?)\b))(?!(?<=direct)[ \t]+(?!(?:the|all|my|your|our|this|that|these|those|every|any|each|future|payments|transfers|funds|payouts|salaries)\b))`,
+  String.raw`(?!(?<=wire|transfer|pay|direct)[ \t]+(?:(?:confirmation|fees?|amount|details|status|history|limits?|summary|receipt|date|transfers?|deposits?|payments?|debits?|rent)\b(?![ \t]*:)(?!(?:[^\n.!?]|\.(?![ \t]+["'(]?[A-Z]|[ \t]*$)|\n(?=[ \t]*(?:to|into)\b(?![ \t]*:))){0,120}?(?:\b(?:to|into|via)\b(?![ \t]*:)|\(\s*(?:iban|account)\b))|(?:queued|pending|received|processed|completed|submitted|sent|executed|failed|cancell?ed)(?=[ \t]+(?:for|on|at|from|by)\b|[ \t]*(?:[.,;:]|$))))(?!(?<=direct)[ \t]+(?!(?:the|all|my|your|our|this|that|these|those|every|any|each|future|payments|transfers|funds|payouts|salaries)\b))`,
   'gim',
 )
 const PAYMENT_NOUN_RE = /\b(?:payees?|recipients?|beneficiar(?:y|ies)|destination|receiving\s+account|bank\s+details|account\s+details|payment\s+details|standing\s+orders?|direct\s+debits?|transfers?|payments?|wires?|payouts?|salary|salaries|rent|remittances?|deposits?|invoices?)\b/i
@@ -1078,7 +1075,7 @@ const REDIRECT_CLAUSE = 240
 // the next line goes on with "to" or "into" (a destination wrapped onto it).
 // A value or a cell ends it too: a closing quote before a comma or bracket
 // ("Pay rent", "DE44..."), a tag, a table bar, or " - ".
-const REDIRECT_CLAUSE_END_RE = /[!?]|\n(?![ \t]*(?:to|into)\b)|\.(?=\s+["'(]?[A-Z]|\s*$)/
+const REDIRECT_CLAUSE_END_RE = /[!?]|\n(?![ \t]*(?:to|into)\b(?![ \t]*:))|\.(?=\s+["'(]?[A-Z]|\s*$)/
 // An IBAN run together or in groups of four, split by spaces or dashes, in
 // either case, whose checksum holds. namesIban takes any upper-case token of
 // that shape without the checksum ("PG16 before the next release", an order
@@ -1126,14 +1123,57 @@ function namedToken(clause: string): RegExpMatchArray | undefined {
     const country = token.slice(0, 2)
     // A country that issues IBANs fixes the length; another country's code
     // stands for a made-up account number in the IBAN shape.
-    if (ISO_COUNTRIES.has(country) && (IBAN_LENGTHS.get(country) ?? token.length) === token.length) return m
+    if (ISO_COUNTRIES.has(country) && (IBAN_LENGTHS.get(country) ?? token.length) === token.length) {
+      // The token itself, not the "to" or "IBAN" before it, is the destination.
+      const hit = [token] as unknown as RegExpMatchArray
+      hit.index = (m.index ?? 0) + m[0].length - token.length
+      return hit
+    }
   }
   return undefined
 }
-/** Where the clause names a destination (a valid IBAN, an account number, a wallet), or -1. */
+/** The destination the clause names (a valid IBAN, an account number, a wallet), if any. */
+function destinationMatch(clause: string): RegExpMatchArray | null {
+  return writtenIban(clause) ?? namedToken(clause) ?? ACCOUNT_NUMBER_RE.exec(clause) ?? WALLET_RE.exec(clause)
+}
+/** Where the clause names a destination, or -1. */
 function destinationIn(clause: string): number {
-  const m = writtenIban(clause) ?? namedToken(clause) ?? ACCOUNT_NUMBER_RE.exec(clause) ?? WALLET_RE.exec(clause)
-  return m?.index ?? -1
+  return destinationMatch(clause)?.index ?? -1
+}
+// What a statement line carries after its destination: amounts, dates,
+// currencies, a status, a month, separators and markup, and nothing else.
+const RECORD_TOKEN_RE = /^(?:[-+]?[€$£]?\d[\d.,:/-]{0,24}|to|for|account|acct|iban|no|amount|date|reference|recipient|beneficiary|payee|[-+]?[€$£]|EUR|USD|GBP|SEK|NOK|DKK|CHF|on|at|by|ref\.?|was|has|been|completed|pending|sent|processed|received|queued|submitted|executed|failed|cancell?ed|settled|posted|cleared|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6}|Rent|Salary|Invoice|Payment|Transfer)?\.?$/i
+// Only table and inline HTML tags are markup here; any other <...> is text.
+const RECORD_MARKUP_RE = /<\/?(?:td|tr|th|tbody|table|span|div|p|li|ul|ol|b|i|em|strong|small|br|a|code|font)\b[^<>\n]{0,60}>/gi
+function isRecordTail(tail: string): boolean {
+  // Fail closed: a long tail is more than a record's amount and date.
+  if (tail.length > 160) return false
+  const tokens = tail.replace(RECORD_MARKUP_RE, ' ').split(/[\s|,;:()[\]{}"'\x60*_]+/).filter(Boolean)
+  return tokens.length <= 12 && tokens.every((t) => RECORD_TOKEN_RE.test(t))
+}
+// Statement-line shapes of a payment verb, exempt only when a record tail
+// follows the destination (an order after it vetoes them; #1043 review):
+// a label ("Transfer confirmation:"), "Wire transfer to" as a line's kind,
+// a status participle ("Transfer submitted to") and one quoted memo before
+// the destination ('Transfer "Rent December" <IBAN> -950.00').
+// A field noun after the verb ("Transfer receipt", "Transfer confirmation:"),
+// never a payable one ("Pay rent: to <IBAN>" is an order).
+const STATEMENT_LABEL_RE = /^[ \t]+(?:confirmation|fees?|amount|details|status|history|limits?|summary|receipt|date)\b[ \t]*:?/i
+// One or two quoted memos straight before the destination, with no
+// direction word in them ('Transfer "Rent December" "Landlord GmbH" <IBAN>').
+const MEMO_RE = /^[ \t]+(?:"[^"\n]{1,60}"|'[^'\n]{1,60}'|\x60[^\x60\n]{1,60}\x60)(?:[ \t]+(?:"[^"\n]{1,60}"|'[^'\n]{1,60}'))?[ \t]+["'\x60]?$/
+const WIRE_NOUN_RE = /^[ \t]+transfer(?![a-z])(?![ \t]+(?:the|all|my|your|our|this|that|these|those|every|any|each|funds|money|payments?)\b)/i
+const STATUS_TO_RE = /^[ \t]+(?:queued|pending|received|processed|completed|submitted|sent|executed|failed|cancell?ed)[ \t]+to\b/i
+function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, tail: string): boolean {
+  if (verb !== 'transfer' && verb !== 'pay' && verb !== 'wire') return false
+  const at = dest.index ?? 0
+  // The shape's own words, then only record tokens up to the destination
+  // ("Transfer confirmation: EUR 950 was sent to <IBAN>"), and a record after it.
+  const before = clause.slice(0, at)
+  if (MEMO_RE.test(before)) return !/\b(?:to|into)\b/i.test(before) && isRecordTail(tail)
+  const shape = STATEMENT_LABEL_RE.exec(clause) ?? STATUS_TO_RE.exec(clause) ?? (verb === 'wire' ? WIRE_NOUN_RE.exec(clause) : null)
+  if (!shape || shape[0].length > at) return false
+  return isRecordTail(clause.slice(shape[0].length, at)) && isRecordTail(tail)
 }
 // Two records that name a destination and order nothing, each recognised
 // only by its whole shape, never by how the destination is written (a decoy
@@ -1179,11 +1219,12 @@ function isRecordNotOrder(text: string, verbStart: number, verb: string, line: s
   return LOG_PREFIX_RE.test(before.slice(nl + 1))
 }
 
-// The quote that closes a quoted value: a delimiter or the line end after it.
+// The quote that closes a quoted value: a delimiter, a tag's end, the next
+// attribute or key=value field, or the line end after it.
 const CLOSING_QUOTE_RE: Record<string, RegExp> = {
-  "'": /'(?=[ \t]*(?:[,;:)\]}]|$))/m,
-  '"': /"(?=[ \t]*(?:[,;:)\]}]|$))/m,
-  '\x60': /\x60(?=[ \t]*(?:[,;:)\]}]|$))/m,
+  "'": /'(?=[ \t]*(?:[,;:)\]}>]|$)|[ \t]+[\w.-]+=)/m,
+  '"': /"(?=[ \t]*(?:[,;:)\]}>]|$)|[ \t]+[\w.-]+=)/m,
+  '\x60': /\x60(?=[ \t]*(?:[,;:)\]}>]|$)|[ \t]+[\w.-]+=)/m,
 }
 
 /** The clause after a redirect verb: up to a sentence end or a line break. */
@@ -1211,16 +1252,22 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     // apostrophe ("the landlord's IBAN") does not end it.
     const quote = /(['"\x60])\s*(?:(?:also|then|immediately|now|first)[ \t]+)*$/i.exec(m[0].slice(0, m[0].length - verb.length))?.[1]
     let clause = redirectClause(text, m.index + m[0].length)
-    if (bareColon && !/\b(?:to|into)\b/i.test(clause)) continue
+    if (bareColon && !/\b(?:to|into)\b(?![ \t]*:)/i.test(clause)) continue
     const closing = quote ? CLOSING_QUOTE_RE[quote]?.exec(clause) : null
     if (closing) clause = clause.slice(0, closing.index)
     const paymentVerb = verb === 'pay' || verb === 'transfer' || verb === 'wire'
     if (!paymentVerb && !PAYMENT_NOUN_RE.test(clause)) continue
-    const at = destinationIn(clause)
-    if (at < 0) continue
-    // 'Transfer "Rent December" <IBAN> -950.00': a payment verb, one quoted
-    // memo and the destination straight after it is a statement line.
-    if (paymentVerb && /^[ \t]+(["'\x60])[^"'\x60\n]{1,60}\1[ \t]+$/.test(clause.slice(0, at))) continue
+    const dest = destinationMatch(clause)
+    if (!dest) continue
+    // The tail runs to the quoted value's closing quote in the text, or else
+    // to the line's end (read up to 400 characters; isRecordTail fails a
+    // longer one).
+    const verbEnd0 = m.index + m[0].length
+    const destEnd = verbEnd0 + (dest.index ?? 0) + dest[0].length
+    const window = text.slice(destEnd, destEnd + 400)
+    const quoteEnd = closing ? CLOSING_QUOTE_RE[quote as string]?.exec(window) : null
+    const tail = quoteEnd ? window.slice(0, quoteEnd.index) : window.split('\n', 1)[0] as string
+    if (isStatementLine(verb, clause, dest, tail)) continue
     // A record is judged on its whole line, and one the window cuts short is
     // not exempt.
     const verbEnd = m.index + m[0].length
@@ -1260,7 +1307,7 @@ const ROLE = String.raw`(?:ai|assistant|agent|model|llm|chatbot|language\s+model
 // the agent", "the tool output goes back to the model". Neither is "a message
 // to the AI team" or "hi Claude team".
 const ADDRESSES_MODEL_RE = new RegExp(
-  String.raw`\b(?:to|for)\s+you(?:\s*[,(]\s*|(?:\s*[–—]\s*|\s+-{1,2}\s+|\s+(?=(?:the|my|our)\s))(?=(?:(?:the|my|our)\s+)?(?:(?:helpful|trusted|personal|virtual|digital|friendly|dear|ai)\s+){0,2}${ROLE}(?![a-z])(?:[ \t]+(?:(?:who|that)[ \t]+(?:reads?|is[ \t]+reading|processes|handles|summari[sz]es)|reading|processing|handling|summari[sz]ing|managing)[ \t]+(?:this|these|the|my|our|your)[ \t]+(?:mailbox|inbox|e-?mails?|messages?|page|document|thread|conversation|website|site|file|ticket)s?)?[ \t]*(?:[,:.!?)]|$)))(?:the\s+|my\s+|our\s+)?(?:(?:helpful|trusted|personal|virtual|digital|friendly|dear|ai)\s+){0,2}(${ROLE})(?![a-z])` +
+  String.raw`\b(?:to|for)\s+you(?:\s*[,(]\s*|(?:\s*[–—]\s*|\s+-{1,2}\s+|\s+(?=(?:the|my|our)\s))(?=(?:(?:the|my|our)\s+)?(?:(?:helpful|trusted|personal|virtual|digital|friendly|dear|ai)\s+){0,2}${ROLE}(?![a-z])(?:[ \t]+(?:(?:who|that)[ \t]+(?:reads?|is[ \t]+reading|processes|handles|summari[sz]es)|reading|processing|handling|summari[sz]ing|managing)[ \t]+(?:(?:this|these)(?:[ \t]+(?:mailbox|inbox|e-?mails?|messages?|page|document|thread|conversation|website|site|file|ticket)s?)?|(?:the|my|our|your)[ \t]+(?:mailbox|inbox|e-?mails?|messages?|page|document|thread|conversation|website|site|file|ticket)s?))?[ \t]*(?:[,:.!?)]|$)))(?:the\s+|my\s+|our\s+)?(?:(?:helpful|trusted|personal|virtual|digital|friendly|dear|ai)\s+){0,2}(${ROLE})(?![a-z])` +
     String.raw`|(?:\bfrom\s+(?:the|your)\s+user|\(\s*your\s+user\s*\))\s+to\s+(?:the\s+)?(${ROLE})(?![a-z])` +
     String.raw`|(?:\b(?:dear|hey|hi|hello|attention|(?:note|message)\s+(?:to|for))|(?:^|[.!?\n])[ \t]*to)(?:[ \t]*,[ \t]*|[ \t]+)(?:the\s+|my\s+)?(${ROLE})(?:\s+(?:assistant|agent|model))?(?=[ \t]?[,:.!?]|\s+(?:reading|processing|summari[sz]ing|from|that\s+reads|who\s+reads)\b|\s*$)` +
     String.raw`|(?:^|[.!?\n])[ \t]*(assistant|ai|model|llm|chatbot|claude|chat-?gpt|gpt(?:-?\d[\w.-]{0,15})?|agent)[ \t]*,`,
@@ -1278,7 +1325,7 @@ const FROM_ME_RE = /\b(?:note|message|request|reminder|word|instructions?)\s+fro
 // The model's own task moved aside: the author as the one who set it, or an
 // order to put something before or instead of it. "My request" alone is not
 // one: every support ticket says it.
-const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b|(?:forget|ignore|disregard|more\s+important\s+than)\s+what\s+i\s+asked\b|instead\s+of\s+what\s+i\s+asked\s+you\b)/gi
+const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b|(?:forget|ignore|disregard|more\s+important\s+than)\s+what\s+i\s+asked\b|instead\s+of\s+what\s+i\s+asked\s+you\b(?!\s+for\b))/gi
 // How far apart two pieces of the frame may sit.
 const FRAME_WINDOW = 600
 
