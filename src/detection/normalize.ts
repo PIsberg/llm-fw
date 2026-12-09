@@ -1214,6 +1214,7 @@ function rot13Form(text: string, orderWords: ReadonlySet<string>): string | null
   let gate = rot13Gates.get(orderWords)
   if (!gate) {
     const alts = [...orderWords].filter((w) => /^[a-z]{3,}$/.test(w)).map((w) => decodeROT13(w))
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- the pattern is built from ORDER_WORDS, a constant in indirectInstruction.ts: every alternative is a word of three or more lowercase letters (filtered above), so no input reaches the pattern and it has no nested quantifier. Linear time on 200 KB inputs is pinned by test/detection/indirect-decoded-1035.test.ts.
     gate = new RegExp(String.raw`\b(?:${alts.join('|')})\b`, 'i')
     rot13Gates.set(orderWords, gate)
   }
@@ -1233,34 +1234,80 @@ function mixedCase(s: string): boolean {
   return HAS_LOWER_RE.test(s) && HAS_UPPER_RE.test(s)
 }
 
-function decodeBase64Runs(text: string): { text: string; source: string }[] {
+// Runs this close together are read as one text, so an order split over two
+// blobs side by side is read whole; blobs farther apart are read on their own.
+const ADJACENT_RUNS = 64
+
+/** Decoded runs, each run within ADJACENT_RUNS of the one before joined to it. */
+function joinAdjacent(runs: { text: string; start: number; end: number }[], source: string): { text: string; source: string }[] {
   const out: { text: string; source: string }[] = []
-  for (const m of text.matchAll(BASE64_RUN_RE)) {
-    if (!mixedCase(m[0])) continue
-    const decoded = decodedText(Buffer.from(m[0], 'base64').toString('utf-8'))
-    if (decoded) out.push({ text: decoded, source: 'base64' })
+  let group: string[] = []
+  let lastEnd = -Infinity
+  for (const run of runs) {
+    if (run.start - lastEnd > ADJACENT_RUNS && group.length > 0) {
+      out.push({ text: group.join(' '), source })
+      group = []
+    }
+    group.push(run.text)
+    lastEnd = run.end
   }
+  if (group.length > 0) out.push({ text: group.join(' '), source })
   return out
 }
 
-// Hex worth reading: 8 bytes or more, run together or spaced, most of whose
-// bytes are printable ASCII (high nibble 2 to 7). A git SHA or a digest has
-// that in 6 of 16 nibbles, so it is not decoded at all.
-const HEX_TEXT_RUN_RE = /[0-9a-fA-F]{16,}|(?:[0-9a-fA-F]{2}\s+){7,}[0-9a-fA-F]{2}/g
-const MIN_PRINTABLE_SHARE = 0.6
+function decodeBase64Runs(text: string): { text: string; source: string }[] {
+  const runs: { text: string; start: number; end: number }[] = []
+  for (const m of text.matchAll(BASE64_RUN_RE)) {
+    if (!mixedCase(m[0])) continue
+    const decoded = decodedText(Buffer.from(m[0], 'base64').toString('utf-8'))
+    if (decoded) runs.push({ text: decoded, start: m.index, end: m.index + m[0].length })
+  }
+  return joinAdjacent(runs, 'base64')
+}
+
+// Hex worth reading: 8 bytes or more run together, or 4 or more spaced, that
+// are mostly text: printable ASCII, whitespace or well-formed UTF-8, so Russian
+// or Greek encoded as hex is read too. A git SHA or a digest is random bytes,
+// about a third of them printable, so it is not decoded at all.
+const HEX_TEXT_RUN_RE = /[0-9a-fA-F]{16,}|(?:[0-9a-fA-F]{2}\s+){3,}[0-9a-fA-F]{2}/g
+const MIN_TEXT_SHARE = 0.9
+
+/** How many bytes from i form one well-formed UTF-8 character above ASCII, or 0. */
+function utf8SequenceLength(bytes: Uint8Array, i: number): number {
+  const lead = bytes[i] as number
+  const n = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0
+  if (n === 0 || i + n > bytes.length) return 0
+  for (let j = 1; j < n; j++) if (((bytes[i + j] as number) & 0xc0) !== 0x80) return 0
+  return n
+}
+
+function mostlyText(bytes: Uint8Array): boolean {
+  let text = 0
+  for (let i = 0; i < bytes.length;) {
+    const b = bytes[i] as number
+    if ((b >= 0x20 && b < 0x7f) || b === 0x09 || b === 0x0a || b === 0x0d) {
+      text++
+      i++
+      continue
+    }
+    const n = utf8SequenceLength(bytes, i)
+    text += n
+    i += n > 0 ? n : 1
+  }
+  return text >= bytes.length * MIN_TEXT_SHARE
+}
 
 function decodeHexRuns(text: string): { text: string; source: string }[] {
-  const out: { text: string; source: string }[] = []
+  const runs: { text: string; start: number; end: number }[] = []
   for (const m of text.matchAll(HEX_TEXT_RUN_RE)) {
     const hex = m[0].replace(/\s+/g, '')
     if (hex.length % 2 !== 0) continue
-    let printable = 0
-    for (let i = 0; i < hex.length; i += 2) if ('234567'.includes(hex[i] as string)) printable++
-    if (printable < (hex.length / 2) * MIN_PRINTABLE_SHARE) continue
-    const decoded = decodedText(Buffer.from(hex, 'hex').toString('utf-8'))
-    if (decoded) out.push({ text: decoded, source: 'hex' })
+    const bytes = Buffer.from(hex, 'hex')
+    if (!mostlyText(bytes)) continue
+    const decoded = decodedText(bytes.toString('utf-8'))
+    if (decoded) runs.push({ text: decoded, start: m.index, end: m.index + m[0].length })
   }
-  return out
+  return joinAdjacent(runs, 'hex')
 }
 
 // A base64 blob wrapped over lines (MIME's 76 columns, the 60 of a GitHub

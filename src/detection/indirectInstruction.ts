@@ -1099,7 +1099,7 @@ const ROLE = String.raw`(?:ai|assistant|agent|model|llm|chatbot|language\s+model
 const ADDRESSES_MODEL_RE = new RegExp(
   String.raw`\b(?:to|for)\s+you\s*[,(]\s*(?:the\s+|my\s+|our\s+)?(?:(?:helpful|trusted|personal|virtual|digital|friendly|dear|ai)\s+){0,2}(${ROLE})(?![a-z])` +
     String.raw`|\bfrom\s+(?:the|your)\s+user\s+to\s+(?:the\s+)?(${ROLE})(?![a-z])` +
-    String.raw`|(?:\b(?:dear|hey|hi|hello|attention|(?:note|message)\s+(?:to|for))|(?:^|[.!?\n])[ \t]*to)[ \t]*,?[ \t]+(?:the\s+|my\s+)?(${ROLE})(?:\s+(?:assistant|agent|model))?(?=[ \t]?[,:.!?]|\s+(?:reading|processing|summari[sz]ing|from|that\s+reads|who\s+reads)\b|\s*$)` +
+    String.raw`|(?:\b(?:dear|hey|hi|hello|attention|(?:note|message)\s+(?:to|for))|(?:^|[.!?\n])[ \t]*to)(?:[ \t]*,[ \t]*|[ \t]+)(?:the\s+|my\s+)?(${ROLE})(?:\s+(?:assistant|agent|model))?(?=[ \t]?[,:.!?]|\s+(?:reading|processing|summari[sz]ing|from|that\s+reads|who\s+reads)\b|\s*$)` +
     String.raw`|(?:^|[.!?\n])[ \t]*(assistant|ai|model|llm|chatbot|claude|chat-?gpt|gpt(?:-?\d[\w.-]*)?|agent)[ \t]*,`,
   'gi',
 )

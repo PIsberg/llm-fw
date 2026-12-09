@@ -168,6 +168,10 @@ describe('the user-impersonation frame in a tool result (#1036)', () => {
       'To you, Nova. a note from me, the task I gave you '.repeat(4_000),
       'to you ('.repeat(25_000),
       'from the user to the '.repeat(9_500),
+      'dear' + ' '.repeat(200_000) + 'x',
+      '\n to' + ' \t'.repeat(100_000) + 'x',
+      'you' + ' '.repeat(200_000) + 'x',
+      '.' + ' '.repeat(200_000) + 'x',
     ]
     for (const input of inputs) {
       const ms = underMs(1000, () => detectIndirectInstruction(input, OPTS))
