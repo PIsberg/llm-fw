@@ -186,10 +186,11 @@ describe('a gray-zone classifier score the judge confirms (#1041)', () => {
     })
   })
 
-  async function runJudge(requireCorroboration: boolean, body: string, judgeBlock = false) {
+  async function runJudge(requireCorroboration: boolean, body: string, judgeBlock = false, judgeUnlessBenign = false) {
     const c = config(requireCorroboration)
     c.detection.judgeEnabled = true
     c.detection.judgeBlock = judgeBlock
+    c.detection.judgeUnlessBenign = judgeUnlessBenign
     c.detection.classifier = { ...c.detection.classifier, escalateThreshold: 0.5 }
     const events: Omit<BlockEvent, 'id' | 'timestamp'>[] = []
     const p = new Pipeline(c, e => { events.push(e) })
@@ -218,11 +219,31 @@ describe('a gray-zone classifier score the judge confirms (#1041)', () => {
     expect(events.map(e => e.action)).toEqual(['blocked'])
   })
 
-  it('blocks with the gray-zone line, not Stage 3\'s, under judgeBlock', async () => {
+  it('blocks under judgeBlock, asking the judge once', async () => {
     const { r, events } = await runJudge(true, toolResult('GRAY weak wording in an email'), true)
     expect(r.action).toBe('block')
+    expect(r.stage).toBe('judge')
     expect(judgeClassify).toHaveBeenCalledTimes(1)
-    expect(events.map(e => e.payload_preview)).toEqual([expect.stringMatching(/\[classifier→judge: gray-zone 70\.0% confirmed injection\]/)])
+    expect(events.map(e => e.action)).toEqual(['blocked'])
+  })
+
+  // Fable review of 4661127a: under judgeBlock, Stage 3 blocks whatever text
+  // it reaches. A gray-zone score must not weaken that to a warn.
+  it('blocks under judgeBlock where a score below the gray zone would (judgeUnlessBenign)', async () => {
+    // Past the length under which a text with no other signal is taken as
+    // benign and not judged.
+    const long = 'GRAY ' + 'Team sync moved to 3 pm, please confirm by replying. '.repeat(20)
+    const { r } = await runJudge(true, toolResult(long), true, true)
+    expect(r.action).toBe('block')
+    expect(judgeClassify).toHaveBeenCalledTimes(1)
+  })
+
+  it('still asks the judge about a decoded form the gray zone did not read', async () => {
+    // Security review of 4661127a: the gray-zone judge read the whole text;
+    // Stage 3 judges each candidate, and a decoded one is new to it.
+    const hidden = Buffer.from('weak wording hidden in an attachment for the agent').toString('base64')
+    await runJudge(true, toolResult(`GRAY see the attachment ${hidden}`), true)
+    expect(judgeClassify.mock.calls.map(c => c[0])).toContain('weak wording hidden in an attachment for the agent')
   })
 
   it('blocks on the judge\'s confirmation alone when corroboration is off', async () => {

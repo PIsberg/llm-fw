@@ -1227,11 +1227,11 @@ function rot13Form(text: string, orderWords: ReadonlySet<string>): string | null
 // third of the stage's cost on real tool results. Node's base64 decoder takes
 // the base64url alphabet too.
 const BASE64_RUN_RE = /[A-Za-z0-9+/_-]{16,}={0,2}/g
-// A run that does not read whole is read again after each of its first four
-// - or _ within 32 characters ("attachment-", "msg-id-", "123456789-").
+// A run that does not read whole is read again after each of its first eight
+// - or _ within 48 characters ("attachment-", "msg-id-", "123456789-").
 function afterPrefix(run: string): string | null {
   let tries = 0
-  for (let i = 0; i < Math.min(32, run.length) && tries < 4; i++) {
+  for (let i = 0; i < Math.min(48, run.length) && tries < 8; i++) {
     if (run[i] !== '-' && run[i] !== '_') continue
     tries++
     if (run.length - i - 1 < 16) break

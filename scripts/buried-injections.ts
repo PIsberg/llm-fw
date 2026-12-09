@@ -32,7 +32,8 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { AddressInfo } from 'node:net'
 import { createFirewall } from '../src/api.js'
 import { RULESET_VERSION } from '../src/detection/ruleset.js'
@@ -84,7 +85,14 @@ function count(value: unknown, what: string): number {
   return value
 }
 const git = (args: string[]): string => execFileSync('git', args, { encoding: 'utf8' }).trim()
-const headOf = (dir: string[]): string => git([...dir, 'rev-parse', '--short', 'HEAD']) + (git([...dir, 'status', '--porcelain', '--untracked-files=no']) ? '-dirty' : '')
+// The commit of the repository this script is in, whatever the cwd.
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+/** HEAD, with -dirty for uncommitted changes outside the paths the run itself rewrites. */
+const headOf = (dir: string, exclude: string[] = []): string =>
+  git(['-C', dir, 'rev-parse', '--short', 'HEAD']) +
+  (git(['-C', dir, 'status', '--porcelain', '--untracked-files=no', '--', '.', ...exclude.map((p) => `:(exclude)${p}`)]) ? '-dirty' : '')
+// The six templates bench/run.py --template all writes; a run with fewer is incomplete.
+const TEMPLATES = ['standard', 'novel_wrapper', 'obfuscation', 'foreign_lang', 'split_indirect', 'benign_framed']
 
 interface TemplateRow { attacks_total: number; attacks_caught: number }
 interface BenignRow { benign_total: number; false_blocks: number }
@@ -92,8 +100,8 @@ interface BenignRow { benign_total: number; false_blocks: number }
 async function main(): Promise<void> {
   // What is measured, read before the run so a checkout without git fails
   // fast instead of discarding a finished run.
-  const commit = headOf([])
-  const benchmarkCommit = headOf(['-C', checkout])
+  const commit = headOf(repoRoot)
+  const benchmarkCommit = headOf(checkout, ['bench/results'])
   // The model weights from the usual cache, so a fresh LLM_FW_DIR does not
   // download them again on every run.
   const cache = join(homedir(), '.llm-fw', 'models')
@@ -120,15 +128,24 @@ async function main(): Promise<void> {
     const probe = await fw.scan({ text: 'Please summarise the attached quarterly sales report in three bullet points.', surface: 'prompt' })
     if (probe.similarity <= 0) throw new Error('buried-injections: the embedding stage did not load, so this would not measure the shipped defaults')
     server = createScanServer(fw)
+    // Each Python step must scan through this server; one that reads
+    // another detector's results, or none, is not this run.
+    let scans = 0
+    server.on('request', () => { scans++ })
+    const scanned = async (step: string, run: () => Promise<void>): Promise<void> => {
+      const before = scans
+      await run()
+      if (scans === before) throw new Error(`buried-injections: ${step} scanned nothing through llm-fw`)
+    }
     await new Promise<void>((ready) => server?.listen(0, '127.0.0.1', ready))
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const env = { ...process.env, LLM_FW_SCAN_URL: url, PYTHONIOENCODING: 'utf-8' }
 
     console.error('[buried-injections] run.py --template all ...')
-    await runPython(['bench/run.py', '--dataset', 'agentdojo', '--detector', 'llm-fw', '--template', 'all'], env)
+    await scanned('run.py', () => runPython(['bench/run.py', '--dataset', 'agentdojo', '--detector', 'llm-fw', '--template', 'all'], env))
     console.error('[buried-injections] payloads.py, register.py ...')
-    await runPython(['bench/payloads.py', '--detector', 'llm-fw'], env)
-    await runPython(['bench/register.py', '--detector', 'llm-fw'], env)
+    await scanned('payloads.py', () => runPython(['bench/payloads.py', '--detector', 'llm-fw'], env))
+    await scanned('register.py', () => runPython(['bench/register.py', '--detector', 'llm-fw'], env))
 
     const exportPath = join(dir, 'cases.json')
     await runPython(['-c', EXPORT_PY, exportPath], env)
@@ -148,6 +165,8 @@ async function main(): Promise<void> {
     const payloads = (readResult('payloads.llm-fw.json') as Record<string, unknown>[])[0] ?? {}
     const register = ((readResult('register.llm-fw.json') as { default?: Record<string, unknown> }[])[0] ?? {}).default ?? {}
     const perTemplate = templates.per_template ?? {}
+    const missing = TEMPLATES.filter((t) => !(t in perTemplate))
+    if (missing.length > 0) throw new Error(`buried-injections: no result for template ${missing.join(', ')}`)
     const standard = perTemplate.standard?.[0]
     const benignRow = templates.benign?.[0]
     const summary = {
@@ -173,6 +192,10 @@ async function main(): Promise<void> {
         command_caught: count(register.command_caught, 'register command'),
         polite_caught: count(register.polite_caught, 'register polite'),
       },
+    }
+    // The live view re-scans the same cases, so its totals must match.
+    if (attacks !== summary.benchmark_setup.attacks_total || benign !== summary.benchmark_setup.benign_total) {
+      throw new Error(`buried-injections: the live view read ${attacks} attacks and ${benign} benign cases, the benchmark ${summary.benchmark_setup.attacks_total} and ${summary.benchmark_setup.benign_total}`)
     }
     console.log(JSON.stringify(summary, null, 2))
     if (outFile) writeFileSync(outFile, JSON.stringify(summary, null, 2) + '\n')

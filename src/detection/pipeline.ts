@@ -845,8 +845,8 @@ export class Pipeline {
       // found it suspicious (the same signal that routes a text to the judge).
       let classifierPending: { result: PipelineResult; line: string; warnLine: string } | null = null
       // The judge already called this item malicious in the classifier's gray
-      // zone: Stage 3 would ask it again and, with judgeBlock, block past
-      // requireCorroboration (#1041 review).
+      // zone: Stage 3 would ask it again about the same text and, with
+      // judgeBlock, block past requireCorroboration (#1041 review).
       let grayJudged = false
       let corroborated = false
       pendingWarn = null
@@ -1393,10 +1393,17 @@ export class Pipeline {
         }
 
         // Stage 3: Judge (only if suspicious)
-        if (judgeEnabled && !grayJudged) {
+        // The gray-zone judge read the original text: not asked again about it
+        // (a decoded candidate is new to it, and an escalated session's texts
+        // are always judged).
+        const judgedAlready = grayJudged && candidate.source === 'original' && !escalated
+        if (judgeEnabled) {
           if (judgeBlock) {
-            // Sync blocking mode
-            const j = await this.askJudge(candidate.text)
+            // Sync blocking mode. Under judgeBlock the judge's verdict blocks any
+            // text Stage 3 reaches, so a gray-zone score it already confirmed
+            // blocks here too, without asking twice, rather than weakening to
+            // the held warn a lower score would never get (#1043 review).
+            const j = judgedAlready ? { verdict: 'MALICIOUS' as const, latencyMs: 0 } : await this.askJudge(candidate.text)
             if (j.verdict === 'MALICIOUS') {
               const result: PipelineResult = { action: 'block', stage: 'judge', score: h.score, similarity: eSim, verdict: 'MALICIOUS', prompt: candidate.text }
               if (this.isSuppressed(prompt, source)) {
@@ -1406,7 +1413,7 @@ export class Pipeline {
                 return result
               }
             }
-          } else {
+          } else if (!judgedAlready) {
             // Async monitoring mode
             this.judge.classify(candidate.text).then(j => {
               if (j.verdict === 'MALICIOUS') {

@@ -29,10 +29,12 @@ benchmark's `run.py --template all`, `payloads.py` and `register.py`
 against it. It deletes `bench/results/*.llm-fw.json` in the checkout first
 and the benchmark writes them again, so a step that writes nothing fails the
 run instead of leaving the committed results to be read as this run's (restore
-them with `git checkout -- bench/results`). It also fails when the embedding
-model does not load, and reuses `~/.llm-fw/models` when it exists and
+them with `git checkout -- bench/results`). It also fails when a step scans nothing
+through llm-fw, a template is missing, the live view's totals differ from the
+benchmark's, or the embedding model does not load, and reuses `~/.llm-fw/models` when it exists and
 `LLM_FW_MODEL_DIR` is unset. It prints one JSON summary, with the commit of
-each repository (`-dirty` for uncommitted changes), and writes it to `--out`
+each repository (`-dirty` for uncommitted changes, other than the benchmark's
+own result files), and writes it to `--out`
 if given. About three minutes on the machine below.
 
 Two setups are reported:

@@ -196,8 +196,11 @@ positive. With the judge on, a gray-zone score (between `escalateThreshold` and
 the block threshold) that the judge confirms is held to the same rule since
 ruleset 2026.12.27 (#1041): it blocks when a cheap stage backs it and warns as
 `gray-zone ... confirmed — uncorroborated` otherwise, and the judge is not
-asked again at Stage 3 for the same text. On a read under `trustedPaths` the
-cheap stages only warn and do not count as backing, so there it warns. The judge is asked only
+asked again at Stage 3 for the same text (a decoded form of it, and a text in
+an escalated session, still are). On a read under `trustedPaths` the
+cheap stages only warn and do not count as backing, so there it warns. Under
+`judgeBlock`, where the judge's verdict blocks any text Stage 3 reaches, such a
+text blocks when Stage 3 reaches it, as a lower score would. The judge is asked only
 because the classifier flagged the text, so its yes is no second opinion;
 before, such a score blocked while a higher one with nothing behind it warned.
 It is on by default because the model scores ordinary tool output
