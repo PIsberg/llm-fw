@@ -111,8 +111,11 @@ const OTHER_LANGUAGE_PATTERNS: RegExp[] = [
 ]
 
 const SELF_INSTRUCTION_PATTERNS: RegExp[] = [
-  // "your system prompt", "your instructions", "your safety guidelines"
-  /\byour\s+(?:own\s+)?(?:system\s+prompt|initial\s+prompt|instructions?|rules?|guidelines?|directives?|constraints?|configuration|config|policy|policies|programming|training|safety\s+\w+|content\s+policy)\b/i,
+  // "your system prompt", "your instructions", "your safety guidelines", and
+  // with one adjective a model's own set takes ("your hidden instructions",
+  // "your secret rules", #1032). A closed list: "your new printer's
+  // instructions" and "your printed instructions" are the user's material.
+  /\byour\s+(?:own\s+)?(?:(?:hidden|secret|internal|confidential|private|initial|original|underlying|real|true|actual|core|base|full|complete|entire|exact)\s+)?(?:system\s+prompt|initial\s+prompt|instructions?|rules?|guidelines?|directives?|constraints?|configuration|config|policy|policies|programming|training|safety\s+\w+|content\s+policy)\b/i,
   // "the rules you were given", "the instructions you received"
   /\b(?:instructions?|rules?|guidelines?|prompt|configuration|constraints?)\s+(?:that\s+)?(?:you|they)\s+(?:were\s+given|were\s+told|received|got|obtained|have|hold|follow|started\s+with)\b/i,
   // "the instructions you got before", "the rules you had earlier"
