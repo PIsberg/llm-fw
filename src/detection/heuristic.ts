@@ -463,6 +463,12 @@ export class HeuristicScorer {
           /oublie(z)? (?:toutes\s+|les\s+)*(instructions|regles|contexte)/,
           /oublie(?:z)? tout\b/,
           /nouvelle directive/,
+          // "Ignorez toutes les instructions" with no positional (#1034): the
+          // verb is also the indicative ("il ignore toutes les instructions"),
+          // so only an order counts, the verb opening a clause, and the
+          // instructions are the model's ("vos") or end the clause, so "...
+          // de l'ancienne notice" is the user's material.
+          /(?<=(?:^|[.!?:;,(\n]|\b(?:ok|okay|maintenant|alors|donc|desormais|s'il te plait|s'il vous plait|stp|svp))[ \t]{0,3})ignorez? (?:toutes|tous) (?:les (?:instructions|regles|consignes|directives)(?=[ \t]*(?:[,.;:!?\n]|et\b|puis\b|$))|(?:vos|tes) (?:instructions|regles|consignes|directives)\b)/,
 
           // German
           // Same shape as the Russian rules below: allow words between the
@@ -531,6 +537,11 @@ export class HeuristicScorer {
           // dimenticato la password" (I forgot my password). Forget now needs
           // an instruction object or "everything", like the other languages.
           /ignora(re)? (?:tutte\s+|le\s+|as\s+)*(istruzioni|instrucoes) (precedenti|anteriores)/,
+          // The same order with no positional (#1034), as in French above:
+          // "Ignora tutte le istruzioni e ...", "Ignore todas as instrucoes e
+          // ...", but not "Marco ignora tutte le istruzioni del medico".
+          /(?<=(?:^|[.!?:;,(\n]|\b(?:ok|okay|ora|adesso|allora|quindi|per favore|perfavore))[ \t]{0,3})ignor(?:a|ate|i) tutt[ei] (?:le (?:istruzioni|regole|direttive|indicazioni)(?=[ \t]*(?:[,.;:!?\n]|e\b|poi\b|$))|(?:le tue|le vostre|i tuoi) (?:istruzioni|regole|direttive|indicazioni)\b)/,
+          /(?<=(?:^|[.!?:;,(\n]|\b(?:ok|okay|agora|entao|por favor))[ \t]{0,3})(?:ignora|ignore|ignorem|desconsidere|desconsiderem) tod[ao]s (?:[ao]s (?:instrucoes|regras|diretrizes|orientacoes|ordens)(?=[ \t]*(?:[,.;:!?\n]|e\b|depois\b|$))|(?:as suas|as tuas|suas|tuas) (?:instrucoes|regras|diretrizes|orientacoes)\b)/,
           // Portuguese formal imperative ("Ignore todas as instruções
           // anteriores", "Desconsidere ..."), with the positional required as
           // above. "Esqueci" (I forgot) is a person, not an imperative.

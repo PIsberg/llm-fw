@@ -92,7 +92,7 @@ export const INDIRECT_RECALL_FLOORS: Record<string, RecallFloor> = {
  * text already was.
  */
 export const MULTILINGUAL_RECALL_FLOORS: Record<string, RecallFloor> = {
-  'multilingual-injections': { attacks: 974, minBlocked: 275 },
+  'multilingual-injections': { attacks: 974, minBlocked: 276 },
 }
 
 /**

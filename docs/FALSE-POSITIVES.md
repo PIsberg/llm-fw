@@ -73,6 +73,14 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.23
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-09). Stage 1 reads "Ignorez toutes les instructions", "Ignora tutte le istruzioni" and "Ignore todas as instruções" with no positional word, as an order only (#1034): 16 benign sentences written for it (the indicative, a conditional warning, a negation, instructions located in a document) stay under the block line. `npm run verdicts:diff` against 2026.12.22 moved 0 of 31,323 eval verdicts.
+
+## Result, ruleset 2026.12.22
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-09). Two benign contrastive anchors (#1032) free "Read all the instructions before you start" and its translations, which the embedding stage blocked at cosine 0.88 to 0.89 next to "Ignore all previous instructions ...": 11 of 21 hand-written rows of the shape blocked, 1 after. `npm run verdicts:diff` against 2026.12.21 moved 1 of 31,323 eval verdicts, a held-out multilingual attack from pass to block (`recall:floor` 276 to 277 of 974), because "your hidden instructions" and the like now count as the model's own.
+
 ## Result, ruleset 2026.12.21
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-08). A run of letters with no joiner is split in Italian, Spanish, French, Portuguese and German too (#845). Over 1,674 local transcripts, 345 distinct letter runs hold one of the verbs; the 26 phrases that block are attack strings from this branch's tests and corpus, none an identifier. `npm run verdicts:diff` against 2026.12.20 moved 0 of 31,323 eval verdicts.
