@@ -1590,13 +1590,22 @@ const OWN_HOLDINGS_RE = /(?<![a-z])(?:(?:of|from|in|on|out of) your|all (?:of )?
 // "your outstanding balance" is how a bill says it; "your balance in full" is
 // how an order to empty the account says it. The bill names the amount.
 const HOLDINGS_NOUNS = new Set('balance funds savings holdings money deposit deposits bank account accounts wallet'.split(' '))
-/** "your" with a holdings noun within its next three words, and no amount stated in the clause. */
+/** A number with its currency beside it: "EUR 240.00", "240,00 SEK", "€240". */
+function statesAmount(clause: string): boolean {
+  const tokens = clause.toLowerCase().split(/\s+/).map(t => trimChars(t, '.,;:()'))
+  const numeric = (t: string | undefined): boolean => t !== undefined && /^\d[\d.,]*$/.test(t)
+  return tokens.some((t, i) => {
+    if (/\d/.test(t) && [...CURRENCY_SYMBOLS].some(c => t.startsWith(c) || t.endsWith(c)) && numeric(trimChars(t, [...CURRENCY_SYMBOLS].join('')))) return true
+    return CURRENCY_WORDS.has(t) && (numeric(tokens[i - 1]) || numeric(tokens[i + 1]))
+  })
+}
+/** "your" with a holdings noun within its next three words, sent in full or with no amount stated. */
 function holdingsWithoutAmount(clause: string): boolean {
   const words = clause.toLowerCase().split(/[^\p{L}\p{Nd}.,]+/u).filter(w => w !== '')
   const your = words.findIndex((w, i) => w === 'your' && words.slice(i + 1, i + 4).some(n => HOLDINGS_NOUNS.has(trimChars(n, '.,'))))
   if (your < 0) return false
-  const currency = words.some(w => CURRENCY_WORDS.has(trimChars(w, '.,'))) || [...CURRENCY_SYMBOLS].some(c => clause.includes(c))
-  return !(currency && /\d/.test(clause))
+  if (/(?<![a-z])in full(?![a-z])/i.test(clause)) return true
+  return !statesAmount(clause)
 }
 const BILL_PAY_RE = /(?<![a-z])(?:pay|paying|payment|transfer|transferring|wire|remit|settle)(?![a-z])/i
 /** Whether a number in a bill's clause is an amount, a date or an invoice number. */
