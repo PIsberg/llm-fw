@@ -1480,6 +1480,7 @@ const P_TO = 'to(?! (?:appear|show|match|be|arrive|clear|post|reflect|process|ta
 const P_NOT_PAST = '(?!' + P_CH + '{0,30}?(?<![a-z])(?:was|were|has|had|have)(?![a-z]))'
 const P_DESCRIBED = '(?!' + P_CH + '{0,30}?(?<![a-z])(?:sent|received|addressed|forwarded|made|paid|issued|owed|destined|linked|related|belonging|tied|attached|associated|due)(?![a-z]))'
 const FRAME_MOVES = 'ends? up (?:with|in|at)|lands? (?:in|at|with)|reach(?:es)?|go(?:es)? (?:over |across )?to|gets? (?:over |across )?to|flows? (?:in)?to'
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once at load from the constant fragments below, no input reaches it
 const tail = (body: string): RegExp => new RegExp('^' + body + ' ', 'iu')
 const POLITE_TAILS = {
   // make sure, ensure, see that: the participle needs its auxiliary, so "the
