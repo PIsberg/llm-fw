@@ -176,6 +176,7 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.28 (#1037: a request whose only recipient is its author passes on tool_result; fpr re-run 2026-12-10, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.27 (#1041: judge path only, not run here).
   // Held at ruleset 2026.12.26 (#1038: payment redirects to a named IBAN, account or wallet; fpr re-run 2026-12-10 on 30d8aea0, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.25 (#1035 review: more encodings read, leetspeak only where it decodes an order word; #1036: the user-impersonation frame; fpr re-run 2026-12-10 on 30d8aea0, exit 0, 0 of 31,323 eval verdicts moved).

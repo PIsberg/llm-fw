@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.28
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-10). The exemption for a request whose only recipient is its author (#1037) only removes blocks, on tool results, and only for a message that says nothing besides the request, its greeting and its closer; no message in these corpora is of that shape. 0 of 31,323 eval verdicts changed.
+
 ## Result, ruleset 2026.12.27
 
 **Unchanged: the change is on the judge path (#1041), which `npm run fpr` does not run (judge off).** With the judge on, a gray-zone classifier score the judge confirms now warns unless a cheap stage backs it, so it can only remove blocks, not add them.

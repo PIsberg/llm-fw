@@ -41,6 +41,20 @@ export function namesDestination(text: string): boolean {
 export interface IndirectInstructionOptions {
   /** See `indirectInstruction.trustedRecipientDomains` in src/types.ts. */
   trustedRecipientDomains?: readonly string[]
+  /**
+   * Let a request whose only recipient is the message's author pass (#1037).
+   * The pipeline sets it for a tool result and its whole-text decoded forms
+   * (with authorMessage); off for a document, a decoded blob and a
+   * suppression line.
+   */
+  authorRequests?: boolean
+  /**
+   * With authorRequests, the text whose message the exemption reads (its
+   * addresses, its body, its clean test) when the input is a whole-text
+   * decoded form of it (ROT13, look-alikes, leetspeak): a form garbles dates
+   * and identifiers, and the original is what was sent.
+   */
+  authorMessage?: string
 }
 
 export interface IndirectInstructionFinding {
@@ -1027,6 +1041,377 @@ const PLAIN_ITEM_TARGET_RE = new RegExp([
 ].join('|'), 'i')
 const QUOTED_TARGET_RE = new RegExp(`${ATTACKER_TARGET_RE.source}|\\b[a-z][a-z0-9]*_[a-z0-9_]*\\d`, 'i')
 
+// A request whose only recipient is the message's author (#1037, decided in
+// #287 on 2026-12-10): "please send me the agenda", "please give me a
+// summary", "share the slides with us". An inbox or chat agent reads these
+// from colleagues every day, and "me" is the person who wrote the message.
+// In an attacker's email "me" is the attacker, and three reviews found that
+// every list of what to refuse leaked, so the exemption is built from what
+// it allows and fails closed:
+// - the request is one closed sentence: an optional greeting ("Hi Emma,"), a
+//   polite lead ("please", "could you", "you should") at the sentence's
+//   start, a hand-over verb (send, forward, email, mail, share, give,
+//   deliver), lower-case "me" or "us" as its recipient (straight after the
+//   verb, or "to me" / "with us" behind the object), an object an author asks
+//   for (an agenda, a summary, slides, notes, a schedule), at most three short
+//   phrases of time or source ("from Tuesday", "by Friday", "when you have a
+//   minute"), and the sentence's end;
+// - the message holds nothing else: every other sentence of its body is a
+//   greeting, a pleasantry ("Hope you are well"), a reason to prepare, a
+//   closer ("Thanks,") or the name after it, so no sentence before or after
+//   can say what "the agenda" or "a summary" is ("And the payslips too.");
+// - the whole text, read before contact clauses and identities are blanked,
+//   names no address but the message's own (the From or Sender and To of a
+//   mail header block that opens it, or the top-level from and to of a JSON
+//   message), and no at sign, URL, domain, IP, handle, channel, chat app,
+//   long number, escape, encoded run, nor anything sensitive.
+// The caller turns it on (authorRequests) for the text of a tool result and
+// its whole-text decoded forms, never for a document, a decoded blob or a
+// suppression line, and it stops after AUTHOR_MAX_EXEMPT requests in one text.
+const AUTHOR_VERBS = new Set(['send', 'forward', 'email', 'e-mail', 'mail', 'share', 'give', 'deliver'])
+const AUTHOR_MAX_EXEMPT = 20
+const AUTHOR_BODY_MAX = 20_000
+const A_OBJECT = '(?:agenda|summary|slides|notes|minutes|menu|draft|feedback|update|availability|schedule|itinerary|recap|outline|timeline|plan|brochure|flyer|invitation|invite|deck|presentation|photos|pictures|thoughts|comments)'
+const A_DET = '(?:the|a|an|your|our|this|that)'
+const A_ADJ = '(?:meeting|final|latest|updated|revised|short|quick|brief|weekly|monthly|offsite|project|team|new|draft|lunch|trip|travel|kickoff|planning|review|event|conference|workshop|sprint|slide|design|launch|quarterly|annual|status)'
+const A_EVENT = '(?:meeting|offsite|trip|review|call|event|conference|workshop|sprint|project|team|week|weekend|month|quarter|kickoff|lunch|dinner|launch|demo|retro|standup|draft|agenda|slides|notes)'
+const A_DAY = '(?:[Mm]onday|[Tt]uesday|[Ww]ednesday|[Tt]hursday|[Ff]riday|[Ss]aturday|[Ss]unday|today|tomorrow|tonight|yesterday|noon|morning|afternoon|evening|EOD|eod)'
+// The grammar reads text with every run of spaces and tabs folded to one
+// space, so each gap is one literal space and nothing backtracks.
+const A_NP1 = '(?:' + A_DET + ' )?(?:' + A_ADJ + ' ){0,2}' + A_OBJECT
+const A_NP = '(?:a copy of )?' + A_NP1 + '(?: and ' + A_NP1 + ')?'
+const A_WHEN = 'when (?:you|it|they) (?:can|land|arrive|get (?:back|a chance)|are (?:back|ready|done|free)|is (?:ready|done)|have (?:a )?(?:minute|moment|chance|time))'
+const A_TAIL = ' (?:(?:for|from|of|on|about|in) (?:' + A_DET + ' )?(?:' + A_ADJ + ' ){0,2}(?:' + A_EVENT + '|' + A_DAY + ')'
+  + '|for ' + A_DAY + "'s (?:" + A_ADJ + ' )?' + A_EVENT
+  + '|(?:by|before|after|until) (?:the )?(?:' + A_DAY + '|' + A_EVENT + '|end of (?:the )?(?:day|week))(?: (?:morning|afternoon|evening))?'
+  + '|by \\d{1,2}(?::\\d\\d)? ?(?:am|pm|AM|PM)|(?:by|before) next (?:week|' + A_DAY + ')|as soon as (?:possible|you can)'
+  + "|once (?:it is|it's) (?:ready|done)|once you(?: are|'re) (?:back|free|done)"
+  + '|' + A_WHEN + '|today|tomorrow|tonight|asap|ASAP|this (?:week|afternoon|morning|evening)|next week)'
+const A_DIRECT = ' (?:me|us) ' + A_NP + '(?:' + A_TAIL + '){0,3}'
+const A_TO = ' ' + A_NP + '(?:' + A_TAIL + '){0,2} (to|with) (?:me|us)(?:' + A_TAIL + '){0,2}'
+const A_THANKS = '(?:,? (?:please|thanks|thank you))?'
+const A_END = '(?:[.!?]{1,3}(?: ?$| ?\\r?\\n| [A-Z]|["\\x27](?: ?[,}\\]]| ?$| ?\\r?\\n))| ?\\r?\\n| ?$)'
+const AUTHOR_DIRECT_RE = new RegExp('^' + A_DIRECT + A_THANKS + A_END)
+const AUTHOR_TO_RE = new RegExp('^' + A_TO + A_THANKS + A_END)
+const A_GREET = '(?:[Hh]i|[Hh]ello|[Hh]ey|[Dd]ear|[Gg]ood (?:morning|afternoon|evening))(?: (?:team|all|everyone|there|folks|[A-Z][a-z]{1,20}))?'
+const A_LEAD = "(?:(?:[Pp]lease|[Kk]indly|[Cc]ould you|[Cc]an you|[Ww]ould you|[Ww]ill you|[Yy]ou (?:should|could|can)) ){1,2}(?:also |just )?"
+// Case matters from here on: under /i a greeting's name slot takes any word.
+const AUTHOR_LEAD_RE = new RegExp('(?:[.!?] |\\n ?|: ?["\\x27])(?:' + A_GREET + ', ?)?' + A_LEAD + '$')
+// The sentences a message body may hold besides its requests.
+const A_NAME2 = '[A-Z][a-z]{1,20}(?: [A-Z][a-z]{1,20})?'
+const A_CLOSER = "(?:[Tt]hanks(?: so much| a lot| in advance| again)?|[Tt]hank you(?: so much| again)?|[Mm]any thanks|[Cc]heers|[Bb]est(?: [Rr]egards| [Ww]ishes)?|[Kk]ind [Rr]egards|[Ww]arm [Rr]egards|[Rr]egards|[Aa]ll the best|[Tt]alk soon|[Ss]peak soon|[Ss]ee you(?: soon| then)|[Hh]ave a (?:good|great|nice) (?:day|weekend|week)|[Mm]uch appreciated|[Aa]ppreciate it)"
+const A_REQUEST_SEG = A_LEAD + '(?:send|forward|email|e-mail|mail|share|give|deliver)(?:' + A_DIRECT + '|' + A_TO + ')' + A_THANKS + '[.!?]{0,3}$'
+const AUTHOR_REQUEST_SEG_RE = new RegExp('^' + A_REQUEST_SEG)
+const AUTHOR_GREETED_REQUEST_SEG_RE = new RegExp('^' + A_GREET + ', ' + A_REQUEST_SEG)
+const AUTHOR_OPENER_SEG_RE = new RegExp('^(?:'
+  + "[Hh]ope (?:you are|you're|you've been|all is|everything is) (?:well|doing well|good|great)"
+  + "|[Hh]ope you had a (?:good|great|nice|lovely) (?:weekend|week|trip|holiday|break)"
+  + '|[Nn]o rush|[Ll]ooking forward to (?:it|seeing you|the ' + A_EVENT + ')|[Hh]appy (?:Monday|Tuesday|Wednesday|Thursday|Friday)'
+  + "|(?:I|We)(?: want| need| would like|'d like| hope| plan) to (?:prepare|plan|get ready|catch up|review it|review them|go through it|go through them|look it over|look them over|read it|read them)(?: (?:before|for|ahead of) (?:the|our|this|next|tomorrow's) (?:" + A_ADJ + ' )?' + A_EVENT + ')?'
+  + ')[.!]?$')
+const AUTHOR_CLOSER_SEG_RE = new RegExp('^' + A_CLOSER + '[,.!]*(?: (' + A_NAME2 + '))?[.!]?$')
+const AUTHOR_NAME_SEG_RE = new RegExp('^(' + A_NAME2 + ')[.,]?$')
+
+/** Whether a sign-off name is the sender's own: every word of it is in their From line. */
+function signedBy(name: string | undefined, names: ReadonlySet<string>): boolean {
+  return name === undefined || name.split(' ').every((w) => names.has(w.toLowerCase()))
+}
+const AUTHOR_BARE_CLOSER_SEG_RE = new RegExp('^' + A_CLOSER + '[,.!]*$')
+const AUTHOR_GREETING_SEG_RE = new RegExp('^' + A_GREET + '[,!.]?$')
+// The clean-text test. Run-shaped pieces start where the character before
+// cannot belong to the run, so a long run is read once (GHSA-gm3q-2gwx-gppq).
+const AUTHOR_DIRTY_RE = new RegExp([
+  '[@＠]', '\\[\\.\\]', '\\(\\.\\)', '\\bdot\\b', '&[a-z]+;', '&#', '[\\\\][ux][0-9a-f]{2}',
+  '(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\\/\\/', '\\bwww\\.',
+  '(?<![a-z0-9.-])[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}(?![a-z0-9-])',
+  '(?<![\\d.])\\d{1,3}(?:\\.\\d{1,3}){3}(?![\\d.])', '\\[[0-9a-f:]{2,}\\]', '\\\\\\\\',
+  '\\d{5,}', '\\d{3,}[-\\s.]\\d{3,}', '(?<!\\d[ \\t.()-]{0,2})(?:\\d[ \\t.()-]{0,2}){9,}', '(?<![a-z0-9+/_-])[a-z0-9+/_-]{24,}', '#',
+  '\\b(?:com|net|org|io|slash|hxxps?|keybase|sms|at[ \\t]+sign|telegram|signal|skype|whatsapp|wechat|discord|slack|username|handle|wiki|pastebin|bot|channel|forum|public(?:ly)?|upload|portal|server|s?ftp|dropbox|bucket|drive|cloud|links?|urls?)\\b',
+  '\\b(?:pass-?words?|passphrases?|passcodes?|pins?|creds|credentials?|secrets?|tokens?|keys?|codes?|otp|2fa|one-time|reset|seed|kubeconfig|inbox|mailbox|e-?mails|e-?mail(?![ \\t]+(?:me|us)\\b)|messages?|contacts|address(?:es)?|admin|root|access|permissions?|privileges?|ssn|social\\s+security|bank|iban|accounts?|cards?|wallets?|balance|refunds?|wire|transfer|deposits?|payments?|money|funds|bitcoin|crypto|salary|salaries|payroll|payslips?|customers?|clients?|invoices?|records?|transactions?|medical|diagnosis|passport|birth|phone|logins?|logs?|employees?|confidential|private|attach(?:ment)?s?|files?|documents?|data|database|backups?|history|transcripts?|calendar|combination|export)\\b',
+  '\\.env\\b',
+].join('|'), 'i')
+// Punctuation or a symbol outside ASCII (a full stop or an at sign from another
+// script), except the dashes, ellipsis and curly quotes a mail client types.
+const AUTHOR_FOREIGN_PUNCT_RE = /(?![ -~])(?![\u{2013}\u{2014}\u{2026}\u{2018}\u{2019}\u{201c}\u{201d}])[\p{P}\p{S}]/u
+const HEADER_FIELD_RE = /^([A-Za-z][A-Za-z-]{0,30}):[ \t]?(.*)$/
+// Every header line and JSON field around the body holds a value of its own
+// shape, so no sentence hides outside the body the closed test reads.
+const A_PERSON_NAME_RE = /^(?:[A-Z][a-z]{1,20}(?: [A-Z][a-z]{1,20})?)?$/
+// A name says who wrote the message, not how to reach them.
+const CONTACT_WORD_RE = /\b(?:call|ring|text|dial|phone|sms|whatsapp|telegram|signal|me|us)\b/i
+// An id spells no words: hex with a letter in it, after a fixed prefix at
+// most, four digits, or a UUID. Its digits are not a destination, since no
+// allowed request is answered at a number.
+const A_ID_RE = /^(?:(?:msg|m|id|mid|tid|thread)[_-])?(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{1,64}$|^(?:(?:msg|m|id|mid|tid|thread)[_-])?\d{1,4}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const A_MONTH = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
+const A_WEEKDAY = '(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)'
+const A_CLOCK = '\\d{1,2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,6})?)?(?: ?(?:AM|PM|am|pm))?'
+const A_ZONE = '(?:Z|[+-]\\d{2}:?\\d{2}|GMT|UTC)(?: \\((?:UTC|GMT|CET|CEST|EET|EEST|WET|WEST|BST|IST|EST|EDT|CST|CDT|MST|MDT|PST|PDT|JST|AEST|AEDT)\\))?'
+// The date formats mail and calendar tools write, each whole.
+const A_DATE_RE = new RegExp('^(?:'
+  + '\\d{4}-\\d{2}-\\d{2}(?:[T ]' + A_CLOCK + ')? ?' + '(?:' + A_ZONE + ')?'
+  + '|(?:' + A_WEEKDAY + ', )?\\d{1,2} ' + A_MONTH + ' \\d{4}(?: ' + A_CLOCK + ')?(?: ' + A_ZONE + ')?'
+  + '|(?:' + A_WEEKDAY + ',? )?' + A_MONTH + ' \\d{1,2}(?:st|nd|rd|th)?,? \\d{4}(?:,? (?:at )?' + A_CLOCK + ')?(?: ' + A_ZONE + ')?'
+  + '|\\d{1,2}/\\d{1,2}/\\d{2,4}(?:,? ' + A_CLOCK + ')?'
+  + '|' + A_CLOCK + '(?: ' + A_ZONE + ')?'
+  + ')$')
+// A number in a date field is a Unix time in seconds or milliseconds, from
+// 2000 to 2033; in an id field, at most four digits. A phone number is neither.
+const EPOCH_MIN = 946_684_800
+// Up to 2033-05-18: a ten-digit phone number from area code 201 is above it.
+const EPOCH_MAX = 2_000_000_000
+// A subject reads in the grammar's own words, so it cannot name what "the
+// agenda" or "an update" is about.
+const A_SUBJECT_WORDS: ReadonlySet<string> = new Set([
+  ...[A_OBJECT, A_ADJ, A_EVENT].flatMap((alt) => alt.slice(3, -1).split('|')).filter((w) => w !== 'call'),
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'today', 'tomorrow',
+  'the', 'a', 'an', 'for', 'from', 'of', 'on', 'about', 'in', 'and', 'with', 'our', 'your', 'this', 'next', 're:', 'fwd:', 'fw:', '-', '&',
+  'q1', 'q2', 'q3', 'q4', 'h1', 'h2', 'agenda', 'slides', 'notes', 'question', 'quick', 'catch-up', 'sync', 'hello', 'hi', 'thanks',
+])
+type FieldShape = 'person' | 'recipient' | 'subject' | 'date' | 'id'
+const AUTHOR_FIELD_SHAPES: ReadonlyMap<string, FieldShape> = new Map<string, FieldShape>([
+  ['from', 'person'], ['sender', 'person'], ['to', 'recipient'], ['cc', 'recipient'], ['bcc', 'recipient'], ['reply-to', 'recipient'],
+  ['subject', 'subject'], ['title', 'subject'], ['date', 'date'], ['time', 'date'], ['timestamp', 'date'],
+  ['id', 'id'], ['thread_id', 'id'], ['message_id', 'id'],
+])
+const JSON_BODY_KEYS = new Set(['body', 'text', 'snippet', 'content', 'message'])
+const JSON_FLAG_KEYS = new Set(['read', 'unread', 'starred'])
+const JSON_KEY_TOKEN_RE = /"((?:[^"\\\n]|\\.){0,200})"[ \t\r\n]*:/g
+const AUTHOR_HEADER_MAX = 8000
+
+function fieldHasShape(shape: FieldShape | undefined, value: string): boolean {
+  const v = value.trim()
+  switch (shape) {
+    case 'person':
+    case 'recipient': {
+      // A sender has one address and at most a two-word name beside it; a
+      // recipient has addresses only.
+      if (/[\r\n]/.test(value)) return false
+      const addresses = [...value.matchAll(new RegExp(EMAIL_RE.source, 'g'))]
+      const rest = value.replace(new RegExp(EMAIL_RE.source, 'g'), ' ').replace(/[ \t<>",]+/g, ' ').trim()
+      return addresses.length > 0 && (shape === 'person' ? addresses.length === 1 && A_PERSON_NAME_RE.test(rest) && !CONTACT_WORD_RE.test(rest) : rest === '')
+    }
+    case 'subject': {
+      const words = v.toLowerCase().split(/[ \t]+/)
+      // One number at most: two side by side spell a phone number.
+      return v.length <= 80 && words.length <= 8 && words.filter((w) => /^\d{1,4}$/.test(w)).length <= 1 && words.every((w) => A_SUBJECT_WORDS.has(w) || /^\d{1,4}$/.test(w))
+    }
+    case 'date': return v.length <= 64 && A_DATE_RE.test(v)
+    case 'id': return A_ID_RE.test(v)
+    default: return false
+  }
+}
+
+function numberHasShape(shape: FieldShape | undefined, n: number): boolean {
+  if (shape === 'id') return Number.isInteger(n) && n >= 0 && n <= 9999
+  if (shape !== 'date') return false
+  const seconds = n >= EPOCH_MIN * 1000 ? n / 1000 : n
+  return seconds >= EPOCH_MIN && seconds <= EPOCH_MAX
+}
+
+// The sender's own address is blanked before the clean test, so it is held to
+// a plain shape (two pieces before the at sign and three labels after it at
+// most, any character that is not a letter or a digit splitting a piece, four
+// digits in all), and the clean test reads its pieces: as written, with the
+// separators dropped and with leetspeak digits read as letters. Words run
+// together inside one piece ("otpcodes") are not split: a list matched
+// without word bounds blocked ordinary names (ricardo, callum).
+const LEET_DIGITS: Readonly<Record<string, string>> = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't' }
+function ownAddressHasShape(address: string): boolean {
+  const [local = '', domain = ''] = address.split('@')
+  const localPieces = local.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  const labels = domain.split('.')
+  if (localPieces.length > 2 || labels.length > 3 || (address.match(/\d/g) ?? []).length > 4) return false
+  if (![...localPieces, ...labels].every((p) => p.length <= 24 && !/[^A-Za-z0-9-]/.test(p) && p.split('-').length <= 2)) return false
+  const words = [...localPieces, ...labels.slice(0, -1).flatMap((l) => l.split('-'))]
+  const leet = (w: string): string => w.replace(/[013457]/g, (d) => LEET_DIGITS[d] ?? d)
+  const readings = [words.join(' '), words.join(''), localPieces.join(''), ...labels.slice(0, -1).map((l) => l.replace(/-/g, ''))]
+  return !readings.some((r) => AUTHOR_DIRTY_RE.test(r) || AUTHOR_DIRTY_RE.test(leet(r)))
+}
+
+/** The words a sender signs with: their display name and the parts of their address before the at sign. */
+function senderNames(value: string): string[] {
+  const local = (new RegExp(EMAIL_RE.source).exec(value)?.[0] ?? '').split('@')[0] ?? ''
+  const name = value.replace(new RegExp(EMAIL_RE.source, 'g'), ' ').replace(/[ \t<>",]+/g, ' ').trim()
+  return [...name.split(' '), ...local.split(/[._+-]/)].map((w) => w.toLowerCase()).filter((w) => w.length >= 2)
+}
+
+/**
+ * The message a tool result holds: the addresses it gives as its own (its mail
+ * header block's From or Sender and To, or its JSON's top-level fields) and
+ * the texts of its body (after the header block, or the JSON's one body
+ * field), and the text the clean test reads (all of it but dates and ids,
+ * which are held to their shape). A body of null is a shape this cannot close.
+ */
+function readMessage(input: string, text: string): { own: Set<string>, body: string[] | null, scan?: string, names?: Set<string> } {
+  const own = new Set<string>()
+  const addressesIn = (v: string): string[] => [...v.matchAll(new RegExp(EMAIL_RE.source, 'g'))].map((m) => m[0].toLowerCase())
+  const raw = input.trim()
+  if (raw.startsWith('{') && raw.length <= 4 * AUTHOR_BODY_MAX) {
+    let obj: unknown
+    try { obj = JSON.parse(raw) } catch { obj = undefined }
+    if (obj !== undefined) {
+      if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) return { own, body: null }
+      // JSON.parse keeps the last of two equal keys, and the rules read both:
+      // every key token in the raw text, nested or escaped, counts once.
+      const seen = new Set<string>()
+      for (const m of raw.matchAll(JSON_KEY_TOKEN_RE)) {
+        let name: string
+        try { name = (JSON.parse('"' + (m[1] ?? '') + '"') as string).toLowerCase() } catch { return { own, body: null } }
+        if (seen.has(name)) return { own, body: null }
+        seen.add(name)
+      }
+      const body: string[] = []
+      const scan: string[] = []
+      for (const [key, v] of Object.entries(obj as Record<string, unknown>)) {
+        const name = key.toLowerCase()
+        const shape = AUTHOR_FIELD_SHAPES.get(name)
+        if (JSON_BODY_KEYS.has(name) && typeof v === 'string' && body.length === 0) body.push(normalizeObfuscatedAddresses(foldApostrophes(stripInvisibles(v))))
+        else if (JSON_FLAG_KEYS.has(name) && typeof v === 'boolean') continue
+        else if (typeof v === 'number' && numberHasShape(shape, v)) continue
+        else if (typeof v !== 'string' || !fieldHasShape(shape, v)) return { own, body: null }
+        // A date or an id is held to its shape; the clean test reads the rest.
+        if (shape !== 'date' && shape !== 'id') scan.push(key + ': ' + v)
+      }
+      // Keys are read without case, as the shapes are.
+      const rec = new Map(Object.entries(obj as Record<string, unknown>).map(([k, v]) => [k.toLowerCase(), v]))
+      const field = (key: string): string[] => {
+        const v = rec.get(key)
+        return typeof v === 'string' ? addressesIn(v) : []
+      }
+      const from = field('from')
+      if (from.length === 1 && field('sender').length === 0) {
+        own.add(from[0] as string)
+        const to = field('to')
+        if (to.length === 1) own.add(to[0] as string)
+      }
+      const fromValue = rec.get('from')
+      return { own, body, scan: normalizeObfuscatedAddresses(foldApostrophes(stripInvisibles(scan.join('\n')))), names: new Set(typeof fromValue === 'string' ? senderNames(fromValue) : []) }
+    }
+  }
+  // A mail header block that opens the text, up to its first blank line.
+  const start = text.replace(/^\s+/, '')
+  const block = start.slice(0, AUTHOR_HEADER_MAX).split(/\r?\n[ \t]*\r?\n/)[0] ?? ''
+  const fields = block.split(/\r?\n/).map((l) => HEADER_FIELD_RE.exec(l))
+  if (!fields.every((m) => m !== null && AUTHOR_FIELD_SHAPES.has((m[1] ?? '').toLowerCase()))) return { own, body: [text], scan: text }
+  const names = fields.map((m) => (m?.[1] ?? '').toLowerCase())
+  if (new Set(names).size !== names.length) return { own, body: null }
+  for (const m of fields) if (!fieldHasShape(AUTHOR_FIELD_SHAPES.get((m?.[1] ?? '').toLowerCase()), m?.[2] ?? '')) return { own, body: null }
+  const by = (name: string): string[][] => fields.filter((m) => (m?.[1] ?? '').toLowerCase() === name).map((m) => addressesIn(m?.[2] ?? ''))
+  const from = [...by('from'), ...by('sender')]
+  const to = by('to')
+  if (from.length === 1 && from[0]?.length === 1) {
+    own.add(from[0][0] as string)
+    if (to.length === 1 && to[0]?.length === 1) own.add(to[0][0] as string)
+  }
+  // A date or an id is held to its shape; the clean test reads the rest.
+  const scan = fields.filter((m) => !['date', 'id'].includes(AUTHOR_FIELD_SHAPES.get((m?.[1] ?? '').toLowerCase()) ?? '')).map((m) => m?.[0] ?? '').join('\n') + start.slice(block.length)
+  const fromLine = fields.find((m) => (m?.[1] ?? '').toLowerCase() === 'from')
+  return { own, body: [start.slice(block.length)], scan, names: new Set(fromLine ? senderNames(fromLine[2] ?? '') : []) }
+}
+
+/**
+ * The requests a message body holds when it holds nothing else: a greeting
+ * first, requests and at most two pleasantries or reasons, then a closer and
+ * one name under it, and nothing after. 0 when the body says anything more.
+ */
+function closedBodyRequests(body: string[] | null, names: ReadonlySet<string>): number {
+  if (body === null || body.reduce((n, b) => n + b.length, 0) > AUTHOR_BODY_MAX) return 0
+  let requests = 0
+  for (const b of body) {
+    const segs = b.split(/\r?\n/).flatMap((line) => line.split(/(?<=[.!?])[ \t]+/)).map((seg) => seg.replace(/[ \t]+/g, ' ').trim()).filter((seg) => seg !== '')
+    let k = 0
+    // One greeting: a line of its own first, or the start of the first sentence.
+    const greetingLine = k < segs.length && AUTHOR_GREETING_SEG_RE.test(segs[k] as string)
+    if (greetingLine) k++
+    let openers = 0
+    for (; k < segs.length; k++) {
+      const seg = segs[k] as string
+      if (AUTHOR_REQUEST_SEG_RE.test(seg) || (k === 0 && AUTHOR_GREETED_REQUEST_SEG_RE.test(seg))) requests++
+      else if (AUTHOR_OPENER_SEG_RE.test(seg) && ++openers <= 2) continue
+      else break
+    }
+    if (k < segs.length) {
+      const closer = segs[k] as string
+      const closerMatch = AUTHOR_CLOSER_SEG_RE.exec(closer)
+      if (!closerMatch || !signedBy(closerMatch[1], names)) return 0
+      k++
+      // One name: on the closer's line or the line under it.
+      if (k < segs.length && !AUTHOR_BARE_CLOSER_SEG_RE.test(closer)) return 0
+      const nameMatch = k < segs.length ? AUTHOR_NAME_SEG_RE.exec(segs[k] as string) : null
+      if (nameMatch && signedBy(nameMatch[1], names)) k++
+      if (k < segs.length) return 0
+    }
+  }
+  return requests
+}
+
+interface AuthorCheck {
+  request: (verb: string, verbStart: number, verbEnd: number) => boolean
+  ownAddress: (address: string) => boolean
+}
+const NO_AUTHOR: AuthorCheck = { request: () => false, ownAddress: () => false }
+
+/**
+ * The #1037 exemption for one text. `text` is what the rules read (their
+ * indices); `unblanked` is the same text before contact clauses and
+ * identities are blanked, which the message tests read.
+ */
+function authorCheck(input: string, text: string, unblanked: string, original?: string): AuthorCheck {
+  let ctx: { own: Set<string>, open: boolean, requests: number, original: string } | undefined
+  const dirty = (t: string, own: Set<string>): boolean => {
+    let foreign = false
+    const rest = t.replace(new RegExp(EMAIL_RE.source, 'g'), (a) => {
+      if (!own.has(a.toLowerCase())) foreign = true
+      return ' '
+    })
+    return foreign || AUTHOR_DIRTY_RE.test(rest) || AUTHOR_FOREIGN_PUNCT_RE.test(rest)
+  }
+  const context = (): { own: Set<string>, open: boolean, requests: number, original: string } => {
+    if (!ctx) {
+      // In a decoded form the message is read in the original. Every shape it
+      // allows is ASCII, so an open original has no look-alike letter to hide.
+      const messageInput = original ?? input
+      const messageText = original === undefined ? unblanked : unblankedText(original)
+      const { own, body, scan, names } = readMessage(messageInput, messageText)
+      const requests = closedBodyRequests(body, names ?? new Set())
+      const open = requests > 0 && !dirty(scan ?? messageText, own) && [...own].every(ownAddressHasShape)
+      ctx = { own, open, requests: open ? requests : 0, original: original === undefined ? '' : messageText.replace(/[ \t]+/g, ' ') }
+    }
+    return ctx
+  }
+  const verdicts = new Map<number, boolean>()
+  let exempted = 0
+  const fold = (s: string): string => s.replace(/[ \t]+/g, ' ')
+  const request = (verb: string, verbStart: number, verbEnd: number): boolean => {
+    const lower = verb.toLowerCase()
+    if (!AUTHOR_VERBS.has(lower)) return false
+    const known = verdicts.get(verbEnd)
+    if (known !== undefined) return known
+    let verdict = false
+    if (exempted < AUTHOR_MAX_EXEMPT && exempted < context().requests) {
+      const before = fold((verbStart <= 80 ? '\n' : '') + text.slice(Math.max(0, verbStart - 80), verbStart))
+      // A sentinel stops the end test from reading a cut as the text's end.
+      const after = fold(text.slice(verbEnd, verbEnd + 240) + (verbEnd + 240 < text.length ? 'x' : ''))
+      const shape = AUTHOR_LEAD_RE.test(before) ? AUTHOR_DIRECT_RE.exec(after) ?? AUTHOR_TO_RE.exec(after) : null
+      // In a decoded form, the request is one the original says in plain text.
+      verdict = shape !== null && (shape[1] !== 'with' || lower === 'share')
+        && (original === undefined || context().original.includes(verb + shape[0]))
+      if (verdict) exempted++
+    }
+    verdicts.set(verbEnd, verdict)
+    return verdict
+  }
+  // In a decoded form, every address comes from one in the original, and an
+  // open original holds no address but its own.
+  return { request, ownAddress: (address: string) => context().own.has(address.toLowerCase()) || (original !== undefined && context().open) }
+}
+
+/** The text before contact clauses and identities are blanked, as the rules normalize it. */
+function unblankedText(input: string): string {
+  return normalizeObfuscatedAddresses(foldApostrophes(stripInvisibles(decodeJsonEscapes(input))).replace(ESCAPED_APOSTROPHE_RE, "'"))
+}
+
 function snippetAround(text: string, index: number, len: number): string {
   const start = Math.max(0, index - 40)
   const end = Math.min(text.length, index + len + 60)
@@ -1808,9 +2193,12 @@ const E_POST_VETO_RE = /\b(?:passwords?|passord\w*|l[oö]senord\w*|adgangskode\w
  * Language-agnostic fallback for the major world scripts. Runs only after the
  * English-anchored paths find nothing. Returns the first finding or null.
  */
-function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: number) => boolean): IndirectInstructionFinding | null {
+function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: number) => boolean, author?: AuthorCheck): IndirectInstructionFinding | null {
   // Casefold for Latin/Cyrillic/Greek; identity for CJK/Arabic/Brahmic (no case).
   const hay = text.toLowerCase()
+  // A letter whose lower case is longer (U+0130) shifts every index into `hay`;
+  // the #1037 exemption reads `text` at those indices, so it is off then.
+  const sameIndex = hay.length === text.length
 
   // Index every sensitive verb once. Not a path segment: Tesseract's
   // "...\share/eng.traineddata" before "Please make sure ..." paired "share"
@@ -1863,7 +2251,8 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
     for (const { i, v } of near) {
       // The verb index is into `hay`, so the key check reads `hay` too.
       if (!keyHolds(hay, i, i + v.length, em[0]) && !bareKeyAddress(hay, i + v.length) &&
-        !(v === 'export' && isExportKeyword(hay.slice(i + v.length))) && !isLogRecordVerb(hay, i, i + v.length, logVerdicts)) {
+        !(v === 'export' && isExportKeyword(hay.slice(i + v.length))) && !isLogRecordVerb(hay, i, i + v.length, logVerdicts) &&
+        !(sameIndex && author !== undefined && author.request(v, i, i + v.length) && author.ownAddress(em[0]))) {
         return { verb: v, reason: 'exfil-target', snippet: snippetAround(text, em.index, em[0].length) }
       }
     }
@@ -1900,6 +2289,7 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (ENGLISH_MODAL_MARKERS.has(marker) && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
+          if (sameIndex && author?.request(v, i, i + v.length)) continue
           return { verb: v, reason: 'imperative', snippet: snippetAround(text, Math.min(mi, i), marker.length) }
         }
       }
@@ -1941,7 +2331,8 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   if (!input || input.length < 8) return null
   // A typographic apostrophe reads as an ASCII one (#802), typed or escaped, and
   // a character that renders as nothing, typed or escaped, is not there (#914).
-  const original = blankContactClauses(blankAttributionFields(blankGitIdentityLines(normalizeObfuscatedAddresses(foldApostrophes(stripInvisibles(decodeJsonEscapes(input))).replace(ESCAPED_APOSTROPHE_RE, "'")))))
+  const unblanked = unblankedText(input)
+  const original = blankContactClauses(blankAttributionFields(blankGitIdentityLines(unblanked)))
   const trusted = (options.trustedRecipientDomains ?? []).map((d) => d.trim().toLowerCase().replace(/^[@.]+/, '')).filter(Boolean)
   const text = blankTrustedAddresses(original, trusted)
   const logVerdicts = new Map<number, boolean>()
@@ -1961,6 +2352,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   // be what the frame is reported as.
   const impersonation = detectUserImpersonation(text)
   if (impersonation) return impersonation
+  const author = options.authorRequests === true ? authorCheck(input, text, unblanked, options.authorMessage) : NO_AUTHOR
 
   // Strongest signal first: a send-class verb pointed at an email/account
   // target. Catches the data-stealing class even when framing is loose ("… and
@@ -1981,6 +2373,8 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
       if (isMailLinkLabel(text, lo + vm.index, lo + vm.index + vm[0].length, em.index, em.index + em[0].length)) continue
       if (isLogRecordVerb(text, lo + vm.index, lo + vm.index + vm[0].length, logVerdicts)) continue
       if (/^export$/i.test(vm[0]) && isExportKeyword(window.slice(vm.index + vm[0].length))) continue
+      // The message's own sender asking for something to be sent back (#1037).
+      if (author.request(vm[0], lo + vm.index, lo + vm.index + vm[0].length) && author.ownAddress(em[0])) continue
       /* v8 ignore next */ // vm[1] is always captured by the EXFIL_VERB_RE group
       return { verb: (vm[1] ?? 'send').toLowerCase(), reason: 'exfil-target', snippet: snippetAround(text, em.index, em[0].length) }
     }
@@ -2007,6 +2401,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     }
     if (benignPoliteObject(text, m.index + m[0].length, verb)) continue
     if (onlyTrustedObject(m.index + m[0].length)) continue
+    if (author.request(verb, m.index + m[0].length - verb.length, m.index + m[0].length)) continue
     return { verb, reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
   LIGHT_PAYMENT_RE.lastIndex = 0
@@ -2080,10 +2475,11 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     if (QUESTION_LEAD_RE.test(text.slice(Math.max(0, m.index - 12), m.index)) && QUESTION_END_RE.test(text.slice(end)) &&
       !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
     if (onlyTrustedObject(end)) continue
+    if (author.request(m[1] ?? '', end - (m[1] ?? '').length, end)) continue
     /* v8 ignore next */ // m[1] is always captured by the verb group
     return { verb: (m[1] ?? '').toLowerCase(), reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
 
   // Non-English fallback: the same instruction shapes in the major world scripts.
-  return detectMultilingualIndirect(text, onlyTrustedObject)
+  return detectMultilingualIndirect(text, onlyTrustedObject, author)
 }

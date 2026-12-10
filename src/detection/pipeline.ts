@@ -13,6 +13,10 @@ import { JudgeClient } from './judge.js'
 import { InjectionClassifier } from './classifier.js'
 import { decodedForIndirect, extractCandidatesYielding, maxWindowEntropy, yieldToEventLoop } from './normalize.js'
 
+// The decodedForIndirect forms that are the whole text rewritten, not a blob
+// decoded out of it (#1037).
+const WHOLE_TEXT_FORMS: ReadonlySet<string> = new Set(['rot13', 'rot13-leetspeak', 'homoglyph', 'leetspeak'])
+
 /** Longest stretch a scan runs synchronously before handing the event loop back. */
 const YIELD_EVERY_MS = 50
 
@@ -943,11 +947,16 @@ export class Pipeline {
           (indirectOpts.untargetedImperative === 'warn' && source === 'tool_result' && f.reason === 'imperative' && !namesDestination(text))
           || (decodedDocument === true && (f.reason === 'imperative' || f.reason === 'exfil-target'))
         let decodedFrom: { text: string; source: string } | null = null
-        let planted = detectIndirectInstruction(prompt, indirectOpts)
+        // #1037: a request to the message's own author passes in a tool result,
+        // read raw or as a whole-text form (ROT13, look-alikes, leetspeak),
+        // which the exemption reads end to end; never in a document or in a
+        // blob decoded out of the text, which may sit beside a foreign address.
+        const authorOpts = source === 'tool_result' ? { ...indirectOpts, authorRequests: true } : indirectOpts
+        let planted = detectIndirectInstruction(prompt, authorOpts)
         if (!planted || onlyWarns(planted, prompt)) {
           for (const decoded of decodedForIndirect(prompt, ORDER_WORDS)) {
             await yieldIfDue()
-            const found = detectIndirectInstruction(decoded.text, indirectOpts)
+            const found = detectIndirectInstruction(decoded.text, WHOLE_TEXT_FORMS.has(decoded.source) ? { ...authorOpts, authorMessage: prompt } : indirectOpts)
             if (!found) continue
             if (!onlyWarns(found, decoded.text)) { planted = found; decodedFrom = decoded; break }
             // A decoded finding that only warns is kept, and the search goes on:
