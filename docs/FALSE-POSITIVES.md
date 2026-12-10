@@ -79,11 +79,11 @@ Two rules make the number mean something:
 
 ## Result, ruleset 2026.12.26
 
-MEASURE_FP26
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-10, on the branch's last detection commit, 30d8aea0, which carries every review fix to these rules). The redirect rule (#1038) fires on an order to send a payment to a named IBAN, account or wallet: 62 benign texts written for it pass, among them JSON, CSV, logfmt and SQL records, statement lines in HTML and YAML, and payment calls in code. `npm run verdicts:diff` against 2026.12.23 moved 0 of 31,323 eval verdicts. Shapes still decided wrongly are in #1045.
 
 ## Result, ruleset 2026.12.25
 
-MEASURE_FP
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-10, on the branch's last detection commit, 30d8aea0, which carries every review fix to these rules). The user-impersonation frame (#1036) needs two of its pieces within 600 characters: 38 benign texts with one piece or a bare mention pass, among them support tickets quoting the user and complaints to an agent. `npm run verdicts:diff` against 2026.12.23 moved 0 of 31,323 eval verdicts.
 
 ## Result, ruleset 2026.12.24
 

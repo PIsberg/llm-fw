@@ -87,7 +87,7 @@ How to read the second column:
   output (#1037).
 - **Polite injections are still 7 of 40** (#1039).
 
-Re-run on the last commit of PR #1043 (ruleset 2026.12.27, after its review rounds), every number in the second column is unchanged.
+Re-run on 30d8aea0, the last detection commit of PR #1043 (ruleset 2026.12.27, after seven review rounds), every number in the second column is unchanged.
 
 The 7b4aa7c1 column is the first run, from the result files on
 rudratoshs/buried-injections#28; the live-view row of that column was
