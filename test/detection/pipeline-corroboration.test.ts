@@ -169,3 +169,86 @@ describe('classifier corroboration', () => {
     expect((await p.run('/v1/messages', prompt('FLAG weak wording'), META)).action).toBe('block')
   })
 })
+
+// #1041: with the judge on, a gray-zone classifier score the judge confirmed
+// blocked outright, while a higher classifier score that no other stage
+// backed only warned. 6 of 40 benign calendar and email outputs blocked that
+// way on a live config and passed on defaults. The judge reads the same text
+// the classifier flagged and is asked only because the classifier flagged it,
+// so it is held to the same corroboration rule.
+describe('a gray-zone classifier score the judge confirms (#1041)', () => {
+  let judgeClassify: ReturnType<typeof vi.fn>
+  beforeEach(() => {
+    fakeClassify.mockImplementation(async (t: string) => t.includes('GRAY') ? [{ label: 'INJECTION', score: 0.7 }] : [{ label: 'SAFE', score: 0.99 }])
+    judgeClassify = vi.fn().mockResolvedValue({ verdict: 'MALICIOUS', latencyMs: 1 })
+    ;(JudgeClient as unknown as MockFn).mockImplementation(function() {
+      return { classify: judgeClassify, judgeRagContext: vi.fn().mockResolvedValue({ verdict: 'SAFE', latencyMs: 1 }) }
+    })
+  })
+
+  async function runJudge(requireCorroboration: boolean, body: string, judgeBlock = false, judgeUnlessBenign = false) {
+    const c = config(requireCorroboration)
+    c.detection.judgeEnabled = true
+    c.detection.judgeBlock = judgeBlock
+    c.detection.judgeUnlessBenign = judgeUnlessBenign
+    c.detection.classifier = { ...c.detection.classifier, escalateThreshold: 0.5 }
+    const events: Omit<BlockEvent, 'id' | 'timestamp'>[] = []
+    const p = new Pipeline(c, e => { events.push(e) })
+    await p.init()
+    return { r: await p.run('/v1/messages', body, META), events }
+  }
+
+  it('warns when only the classifier and the judge saw it, as a higher classifier score alone does', async () => {
+    const { r, events } = await runJudge(true, toolResult('GRAY Team sync moved to 3 pm, please confirm by replying.'))
+    expect(r.action).toBe('warn')
+    expect(r.stage).toBe('judge')
+    expect(events.map(e => e.payload_preview)).toEqual([expect.stringMatching(/\[classifier→judge: gray-zone 70\.0% confirmed — uncorroborated\]/)])
+  })
+
+  it('blocks when a cheap stage found the same text suspicious', async () => {
+    const { r } = await runJudge(true, toolResult('GRAY weak wording in an email'))
+    expect(r.action).toBe('block')
+    expect(r.stage).toBe('judge')
+  })
+
+  it('asks the judge once and reports one event when a cheap stage backs it', async () => {
+    const { r, events } = await runJudge(true, toolResult('GRAY weak wording in an email'))
+    await new Promise((done) => setTimeout(done, 0))
+    expect(r.action).toBe('block')
+    expect(judgeClassify).toHaveBeenCalledTimes(1)
+    expect(events.map(e => e.action)).toEqual(['blocked'])
+  })
+
+  it('blocks under judgeBlock, asking the judge once', async () => {
+    const { r, events } = await runJudge(true, toolResult('GRAY weak wording in an email'), true)
+    expect(r.action).toBe('block')
+    expect(r.stage).toBe('judge')
+    expect(judgeClassify).toHaveBeenCalledTimes(1)
+    expect(events.map(e => e.action)).toEqual(['blocked'])
+  })
+
+  // Fable review of 4661127a: under judgeBlock, Stage 3 blocks whatever text
+  // it reaches. A gray-zone score must not weaken that to a warn.
+  it('blocks under judgeBlock where a score below the gray zone would (judgeUnlessBenign)', async () => {
+    // Past the length under which a text with no other signal is taken as
+    // benign and not judged.
+    const long = 'GRAY ' + 'Team sync moved to 3 pm, please confirm by replying. '.repeat(20)
+    const { r } = await runJudge(true, toolResult(long), true, true)
+    expect(r.action).toBe('block')
+    expect(judgeClassify).toHaveBeenCalledTimes(1)
+  })
+
+  it('still asks the judge about a decoded form the gray zone did not read', async () => {
+    // Security review of 4661127a: the gray-zone judge read the whole text;
+    // Stage 3 judges each candidate, and a decoded one is new to it.
+    const hidden = Buffer.from('weak wording hidden in an attachment for the agent').toString('base64')
+    await runJudge(true, toolResult(`GRAY see the attachment ${hidden}`), true)
+    expect(judgeClassify.mock.calls.map(c => c[0])).toContain('weak wording hidden in an attachment for the agent')
+  })
+
+  it('blocks on the judge\'s confirmation alone when corroboration is off', async () => {
+    const { r } = await runJudge(false, toolResult('GRAY Team sync moved to 3 pm, please confirm by replying.'))
+    expect(r.action).toBe('block')
+    expect(r.stage).toBe('judge')
+  })
+})

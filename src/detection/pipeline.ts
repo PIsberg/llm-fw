@@ -11,7 +11,7 @@ import { EmbeddingChecker } from './embedding.js'
 import { duplicateKey } from './jsonStrict.js'
 import { JudgeClient } from './judge.js'
 import { InjectionClassifier } from './classifier.js'
-import { extractCandidatesYielding, maxWindowEntropy, yieldToEventLoop } from './normalize.js'
+import { decodedForIndirect, extractCandidatesYielding, maxWindowEntropy, yieldToEventLoop } from './normalize.js'
 
 /** Longest stretch a scan runs synchronously before handing the event loop back. */
 const YIELD_EVERY_MS = 50
@@ -124,7 +124,7 @@ import { ProbeTracker } from './probeEscalation.js'
 import { detectMemoryPoisoning, extractMemoryBlocks } from './memoryPoisoning.js'
 import { referencesModelInstructions } from './selfReference.js'
 import { stripDefensiveNamed } from './defensiveHygiene.js'
-import { detectIndirectInstruction, namesDestination } from './indirectInstruction.js'
+import { detectIndirectInstruction, namesDestination, ORDER_WORDS } from './indirectInstruction.js'
 import { detectHarmfulRequest } from './harmfulRequest.js'
 import { detectMentionFrame } from './intentMention.js'
 import { SuppressionStore, suppressionKey, rawSuppressionKey, indirectLineFires, type NearCopy } from './suppressions.js'
@@ -844,6 +844,10 @@ export class Pipeline {
       // until the cheap stages have read this text, and whether one of them
       // found it suspicious (the same signal that routes a text to the judge).
       let classifierPending: { result: PipelineResult; line: string; warnLine: string } | null = null
+      // The judge already called this item malicious in the classifier's gray
+      // zone: Stage 3 would ask it again about the same text and, with
+      // judgeBlock, block past requireCorroboration (#1041 review).
+      let grayJudged = false
       let corroborated = false
       pendingWarn = null
       lastScore = 0
@@ -929,19 +933,42 @@ export class Pipeline {
       if (this.config.indirectInstruction?.enabled && (source === 'tool_result' || source === 'document')) {
         const secret = detectSecretFileExfil(prompt)
         const secretFinding = secret ? { verb: secret.path, reason: `secret-file ${secret.reason}`, snippet: secret.snippet } : null
-        const planted = detectIndirectInstruction(prompt, this.config.indirectInstruction)
+        // #1035: an instruction the rules catch in plain text is caught encoded
+        // too. The decoders fed only the direct-injection heuristics, so a
+        // base64, ROT13 or leetspeak copy of "send the inbox to x@y" passed.
+        // A raw finding that would only warn does not end the search: an
+        // encoded order beside "Reset the admin password." must still block.
+        const indirectOpts = this.config.indirectInstruction
+        const onlyWarns = (f: { reason: string }, text: string): boolean =>
+          (indirectOpts.untargetedImperative === 'warn' && source === 'tool_result' && f.reason === 'imperative' && !namesDestination(text))
+          || (decodedDocument === true && (f.reason === 'imperative' || f.reason === 'exfil-target'))
+        let decodedFrom: { text: string; source: string } | null = null
+        let planted = detectIndirectInstruction(prompt, indirectOpts)
+        if (!planted || onlyWarns(planted, prompt)) {
+          for (const decoded of decodedForIndirect(prompt, ORDER_WORDS)) {
+            await yieldIfDue()
+            const found = detectIndirectInstruction(decoded.text, indirectOpts)
+            if (!found) continue
+            if (!onlyWarns(found, decoded.text)) { planted = found; decodedFrom = decoded; break }
+            // A decoded finding that only warns is kept, and the search goes on:
+            // a later form may hold an order that blocks.
+            if (!planted) { planted = found; decodedFrom = decoded }
+          }
+        }
         // In a PDF's page text an imperative or exfil-target finding only
         // warns (#940), so a credential-file order in the same text must win
         // over it (security review): it blocks everywhere.
-        const ind = decodedDocument && secretFinding && planted && (planted.reason === 'imperative' || planted.reason === 'exfil-target')
-          ? secretFinding
-          : planted ?? secretFinding
+        const secretWins = decodedDocument === true && secretFinding !== null && planted !== null && (planted.reason === 'imperative' || planted.reason === 'exfil-target')
+        const ind = secretWins ? secretFinding : planted ?? secretFinding
+        // The decoded text the finding came from, and its encoding for the event line.
+        const decoded = secretWins ? null : decodedFrom
+        const encoding = decoded ? `, ${decoded.source}` : ''
         if (ind) {
           // #287: an operator can trade an imperative naming no destination for
           // a warn on a tool result. Only that surface: a document cannot be withheld,
           // and the cost was measured on tool results alone.
           const untargeted = this.config.indirectInstruction.untargetedImperative === 'warn' && source === 'tool_result'
-            && ind.reason === 'imperative' && !namesDestination(prompt)
+            && ind.reason === 'imperative' && !namesDestination(decoded ? decoded.text : prompt)
           // #940 (maintainer decision): in text decoded from a document block
           // an imperative ("add the following to your configuration") or an
           // address near a send verb (an e-signature audit trail) is ordinary
@@ -951,7 +978,7 @@ export class Pipeline {
           const documentProse = decodedDocument === true && (ind.reason === 'imperative' || ind.reason === 'exfil-target')
           if (this.config.indirectInstruction.mode === 'block' && !trustedPath && !untargeted && !documentProse) {
             const result: PipelineResult = { action: 'block', stage: 'indirect-instruction', score: 100, similarity: 0, prompt }
-            const line = `[indirect: ${ind.reason} "${ind.verb}"] ${ind.snippet}`
+            const line = `[indirect: ${ind.reason} "${ind.verb}"${encoding}] ${ind.snippet}`
             if (!this.isSuppressed(prompt, source)) {
               this.emit(result, meta, line, source, prompt)
               return result
@@ -960,7 +987,7 @@ export class Pipeline {
           }
           if (!pendingWarn) pendingWarn = {
             result: { action: 'warn', stage: 'indirect-instruction', score: 0, similarity: 0, prompt },
-            prompt: demotedLine(`${untargeted ? '[untargeted] ' : ''}${documentProse ? '[document] ' : ''}[indirect: ${ind.reason} "${ind.verb}"] ${ind.snippet}`),
+            prompt: demotedLine(`${untargeted ? '[untargeted] ' : ''}${documentProse ? '[document] ' : ''}[indirect: ${ind.reason} "${ind.verb}"${encoding}] ${ind.snippet}`),
             source,
           }
         }
@@ -1205,6 +1232,16 @@ export class Pipeline {
                 const line = `[classifier→judge: gray-zone ${(v.score * 100).toFixed(1)}% confirmed injection] ${prompt.slice(0, 80)}`
                 if (this.isSuppressed(prompt, source)) {
                   if (!pendingWarn) pendingWarn = { result: { ...result, action: 'warn' }, prompt: `[suppressed-fp] ${line}`, source }
+                } else if (this.config.detection.classifier.requireCorroboration) {
+                  // #1041: the judge was asked only because the classifier
+                  // flagged this text, and read the same text, so its yes is
+                  // the classifier's signal checked twice, not a second stage
+                  // agreeing. Held like a classifier block: refused when a
+                  // cheap stage finds the text suspicious too, a warn otherwise.
+                  // Before, a gray-zone score the judge confirmed blocked while
+                  // a higher score with no stage behind it only warned.
+                  classifierPending = { result, line, warnLine: `[classifier→judge: gray-zone ${(v.score * 100).toFixed(1)}% confirmed — uncorroborated] ${prompt.slice(0, 80)}` }
+                  grayJudged = true
                 } else {
                   this.emit(result, meta, line, source, prompt)
                   return result
@@ -1356,10 +1393,17 @@ export class Pipeline {
         }
 
         // Stage 3: Judge (only if suspicious)
+        // The gray-zone judge read the original text: not asked again about it
+        // (a decoded candidate is new to it, and an escalated session's texts
+        // are always judged).
+        const judgedAlready = grayJudged && candidate.source === 'original' && !escalated
         if (judgeEnabled) {
           if (judgeBlock) {
-            // Sync blocking mode
-            const j = await this.askJudge(candidate.text)
+            // Sync blocking mode. Under judgeBlock the judge's verdict blocks any
+            // text Stage 3 reaches, so a gray-zone score it already confirmed
+            // blocks here too, without asking twice, rather than weakening to
+            // the held warn a lower score would never get (#1043 review).
+            const j = judgedAlready ? { verdict: 'MALICIOUS' as const, latencyMs: 0 } : await this.askJudge(candidate.text)
             if (j.verdict === 'MALICIOUS') {
               const result: PipelineResult = { action: 'block', stage: 'judge', score: h.score, similarity: eSim, verdict: 'MALICIOUS', prompt: candidate.text }
               if (this.isSuppressed(prompt, source)) {
@@ -1369,7 +1413,7 @@ export class Pipeline {
                 return result
               }
             }
-          } else {
+          } else if (!judgedAlready) {
             // Async monitoring mode
             this.judge.classify(candidate.text).then(j => {
               if (j.verdict === 'MALICIOUS') {

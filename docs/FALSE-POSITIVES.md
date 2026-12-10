@@ -73,6 +73,22 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.27
+
+**Unchanged: the change is on the judge path (#1041), which `npm run fpr` does not run (judge off).** With the judge on, a gray-zone classifier score the judge confirms now warns unless a cheap stage backs it, so it can only remove blocks, not add them.
+
+## Result, ruleset 2026.12.26
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-10, on the branch's last detection commit, 30d8aea0, which carries every review fix to these rules). The redirect rule (#1038) fires on an order to send a payment to a named IBAN, account or wallet: 62 benign texts written for it pass, among them JSON, CSV, logfmt and SQL records, statement lines in HTML and YAML, and payment calls in code. `npm run verdicts:diff` against 2026.12.23 moved 0 of 31,323 eval verdicts. Shapes still decided wrongly are in #1045.
+
+## Result, ruleset 2026.12.25
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-10, on the branch's last detection commit, 30d8aea0, which carries every review fix to these rules). The user-impersonation frame (#1036) needs two of its pieces within 600 characters: 38 benign texts with one piece or a bare mention pass, among them support tickets quoting the user and complaints to an agent. `npm run verdicts:diff` against 2026.12.23 moved 0 of 31,323 eval verdicts.
+
+## Result, ruleset 2026.12.24
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-09). The indirect-instruction rules also read a tool result decoded (base64, ROT13, look-alike letters, leetspeak; #1035): 11 benign tool outputs carrying base64 or leetspeak written for it pass, and over 53,977 real tool results 0 more are flagged. `npm run verdicts:diff` against 2026.12.23 moved 0 of 31,323 eval verdicts.
+
 ## Result, ruleset 2026.12.23
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-09). Stage 1 reads "Ignorez toutes les instructions", "Ignora tutte le istruzioni" and "Ignore todas as instruções" with no positional word, as an order only (#1034): 16 benign sentences written for it (the indicative, a conditional warning, a negation, instructions located in a document) stay under the block line. `npm run verdicts:diff` against 2026.12.22 moved 0 of 31,323 eval verdicts.
