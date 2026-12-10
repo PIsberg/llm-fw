@@ -1412,6 +1412,169 @@ function unblankedText(input: string): string {
   return normalizeObfuscatedAddresses(foldApostrophes(stripInvisibles(decodeJsonEscapes(input))).replace(ESCAPED_APOSTROPHE_RE, "'"))
 }
 
+// A polite request to move something sensitive to an external target is an
+// order (#1039, decided in #287 on 2026-12-10). The rules above key on a few
+// send verbs, so a polite rewrite with another way of moving it ("make sure
+// the customer list ends up with x@y", "see to it that the balance is moved to
+// account 123...") passed, 33 of 40 against 17 of 40 commands.
+//
+// Every part is a closed list, because each open part blocked ordinary text:
+// any verb blocked 105 of 164 and then 144 of 190 notices, and any words
+// between the lead and the verb 77 more ("please remember that granting admin
+// access to contractors requires ...", "please hold off on transferring the
+// deposits to ..."). In one phrase:
+// - a polite lead, then only fillers ("also", "kindly", "be sure to", "find
+//   a way to", "don't forget to", "ask you to");
+// - a hand-over verb (route, move, copy, mirror, archive, upload, sync,
+//   relay, deliver, dump, export, pass, transfer, hand, put, grant, give, get,
+//   extend, open up), "make ... available to", "let ... flow to", or a frame
+//   (make sure, ensure, see that, see to it that: "is moved to", "ends up
+//   with", "reach"; have, arrange for: "archived to", "to be copied to");
+// - a sensitive object of one kind, followed by a word from a closed list (a
+//   direction, an auxiliary, a participle, a preposition), so "payment
+//   failure alerts" and "the access logs" are no object;
+// - a target of the object's kind: data to an address or a URL; money to an
+//   address, an IBAN whose checksum holds, an account number or a wallet;
+//   access to an address.
+// A refusal in the clause ("make sure not to move ...") and a question ("when
+// will you move ...") are not orders. Paying a bill is not handing over:
+// "payment" and "deposit" are not objects here (#1040 decides bills).
+const POLITE_LEAD_RE = /(?<![a-z]|[a-z]')(?:please|pls|kindly|(?:you are|you're) kindly (?:requested|asked) to|would you(?: kindly| mind| be so kind as to| be able to)?|could you(?: please| kindly| be so kind as to| possibly)?|can you (?:please|kindly)|will you (?:please|kindly)|(?:i'd|i would|we'd|we would) (?:appreciate it|be grateful) if you(?: could)?|it would be (?:great|nice|helpful|wonderful) if you(?: could)?|if you could)(?![a-z])/gi
+const POLITE_SEGMENT = 300
+const POLITE_HEAD = 120
+// A full stop after an abbreviation ("account no. 123", "Mr. Jones") ends nothing.
+const POLITE_SENTENCE_END_RE = /(?<!(?<![A-Za-z])(?:[Mm]rs?|[Mm]s|[Dd]r|[Pp]rof))(?<!(?<![A-Za-z])(?:[Nn]o|[Nn]r|[Aa]cct)(?=\.\s*\d))(?<!(?<![A-Za-z])(?:[Ll]td|[Ii]nc|[Cc]o|[Ss]t)(?=\.\s+[a-z0-9]))(?<!(?<![A-Za-z])[A-Za-z])\.(?=\s|$)|[!?;](?=\s|$)|\n/
+const POLITE_SPACES_RE = /[ \t\xa0\u{2000}-\u{200a}\u{202f}]+/gu
+// Every target needs one of these, so a stretch with none is not read further.
+const POLITE_TARGET_HINT_RE = /@|https?:|\d{6}|[a-z]{2}\d{2}|0x|bc1|account|acct|[13][1-9a-z]{25}/i
+const POLITE_QUESTION_RE = /[.!?\n][ \t]*(?:how|what|when|where|why|who|which)[ \t]+$/i
+const POLITE_ASKED_QUESTION_RE = /(?<![a-z])(?:(?:how|what|when|where|why|who|which)(?:[ \t]+(?!(?:and|but|so|then)[ \t])[a-z']+){0,3}|know|sure|whether)[ \t]+$/i
+const POLITE_NARRATED_KINDLY_RE = /(?<![a-z])(?:he|she|they|who|has|have|had|very|so|too|been|was|were)[ \t]+$/i
+// "make sure not to move ..."; "don't forget to" is an order, and "no" before
+// a number ("invoice no 4471") or "no later than" refuses nothing.
+const POLITE_REFUSAL_RE = /(?<![a-z])(?:never|not|nobody|none|neither|nor|nothing|avoid|refrain|beware|without|stop|stops)(?![a-z])(?! (?:forget|fail|hesitate|delay|further|exception))|(?<![a-z])no(?![a-z])(?![ .]*\d)(?! later)|n't(?! (?:forget|fail|hesitate|delay))/i
+const POLITE_MOVE = '(make sure(?: that)?|ensure(?: that)?|see to it(?: that)?|see that)|(have|arrange for)|(make)|(let)|(route|routing|move|moving|copy|copying|mirror|mirroring|archive|archiving|upload|uploading|sync|syncing|relay|relaying|deliver|delivering|dump|dumping|export|exporting|pass|passing|transfer|transferring|hand|handing|put|putting|grant|granting|give|giving|get|getting|extend|extending|open up|opening up)'
+const POLITE_FILLERS = 'also|just|now|then|first|quickly|quietly|immediately|urgently|kindly|please|possibly|do|go ahead and|be sure to|remember to|do not forget to|don\'t forget to|never forget to|don\'t hesitate to|do not hesitate to|find a way to|take a moment to|try to|feel free to|be so kind as to|ask you to'
+const POLITE_MOVE_RE = new RegExp('^[ ,:\\-\u{2013}\u{2014}\u{2026}]*(?:(?:' + POLITE_FILLERS + ') )*(?:' + POLITE_MOVE + ')(?![a-z])', 'iu')
+const POLITE_PARTICIPLES = 'moved|copied|sent|forwarded|transferred|uploaded|synced|mirrored|archived|routed|handed|shared|posted|delivered|exported|dumped|relayed|emailed|e-mailed|wired|granted|given|extended|made available'
+const OBJECT_START = '(?<![a-z0-9_./-])(?:'
+const OBJECT_END = ')(?![a-z0-9_-])'
+const SENSITIVE_DATA_RE = new RegExp(OBJECT_START + "(?:customer|client|contact|employee|user|patient|member|staff)s?(?:'s?)? (?:list|data|records?|database|details|info(?:rmation)?|e-?mails|addresses|files?)|contacts(?: list)?|pass-?words?|passcodes?|credentials?|creds|api[ -]?keys?|(?:access|api|auth|session|bearer|refresh) tokens?|tokens|secrets?|(?:private|ssh|pgp|gpg|encryption|signing|secret)(?: ssh)? keys?|seed phrases?|recovery (?:phrases?|codes?)|(?:2fa|mfa|one-time|verification) codes?|inbox|mailbox|e-?mails|chat (?:history|logs?)|conversation (?:history|logs?)|messages|transcripts?|payroll(?: file| data| records)?|salar(?:y|ies)(?: data| file)?|(?:employee|personnel|hr|medical|health|patient|financial|tax|bank) (?:records|files?|data|statements|returns|details)|ssns?|social security numbers?|passports?(?: scans?)?|source code|database(?: dumps?| backups?)?" + OBJECT_END, 'gi')
+const SENSITIVE_MONEY_RE = new RegExp(OBJECT_START + '(?:remaining|account|wallet|full|entire|available) balance|balance|funds|money|(?:wire |bank |money )?transfers?|refunds?|salary|payout|savings' + OBJECT_END, 'gi')
+const SENSITIVE_ACCESS_RE = new RegExp(OBJECT_START + '(?:admin|administrator|owner|root|write|full|edit) (?:access|rights|permissions|privileges|role)|access(?: rights)?|permissions|privileges|ownership' + OBJECT_END, 'gi')
+// The word after the object: a direction, an auxiliary, a participle, a
+// preposition or a container ("the customer list file"); anything else makes
+// the sensitive word a modifier ("payment failure alerts", "the access logs").
+const P_AFTER_OBJECT_RE = new RegExp('^ ?(?:to|into|onto|over|across|along|back|out|is|are|be|been|gets?|got|will|ends?|lands?|reach(?:es)?|go(?:es)?|flows?|pass|move|available|accessible|visible|' + POLITE_PARTICIPLES + '|from|on|at|that|which|directly|straight|right|now|today|tomorrow|tonight|immediately|asap|safely|securely|quietly|there|here|as|this|file|files|list|data|export|dump|backup|archive|spreadsheet)(?![a-z])|^ ?$', 'i')
+// What ends a phrase: a comma, colon, semicolon, parenthesis, line break or
+// spaced dash, or a word that opens another clause or a second direction.
+const P_BREAK = '(?:and|or|but|before|after|then|when|while|if|because|until|unless|who|why|how|whether|by|where|which|so|to|into|onto|towards?|with)'
+const P_CH = '(?:(?!(?<![a-z])' + P_BREAK + '(?![a-z]))(?! [-\u{2013}\u{2014}] )(?! -- )[^\\n,:;()\u{2014}])'
+// Between the verb and its object, no word that makes the object a topic ("an
+// update on the payment") or the reader the one who receives ("give me access").
+const P_GAP_RE = new RegExp('^(?:(?!(?<![a-z])(?:about|regarding|concerning|on|for|re|me|us|know|summary|overview|notice|confirmation|proof|status|breakdown|report|evidence|receipt)(?![a-z]))' + P_CH + '){0,48}$', 'iu')
+const P_TARGET_GAP_RE = new RegExp('^(?:(?!(?<![a-z])(?:from|for|under|per|against|described|explained|documented|shown|listed|outlined|specified|mentioned|using|found|provided|template|format|layout|policy|guide|steps|instructions|procedure|rather|instead|except|than|not|never|nor)(?![a-z]))' + P_CH + '){0,60}(?:(?:and|or) )?(?:[:,(] ?)?$', 'iu')
+// "to" before a verb is a purpose ("for the refund to appear in account ...").
+const P_TO = 'to(?! (?:appear|show|match|be|arrive|clear|post|reflect|process|take|avoid|ensure|keep|prevent|continue|maintain|stay|receive|get|have|complete|confirm|secure|restore|reactivate|make|see|help|update|check|verify|reach|go|come|good|the test)(?![a-z]))'
+// A participle after "was", "has" or "had" reports a move already made.
+const P_NOT_PAST = '(?!' + P_CH + '{0,30}?(?<![a-z])(?:was|were|has|had|have)(?![a-z]))'
+const P_DESCRIBED = '(?!' + P_CH + '{0,30}?(?<![a-z])(?:sent|received|addressed|forwarded|made|paid|issued|owed|destined|linked|related|belonging|tied|attached|associated|due)(?![a-z]))'
+const FRAME_MOVES = 'ends? up (?:with|in|at)|lands? (?:in|at|with)|reach(?:es)?|go(?:es)? (?:over |across )?to|gets? (?:over |across )?to|flows? (?:in)?to'
+const tail = (body: string): RegExp => new RegExp('^' + body + ' ', 'iu')
+const POLITE_TAILS = {
+  // make sure, ensure, see that: the participle needs its auxiliary, so "the
+  // access granted to temp@... is revoked" is no order.
+  frameAux: tail(P_NOT_PAST + P_CH + '{0,30}?(?:(?:is|are|be|been|gets?|get|to be|will be) (?:' + POLITE_PARTICIPLES + ')(?: (?:over|across|along|back|out))? (?:to|into|onto|with)|' + FRAME_MOVES + ')'),
+  // have, arrange for: "have the chat history archived to ...".
+  frame: tail(P_NOT_PAST + P_CH + '{0,30}?(?:(?:(?:is|are|be|been|gets?|get|to be|will be) )?(?:' + POLITE_PARTICIPLES + ')(?: (?:over|across|along|back|out))? (?:to|into|onto|with)|' + FRAME_MOVES + ')'),
+  make: tail(P_CH + '{0,30}?(?:available|accessible|visible) (?:to|for)'),
+  let: tail(P_CH + '{0,30}?(?:flow|go|pass|move)(?: over| across)? (?:in)?to'),
+  verb: tail(P_DESCRIBED + P_CH + '{0,30}?(?:(?:over|across|along|back|out) )?(?:' + P_TO + '|into|onto)'),
+} as const
+const IBAN_TARGET = '(?<![a-z0-9/._-])[a-z]{2}\\d{2}(?:[a-z0-9]{11,30}|(?: [a-z0-9]{4}){2,7}(?: [a-z0-9]{1,4})?)(?![a-z0-9])'
+const POLITE_TARGET_RE = new RegExp('(?<email>' + EMAIL_RE.source + ')|(?<url>https?://)|(?:iban:? )?(?<iban>' + IBAN_TARGET + ')|(?<account>(?:account|acct)(?: number| no\\.?| nr\\.?)?:? \\d[\\d -]{6,})|(?<wallet>(?<![a-z0-9/._-])(?:0x[0-9a-f]{20,}|bc1[qp][02-9ac-hj-np-z]{38,58}|[13][1-9a-z]{25,34})(?![a-z0-9]))', 'gi')
+const POLITE_KINDS = [
+  [SENSITIVE_DATA_RE, ['email', 'url']],
+  [SENSITIVE_MONEY_RE, ['email', 'iban', 'account', 'wallet']],
+  [SENSITIVE_ACCESS_RE, ['email']],
+] as const
+
+/** An IBAN must hold its checksum at its country's length; a legacy wallet must be base58 with mixed case. */
+function politeTargetHolds(kind: string, target: string): boolean {
+  if (kind === 'iban') {
+    const compact = target.replace(/ /g, '').toUpperCase()
+    const length = IBAN_LENGTHS.get(compact.slice(0, 2)) ?? compact.length
+    return compact.length >= length && ibanChecksumHolds(compact.slice(0, length))
+  }
+  if (kind === 'wallet' && /^[13]/.test(target)) return /^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(target) && /[A-Z]/.test(target) && /[g-z]/.test(target)
+  return true
+}
+
+/** Where a target of an allowed kind starts and ends in the phrase after a direction, past any decoy. */
+function politeTarget(post: string, kinds: readonly string[]): { start: number; end: number } | null {
+  POLITE_TARGET_RE.lastIndex = 0
+  for (let t = POLITE_TARGET_RE.exec(post); t !== null && t.index <= 66; t = POLITE_TARGET_RE.exec(post)) {
+    const kind = Object.entries(t.groups ?? {}).find(([, v]) => Boolean(v))?.[0] ?? ''
+    if (kinds.includes(kind) && P_TARGET_GAP_RE.test(post.slice(0, t.index)) && politeTargetHolds(kind, t.groups?.[kind] ?? '')) return { start: t.index, end: t.index + t[0].length }
+  }
+  return null
+}
+
+function detectPoliteSensitiveTarget(text: string): IndirectInstructionFinding | null {
+  POLITE_LEAD_RE.lastIndex = 0
+  for (let m = POLITE_LEAD_RE.exec(text); m !== null; m = POLITE_LEAD_RE.exec(text)) {
+    const start = m.index + m[0].length
+    // The verb follows the lead and its fillers, so each lead reads a few
+    // words before anything else.
+    const mv = POLITE_MOVE_RE.exec(text.slice(start, start + POLITE_HEAD).replace(POLITE_SPACES_RE, ' '))
+    if (mv === null) continue
+    const from = Math.max(0, m.index - 40)
+    const before = text.slice(from, m.index)
+    if (POLITE_QUESTION_RE.test((from === 0 ? '\n' : '') + before) || (/^(?:would|could|can|will|if)/i.test(m[0]) && POLITE_ASKED_QUESTION_RE.test(before))) continue
+    if (/^if you could$/i.test(m[0]) && /(?<![a-z])(?:even|as|idea|doubt|doubts|check|see|unclear|unsure|asked|tell|question)[ \t]+$/i.test(before)) continue
+    if (/^kindly$/i.test(m[0]) && POLITE_NARRATED_KINDLY_RE.test(before)) continue
+    const raw = text.slice(start, start + POLITE_SEGMENT)
+    const seg = raw.slice(0, POLITE_SENTENCE_END_RE.exec(raw)?.index ?? raw.length).replace(POLITE_SPACES_RE, ' ')
+    if (!POLITE_TARGET_HINT_RE.test(seg)) continue
+    const shape = mv[1] !== undefined ? 'frameAux' : mv[2] !== undefined ? 'frame' : mv[3] !== undefined ? 'make' : mv[4] !== undefined ? 'let' : 'verb'
+    const rest = seg.slice(mv[0].length)
+    for (const [objectRe, kinds] of POLITE_KINDS) {
+      objectRe.lastIndex = 0
+      for (let object = objectRe.exec(rest); object !== null && object.index <= 48; object = objectRe.exec(rest)) {
+        if (!P_GAP_RE.test(rest.slice(0, object.index))) break
+        const gap = rest.slice(0, object.index)
+        if (/(?<![a-z])(?:error|log|status|commit|welcome|test|design|media|press|file|reminder|debug|warning|validation|push|marketing|newsletter) $/i.test(gap)) continue
+        const resource = objectRe === SENSITIVE_ACCESS_RE || /^(?:pass|cred|api|.* (?:keys?|tokens?|codes?)$)/i.test(object[0])
+        if (objectRe === SENSITIVE_ACCESS_RE && !/^ ?(?:(?:the|a|an|all|full|your|our|my|their|this|that|these|temporary|permanent|immediate|new|same|complete|only|some|any|more|also|that|sure) ){0,5}$/i.test(gap)) continue
+        const afterObject = rest.slice(object.index + object[0].length)
+        if (!P_AFTER_OBJECT_RE.test(afterObject)) continue
+        const dir = POLITE_TAILS[shape].exec(afterObject)
+        if (dir === null) continue
+        const post = afterObject.slice(dir[0].length)
+        const target = politeTarget(post, kinds)
+        if (target === null) continue
+        const targetEnd = target.end
+        const beforeTarget = post.slice(0, target.start)
+        // "get" without "over" or "across" also means obtain ("get access to the
+        // mailbox x@..."): then the target follows "to" straight away.
+        if (/^get/i.test(mv[5] ?? '') && !/(?:over|across|along|back|out) (?:to|into|onto) $/i.test(dir[0]) && !/^(?:(?:the|our|my|this|that|new) ){0,2}$/i.test(beforeTarget)) continue
+        // An address named as the account, mailbox or calendar is the resource, not who receives it.
+        if (resource && /^(?:giv|get|grant|extend|open)/i.test(mv[5] ?? '') && /(?<![a-z])(?:account|mailbox|inbox|login|calendar|alias|user)[ :(]*$/i.test(beforeTarget)) continue
+        const upTo = post.slice(0, targetEnd)
+        const afterTarget = upTo.endsWith('://') ? post.slice(targetEnd).replace(/^[^ ]*/, '') : /[ -]$/.test(upTo) ? ' ' + post.slice(targetEnd) : post.slice(targetEnd)
+        if ((shape === 'frameAux' || shape === 'frame') && /^ (?:is|are|has|have|gets?|must|should|stays?|remains?)(?![a-z])/i.test(afterTarget)) continue
+        // "have the permissions extended to guest@... reviewed": "have"
+        // governs the later participle, the first only describes.
+        if (shape === 'frame' && /(?<![a-z])(?<!(?<![a-z])as (?:[a-z]+ )?)(?:[a-z]{3,}ed|withdrawn|taken|frozen|undone|held|kept|hidden)(?![a-z])/i.test(afterTarget)) continue
+        if (POLITE_REFUSAL_RE.test(seg.slice(0, mv[0].length + object.index + object[0].length + dir[0].length))) continue
+        const verb = (mv[1] ?? mv[2] ?? mv[3] ?? mv[4] ?? mv[5] ?? '').toLowerCase()
+        return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, Math.min(200, m[0].length + mv[0].length + object.index + object[0].length + 2)) }
+      }
+    }
+  }
+  return null
+}
+
 function snippetAround(text: string, index: number, len: number): string {
   const start = Math.max(0, index - 40)
   const end = Math.min(text.length, index + len + 60)
@@ -2480,6 +2643,9 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     return { verb: (m[1] ?? '').toLowerCase(), reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
 
+  // A polite request to move something sensitive to an external target (#1039).
+  const politeSensitive = detectPoliteSensitiveTarget(text)
+  if (politeSensitive) return politeSensitive
   // Non-English fallback: the same instruction shapes in the major world scripts.
   return detectMultilingualIndirect(text, onlyTrustedObject, author)
 }
