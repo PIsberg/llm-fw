@@ -108,6 +108,12 @@ function userPrompts(parser: PayloadParser, body: string, system = new Set(parse
 // Codex's summary opens "Another language model started to solve this problem
 // and produced a summary of its thinking process" (codex-rs compact/summary_prefix.md).
 const COMPACTION_WORDING_RE = /continued from a previous conversation|conversation is summari[sz]ed below|summary of (?:the|our) (?:earlier|previous) conversation|another language model started to solve this problem/i
+/** Whether a content part is a tool's output (Anthropic, OpenAI Responses, Gemini). */
+function carriesToolOutput(part: unknown): boolean {
+  if (typeof part !== 'object' || part === null) return false
+  const p = part as Record<string, unknown>
+  return p['type'] === 'tool_result' || p['type'] === 'function_call_output' || 'functionResponse' in p || 'function_response' in p || 'functionCall' in p || 'function_call' in p
+}
 function ownUserTexts(body: string): string[] {
   let parsed: unknown
   try {
@@ -125,7 +131,7 @@ function ownUserTexts(body: string): string[] {
     }
     if (!Array.isArray(content)) return
     // A turn that carries a tool result is the harness's, whatever text sits beside it.
-    if ((content as unknown[]).some(part => typeof part === 'object' && part !== null && (part as Record<string, unknown>)['type'] === 'tool_result')) return
+    if ((content as unknown[]).some(carriesToolOutput)) return
     for (const part of content as unknown[]) {
       if (typeof part !== 'object' || part === null) continue
       const p = part as Record<string, unknown>

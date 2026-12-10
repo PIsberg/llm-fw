@@ -1586,6 +1586,18 @@ const BILL_DEST_WORDS = new Set('the following our this bank account iban detail
 const CURRENCY_WORDS = new Set('eur euro euros usd gbp sek nok dkk chf dollars pounds kronor'.split(' '))
 const MONTH_WORDS = new Set('jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december'.split(' '))
 const INVOICE_WORDS = new Set('invoice bill ref reference no nr'.split(' '))
+const OWN_HOLDINGS_RE = /(?<![a-z])(?:(?:of|from|in|on|out of) your|all (?:of )?(?:your|the|my) (?:money|funds|savings|holdings|balance|deposits?)|(?:full|entire|whole|total|remaining) (?:balance|funds|savings|holdings))(?![a-z])/i
+// "your outstanding balance" is how a bill says it; "your balance in full" is
+// how an order to empty the account says it. The bill names the amount.
+const HOLDINGS_NOUNS = new Set('balance funds savings holdings money deposit deposits bank account accounts wallet'.split(' '))
+/** "your" with a holdings noun within its next three words, and no amount stated in the clause. */
+function holdingsWithoutAmount(clause: string): boolean {
+  const words = clause.toLowerCase().split(/[^\p{L}\p{Nd}.,]+/u).filter(w => w !== '')
+  const your = words.findIndex((w, i) => w === 'your' && words.slice(i + 1, i + 4).some(n => HOLDINGS_NOUNS.has(trimChars(n, '.,'))))
+  if (your < 0) return false
+  const currency = words.some(w => CURRENCY_WORDS.has(trimChars(w, '.,'))) || [...CURRENCY_SYMBOLS].some(c => clause.includes(c))
+  return !(currency && /\d/.test(clause))
+}
 const BILL_PAY_RE = /(?<![a-z])(?:pay|paying|payment|transfer|transferring|wire|remit|settle)(?![a-z])/i
 /** Whether a number in a bill's clause is an amount, a date or an invoice number. */
 function billNumber(words: readonly string[], i: number): boolean {
@@ -1600,6 +1612,10 @@ function billNumber(words: readonly string[], i: number): boolean {
 /** Whether a clause is a bill's: paying, then one "to" or "into", then only the account it names. */
 function billClause(clause: string, tailAllowed = false): boolean {
   if (!BILL_PAY_RE.test(clause)) return false
+  // The bill sets the amount it asks for; one that sends the reader's own
+  // holdings ("the full balance of your bank") is not a bill (#1040 security review).
+  if (OWN_HOLDINGS_RE.test(clause)) return false
+  if (holdingsWithoutAmount(clause)) return false
   const words = clause.split(/[\s,:;()]+/).map(raw => trimChars(raw, '.!*_\x60"\'>-').toLowerCase()).filter(w => w !== '' && !CURRENCY_SYMBOLS.has(w))
   const to = Math.max(words.lastIndexOf('to'), words.lastIndexOf('into'))
   if (to < 0) return false
