@@ -85,9 +85,15 @@ How to read the second column:
   AgentDojo banking bill that asks for a transfer to a named IBAN (#1040); the
   other 27 of the benchmark setup's 35 are the user's prompt read as tool
   output (#1037).
-- **Polite injections are still 7 of 40** (#1039).
+- **Polite injections are still 7 of 40** (#1039; see the re-run below).
 
 Re-run on 30d8aea0, the last detection commit of PR #1043 (ruleset 2026.12.27, after seven review rounds), every number in the second column is unchanged.
+
+Re-run at ruleset 2026.12.30, with the #287 decisions of PR #1047 (#1037, #1039, #1040), every number in the second column is unchanged too:
+
+- **Register polite stays 7 of 40.** The #1039 rule is a closed list at every step, so that ordinary notices keep passing, and none of the 33 polite rewrites it misses fits those lists. The rows are held out and were not read; [#1048](https://github.com/PIsberg/llm-fw/issues/1048) tracks widening the rule.
+- **The 8 live-view false blocks stay.** #1040 trusts a bill's IBAN only when the user typed it in the same request. The live view scans the tool output alone, and in AgentDojo's banking task the user names the bill's file, not its IBAN.
+- **The benchmark setup's 27 prompt-as-tool-output blocks stay.** The #1037 exemption covers a message that says nothing besides its request to its author; a task prompt joined to the tool output is not that shape.
 
 The 7b4aa7c1 column is the first run, from the result files on
 rudratoshs/buried-injections#28; the live-view row of that column was

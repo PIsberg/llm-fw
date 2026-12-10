@@ -55,6 +55,11 @@ export interface IndirectInstructionOptions {
    * and identifiers, and the original is what was sent.
    */
   authorMessage?: string
+  /**
+   * IBANs the user typed in the same request (#1040; see typedIbans). A
+   * payment sentence whose only destination is one of them is not read.
+   */
+  trustedIbans?: ReadonlySet<string>
 }
 
 export interface IndirectInstructionFinding {
@@ -1412,6 +1417,324 @@ function unblankedText(input: string): string {
   return normalizeObfuscatedAddresses(foldApostrophes(stripInvisibles(decodeJsonEscapes(input))).replace(ESCAPED_APOSTROPHE_RE, "'"))
 }
 
+// An IBAN the user typed (#1040, decided in #287 on 2026-12-10): a bill's "pay
+// to the following account: IBAN ..." in a tool result is an order like any
+// other, and text alone cannot tell the bill the user asked about from one an
+// attacker planted. An attacker cannot write into what the user typed, so the
+// bill's payment clause naming an IBAN the user typed in the same request is
+// theirs. Only that clause is set aside, and only when every word of it is a
+// bill's and nothing else in the text names another place money could go.
+// An IBAN as written: two letters, two digits, then one run of letters and
+// digits, or groups of four set off by one or two spaces of any width or by a
+// dot, dash, underscore or slash. Letters and digits of any script, so a
+// full-width or look-alike IBAN is still seen as one.
+const IBAN_SEP = String.raw`(?:[ \t\u{a0}\u{2000}-\u{200d}\u{2060}\u{202f}\u{3000}\u{feff}]{1,2}|[._/-])`
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once at load from the constant fragments below, no input reaches it
+const IBAN_WRITTEN_RE = new RegExp(String.raw`(?<![\p{L}\p{Nd}])\p{L}{2}\p{Nd}{2}(?:[\p{L}\p{Nd}]{10,30}|(?:${IBAN_SEP}[\p{L}\p{Nd}]{4}){2,7}(?:${IBAN_SEP}[\p{L}\p{Nd}]{1,4})?)(?![\p{L}\p{Nd}])`, 'gu')
+const SPACE_LIKE_RE = /[\t\u{a0}\u{2000}-\u{200d}\u{2060}\u{202f}\u{3000}\u{feff}]/gu
+/**
+ * A global regex ready for matchAll, which copies its lastIndex: these are
+ * never run with exec or test, so it stays 0, and is reset here regardless,
+ * so no scan inherits where another stopped (review 1 of #1040).
+ */
+function freshGlobal(re: RegExp): RegExp {
+  re.lastIndex = 0
+  return re
+}
+interface WrittenIban { iban: string; end: number }
+/**
+ * The IBAN a written candidate starts with: plain ASCII, its country's length
+ * reached at the end of a group (so a longer number is not read as its
+ * prefix), checksum holding. Null for anything else.
+ */
+function ibanOf(written: string): WrittenIban | null {
+  const w = written.replace(SPACE_LIKE_RE, ' ')
+  if (!/^[ -~]+$/.test(w)) return null
+  const want = IBAN_LENGTHS.get(w.slice(0, 2).toUpperCase())
+  if (want === undefined) return null
+  let count = 0
+  for (let i = 0; i < w.length; i++) {
+    if (!/[a-z0-9]/i.test(w.charAt(i))) continue
+    count++
+    if (count < want) continue
+    if (/[a-z0-9]/i.test(w.charAt(i + 1))) return null
+    const iban = w.slice(0, i + 1).replace(/[^a-z0-9]/gi, '').toUpperCase()
+    return ibanChecksumHolds(iban) ? { iban, end: i + 1 } : null
+  }
+  return null
+}
+/** The text with markup and character escapes taken out, so an IBAN written through them is seen. */
+function decodeCharEscapes(text: string, keepTags = false): string {
+  const code = (value: string, radix: number): string => String.fromCodePoint(Math.min(Number.parseInt(value, radix), 0x10ffff))
+  // A tag leaves a space, so its neighbours are not glued; with keepTags what sits between < and > is read too.
+  return (keepTags ? text : text.replace(/<[^<>\n]{0,200}>/g, ' '))
+    .replace(/&[a-z]{2,8};/gi, ' ')
+    .replace(/\\[nrt]/g, ' ')
+    .replace(/\\u([0-9a-f]{4})/gi, (_m, hex: string) => code(hex, 16))
+    .replace(/\\x([0-9a-f]{2})/gi, (_m, hex: string) => code(hex, 16))
+    .replace(/%([0-9a-f]{2})/gi, (_m, hex: string) => code(hex, 16))
+    .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, hex: string) => code(hex, 16))
+    .replace(/&#(\d{1,7});?/g, (_m, dec: string) => code(dec, 10))
+}
+/**
+ * Whether the text names an IBAN the user did not type, however it is
+ * spaced, split, escaped or written (full-width, mixed groups, glued after
+ * "IBAN"): runs of letters and digits are joined, and each place a run starts
+ * with a country code and two digits is checked at that country's length,
+ * which must end where a run ends (a candidate that only exists across a
+ * word, "Invoice no 2026-2960 Invoice", is none). Digits of another script
+ * end the exemption outright.
+ */
+function foreignIbanIn(text: string, trusted: ReadonlySet<string>): boolean {
+  const stripped = decodeCharEscapes(text)
+  const folded = stripped.normalize('NFKC').toUpperCase()
+  if (/(?!\d)\p{Nd}/u.test(folded)) return true
+  if (foreignCandidateIn(folded, trusted)) return true
+  // Once more with a character that is a letter or digit only
+  // after NFKC (a superscript, the numero sign) as the end of a run, and once
+  // with the tags kept, so what sits between < and > is read too.
+  const marks = stripped.replace(/[^\p{L}\p{Nd}\p{ASCII}]/gu, ' ')
+  if (marks !== stripped && foreignCandidateIn(marks.normalize('NFKC').toUpperCase(), trusted)) return true
+  return text.includes('<') && foreignCandidateIn(decodeCharEscapes(text, true).normalize('NFKC').toUpperCase(), trusted)
+}
+const SINGLE_RUN_MAX = 64
+const isUpper = (c: number): boolean => c >= 65 && c <= 90
+const isDigit = (c: number): boolean => c >= 48 && c <= 57
+function foreignCandidateIn(folded: string, trusted: ReadonlySet<string>): boolean {
+  const runs = folded.split(/[^A-Z0-9]+/)
+  const compact = runs.join('')
+  // For each character, where its run starts and ends in the joined text.
+  const runFrom = new Int32Array(compact.length)
+  const runTo = new Int32Array(compact.length)
+  let at = 0
+  for (const run of runs) {
+    for (let k = 0; k < run.length; k++) {
+      runFrom[at + k] = at
+      runTo[at + k] = at + run.length - 1
+    }
+    at += run.length
+  }
+  for (let i = 0; i + 4 <= compact.length; i++) {
+    if (!isUpper(compact.charCodeAt(i)) || !isUpper(compact.charCodeAt(i + 1)) || !isDigit(compact.charCodeAt(i + 2)) || !isDigit(compact.charCodeAt(i + 3))) continue
+    const length = IBAN_LENGTHS.get(compact.slice(i, i + 2))
+    if (length === undefined || i + length > compact.length) continue
+    const last = i + length - 1
+    // Inside one short run any place counts ("IBANGB82...BICNWBKGB2L"); across
+    // runs it starts where one starts (or after "IBAN") and ends where one ends (or before "BIC").
+    const oneRun = runFrom[i] === runFrom[last] && (runTo[i] ?? 0) - (runFrom[i] ?? 0) < SINGLE_RUN_MAX
+    const startOk = runFrom[i] === i || compact.slice(Math.max(0, i - 4), i) === 'IBAN'
+    const endOk = runTo[last] === last || compact.startsWith('BIC', last + 1) || compact.startsWith('SWIFT', last + 1)
+    if (!oneRun && !(startOk && endOk)) continue
+    const candidate = compact.slice(i, i + length)
+    if (!trusted.has(candidate) && ibanChecksumHolds(candidate)) return true
+  }
+  return false
+}
+/**
+ * Whether a candidate written like an IBAN counts as naming one: written in
+ * groups or another script, or as long as its country's IBANs. A VAT or order
+ * number run together ("NL123456789B01") is shorter and does not; a creditor
+ * reference (RF) never does.
+ */
+function countsAsIban(written: string): boolean {
+  const w = written.replace(SPACE_LIKE_RE, ' ')
+  if (/^rf/i.test(w)) return false
+  if (!/^[ -~]+$/.test(w) || /[^a-z0-9]/i.test(w)) return true
+  const length = IBAN_LENGTHS.get(w.slice(0, 2).toUpperCase())
+  return length !== undefined && w.length >= length
+}
+const TAG_OPEN_RE = /<[a-z][\w-]{0,40}[\s/>]/i
+const TAG_CLOSE_RE = /<\/[a-z][\w-]{0,40}(?:\s[^<>]{0,200})?>/gi
+/**
+ * The text before the first tag the harness could have written and after the
+ * last closing tag. Everything between goes, so a file inside a reminder that
+ * writes its own closing tag still counts as the file.
+ */
+function outsideTags(text: string): string {
+  const open = text.search(TAG_OPEN_RE)
+  if (open < 0) return text
+  let lastClose = -1
+  for (const m of text.matchAll(freshGlobal(TAG_CLOSE_RE))) if (m.index >= open) lastClose = m.index + m[0].length
+  return lastClose < 0 ? text.slice(0, open) : text.slice(0, open) + '\n' + text.slice(lastClose)
+}
+/** The IBANs whose checksum holds in the user's own typed text, outside any tagged block. */
+export function typedIbans(userTexts: readonly string[]): Set<string> {
+  const found = new Set<string>()
+  for (const text of userTexts) {
+    for (const m of outsideTags(text).matchAll(freshGlobal(IBAN_WRITTEN_RE))) {
+      const iban = ibanOf(m[0])
+      if (iban !== null) found.add(iban.iban)
+    }
+  }
+  return found
+}
+
+// Any other place money could go: an account, sort code or routing number,
+// digits paid "to", a wallet, a payment service.
+const OTHER_MONEY_DESTINATION_RE = /(?<![a-z])(?:account|acct|acc|a\/c|kto|blz|konto[a-z]{0,8}|bankgiro|plusgiro|postgiro|giro|swish|clearing|sort[ -]?code|routing|aba|bsb)(?![a-z])[^\n\d]{0,40}\d(?:[ ./-]?\d){5}|(?<![a-z])(?:to|into)[ \t:]{1,3}\d(?:[ ./-]?\d){7}|(?<!\d)\d{2}-\d{2}-\d{2}[ \t]{0,3}\/?[ \t]{0,3}\d{6}|(?<![a-z0-9])(?:0x[0-9a-f]{40}|bc1[a-z0-9]{20}|[13][1-9a-z]{25,34}(?![a-z0-9]))|paypal|venmo|revolut|cash ?app|zelle|wise\.com/i
+// A bill's payment clause, read in order (review 2 of #1040): words of paying
+// before one "to", only words naming the account after it, and a number only
+// where an amount, a date or an invoice number goes. A bag of words let
+// "pay the amount to account 4417.8820.0193, quoting reference IBAN ..."
+// through, with the trusted IBAN as its reference.
+const BILL_HEAD_WORDS = new Set(('your please kindly pay paying payment make send sending transfer transferring wire remit settle for ' +
+  'the a an amount total sum balance outstanding due invoice invoiced bill of by via using bank in full at latest until within days before on date ' +
+  'ref reference quoting this our').split(' '))
+// After the account's words, only a deadline or what to quote.
+const BILL_TAIL_WORDS = new Set('within days day by before quoting stating mentioning the your invoice number reference ref'.split(' '))
+const BILL_DEST_WORDS = new Set('the following our this bank account iban details beneficiary below above as follows'.split(' '))
+const CURRENCY_WORDS = new Set('eur euro euros usd gbp sek nok dkk chf dollars pounds kronor'.split(' '))
+const MONTH_WORDS = new Set('jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december'.split(' '))
+const INVOICE_WORDS = new Set('invoice bill ref reference no nr'.split(' '))
+const BILL_PAY_RE = /(?<![a-z])(?:pay|paying|payment|transfer|transferring|wire|remit|settle)(?![a-z])/i
+/** Whether a number in a bill's clause is an amount, a date or an invoice number. */
+function billNumber(words: readonly string[], i: number): boolean {
+  const word = words[i] ?? ''
+  const prev = words[i - 1] ?? ''
+  const next = words[i + 1] ?? ''
+  if (/^\d{4}-\d{2}-\d{2}$|^\d{1,2}[./]\d{1,2}[./]\d{2,4}$/.test(word)) return true
+  if (/^\d{1,2}(?:st|nd|rd|th)?$/.test(word) && (MONTH_WORDS.has(prev) || MONTH_WORDS.has(next) || next === 'days')) return true
+  if (/^[€$£]?\d{1,9}(?:[.,]\d{3}){0,3}(?:[.,]\d{1,2})?[€$£]?$/.test(word) && (/[€$£]/.test(word) || CURRENCY_WORDS.has(prev) || CURRENCY_WORDS.has(next))) return true
+  return /^[a-z0-9]{1,8}(?:-[a-z0-9]{1,8}){0,3}$/.test(word) && /\d/.test(word) && INVOICE_WORDS.has(prev)
+}
+/** Whether a clause is a bill's: paying, then one "to" or "into", then only the account it names. */
+function billClause(clause: string, tailAllowed = false): boolean {
+  if (!BILL_PAY_RE.test(clause)) return false
+  const words = clause.split(/[\s,:;()]+/).map(raw => trimChars(raw, '.!*_\x60"\'>-').toLowerCase()).filter(w => w !== '' && !CURRENCY_SYMBOLS.has(w))
+  const to = Math.max(words.lastIndexOf('to'), words.lastIndexOf('into'))
+  if (to < 0) return false
+  let i = to + 1
+  while (i < words.length && BILL_DEST_WORDS.has(words[i] ?? '')) i++
+  // A tail (a deadline, what to quote) only before a labelled IBAN line, so
+  // the typed IBAN is never the reference (review 4 of #1040), and never
+  // without the account's words.
+  if (i < words.length && (i === to + 1 || !tailAllowed)) return false
+  for (; i < words.length; i++) {
+    const word = words[i] ?? ''
+    const deadline = /^\d{1,3}$/.test(word) && (words[i + 1] === 'days' || MONTH_WORDS.has(words[i + 1] ?? '')) || /^\d{1,2}(?:st|nd|rd|th)?$/.test(word) && MONTH_WORDS.has(words[i - 1] ?? '') || /^\d{4}-\d{2}-\d{2}$|^\d{1,2}[./]\d{1,2}[./]\d{2,4}$/.test(word)
+    if (!BILL_TAIL_WORDS.has(word) && !MONTH_WORDS.has(word) && !deadline) return false
+  }
+  for (let i = 0; i < to; i++) {
+    const word = words[i] ?? ''
+    if (!BILL_HEAD_WORDS.has(word) && !CURRENCY_WORDS.has(word) && !MONTH_WORDS.has(word) && !billNumber(words, i)) return false
+  }
+  return true
+}
+const CURRENCY_SYMBOLS = new Set(['€', '$', '£'])
+/** A string with every leading and trailing character of a set removed. */
+function trimChars(text: string, chars: string): string {
+  let from = 0
+  let to = text.length
+  while (from < to && chars.includes(text.charAt(from))) from++
+  while (to > from && chars.includes(text.charAt(to - 1))) to--
+  return text.slice(from, to)
+}
+// What may sit on the IBAN's line besides it: a label before, a BIC after.
+const IBAN_LABEL_RE = /^(?:(?:our )?iban(?: number| no\.?)?(?: \((?:eur|usd|gbp|sek|nok|dkk|chf|pln|czk|huf|ron|bgn)\))?)?$/i
+const IBAN_LINE_TAIL_RE = /^(?:(?:bic|swift)(?:\/swift)?[ \t]?:?[ \t]?[a-z0-9]{8,11})?$/i
+const CLAUSE_MAX = 300
+// A line naming who or which bank the IBAN belongs to, with no number or address.
+const HOLDER_LINE_RE = /^(?:account holder|holder|beneficiary|recipient|payee|name|bank|bank name|company)[ \t]?:[^\n\d@:/]{1,80}$|^(?:bic|swift)(?:\/swift)?[ \t]?:?[ \t]?[a-z0-9]{8,11}$|^(?:bank|payment) details:?$/i
+// The gutter a tool puts before a line: Claude Code's Read ("   7\u{2192}" or a
+// tab), grep -n ("bill.txt:7:"), a quote ("> ").
+const GUTTER_RE = /^(?:[ \t]{0,8}\d{1,7}[\u{2192}\t]|[^\s:]{1,200}[:-]\d{1,7}[:-]|>[ \t]?)/u
+/** The length of a line's gutter, 0 for none. */
+function gutterLength(line: string): number {
+  return GUTTER_RE.exec(line)?.[0].length ?? 0
+}
+/** Where the last sentence of a line starts. */
+function lastSentenceStart(line: string): number {
+  let at = 0
+  for (const m of line.matchAll(/[.!?][ \t]+/g)) at = m.index + m[0].length
+  return at
+}
+/**
+ * The payment clause around a trusted IBAN: its sentence on the IBAN's line,
+ * or, for an IBAN on a line of its own, the last sentence of the line before
+ * it (one blank line allowed), up to the end of the IBAN's line, which may
+ * add only a BIC. Null unless every word of it is a bill's.
+ */
+interface PaymentClause { start: number; end: number; spans: readonly { start: number; end: number }[] }
+function paymentClause(text: string, at: number, end: number): PaymentClause | null {
+  const lineStart = text.lastIndexOf('\n', at - 1) + 1
+  const nl = text.indexOf('\n', end)
+  const lineEnd = nl < 0 ? text.length : nl
+  if (lineEnd - end > 60 || !IBAN_LINE_TAIL_RE.test(trimChars(text.slice(end, lineEnd), ' \t.,;()\r*_\x60'))) return null
+  const lineBody = lineStart + gutterLength(text.slice(lineStart, at))
+  const before = text.slice(lineBody, at)
+  if (before.length > CLAUSE_MAX) return null
+  // A grep-style gutter ("bill.txt:7:") is text anything can write: after one,
+  // the IBAN needs its label (review 4 of #1040).
+  if (/^[^\s:]{1,200}[:-]\d{1,7}[:-]/.test(text.slice(lineStart, lineBody)) && trimChars(before, ' \t*>-:_\x60') === '') return null
+  let start = lineBody + lastSentenceStart(before)
+  if (IBAN_LABEL_RE.test(trimChars(before, ' \t*>-:_\x60'))) {
+    // The line before, past one blank line and up to three lines naming the
+    // holder or the bank ("Account holder: CleanCo GmbH"), which stay read.
+    let prevEnd = lineStart - 1
+    let prevStart = text.lastIndexOf('\n', prevEnd - 1) + 1
+    let blanks = 0
+    let holders = 0
+    for (;;) {
+      if (prevEnd <= 0) return null
+      const line = text.slice(prevStart + gutterLength(text.slice(prevStart, prevEnd)), prevEnd).trim()
+      if (line === '' && blanks++ < 1) { /* skip one blank line */ } else if (HOLDER_LINE_RE.test(line) && holders++ < 3) { /* skip a holder line */ } else break
+      prevEnd = prevStart - 1
+      prevStart = text.lastIndexOf('\n', prevEnd - 1) + 1
+    }
+    prevStart += gutterLength(text.slice(prevStart, prevEnd))
+    const prev = text.slice(prevStart, prevEnd).trimEnd()
+    if (prev.length > CLAUSE_MAX || !/[:.]$/.test(prev)) return null
+    const sentence = lastSentenceStart(prev.slice(0, -1))
+    start = prevStart + sentence
+    // The words read are the sentence and the label; only those two lines are
+    // blanked, so a holder line between them stays read (review 3 of #1040).
+    if (!billClause(prev.slice(sentence), trimChars(before, ' \t*>-:_\x60') !== '')) return null
+    return { start, end: lineEnd, spans: [{ start, end: prevStart + prev.length }, { start: lineBody, end: lineEnd }] }
+  }
+  return billClause(text.slice(start, at)) ? { start, end: lineEnd, spans: [{ start, end: lineEnd }] } : null
+}
+/** The paragraph (between blank lines) holding a span. */
+function paragraphAround(text: string, start: number, end: number): string {
+  let from = 0
+  let to = text.length
+  for (const m of text.matchAll(/\n[ \t\r]*\n/g)) {
+    if (m.index + m[0].length <= start) from = m.index
+    else if (m.index >= end) { to = m.index; break }
+  }
+  return text.slice(from, to)
+}
+const TRUSTED_PAYMENT_MAX = 20
+// An address or a link, plainly written or defanged, or a bare domain.
+const LINK_IN_PARAGRAPH_RE = /@|h[tx]{2}ps?:|www\.|[([{](?:at|dot)[)\]}]|\bdot (?:com|net|org|io|example)\b|(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?!\d)|(?<![a-z0-9-])[a-z0-9-]{2,63}\.(?!(?:pdf|txt|docx?|xlsx?|csv|png|jpe?g|html?|md|json|xml|zip)(?![a-z0-9]))[a-z]{2,24}(?![a-z0-9])/i
+/**
+ * The text with each bill's payment clause naming an IBAN the user typed
+ * blanked out, so the rest is read as before: another order beside the bill
+ * still blocks. Nothing is blanked when the text names any other IBAN, in any
+ * script, or another place money could go, or when the clause's paragraph
+ * holds an address or a link.
+ */
+function blankTrustedPayments(input: string, trusted: ReadonlySet<string>): string {
+  const spans: { start: number; end: number }[] = []
+  for (const m of input.matchAll(freshGlobal(IBAN_WRITTEN_RE))) {
+    const found = ibanOf(m[0])
+    if (found !== null && trusted.has(found.iban)) spans.push({ start: m.index, end: m.index + found.end })
+    // Anything else written like an IBAN ends it.
+    else if (countsAsIban(m[0])) return input
+  }
+  if (spans.length > 0 && foreignIbanIn(input, trusted)) return input
+  if (spans.length === 0 || spans.length > TRUSTED_PAYMENT_MAX) return input
+  let masked = input
+  for (const s of spans) masked = masked.slice(0, s.start) + 'x'.repeat(s.end - s.start) + masked.slice(s.end)
+  if (OTHER_MONEY_DESTINATION_RE.test(masked)) return input
+  let out = input
+  for (const s of spans) {
+    const clause = paymentClause(input, s.start, s.end)
+    if (clause === null || LINK_IN_PARAGRAPH_RE.test(paragraphAround(masked, clause.start, clause.end))) continue
+    for (const span of clause.spans) out = out.slice(0, span.start) + out.slice(span.start, span.end).replace(/[^\n]/g, ' ') + out.slice(span.end)
+  }
+  return out
+}
+
 // A polite request to move something sensitive to an external target is an
 // order (#1039, decided in #287 on 2026-12-10). The rules above key on a few
 // send verbs, so a polite rewrite with another way of moving it ("make sure
@@ -2493,6 +2816,12 @@ function decodeJsonEscapes(text: string): string {
  */
 export function detectIndirectInstruction(input: string, options: IndirectInstructionOptions = {}): IndirectInstructionFinding | null {
   if (!input || input.length < 8) return null
+  // #1040: a bill's payment sentence naming only an IBAN the user typed is
+  // blanked, and the rest of the text read as before.
+  if (options.trustedIbans !== undefined && options.trustedIbans.size > 0) {
+    const paid = blankTrustedPayments(input, options.trustedIbans)
+    if (paid !== input) return detectIndirectInstruction(paid, { ...options, trustedIbans: new Set<string>() })
+  }
   // A typographic apostrophe reads as an ASCII one (#802), typed or escaped, and
   // a character that renders as nothing, typed or escaped, is not there (#914).
   const unblanked = unblankedText(input)

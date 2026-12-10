@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.30
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-10). The exemption for a bill naming an IBAN the user typed (#1040) only removes blocks, on tool results in a request whose user typed an IBAN; no request in these corpora carries one. 0 of 31,323 eval verdicts moved (`verdicts:diff` against 2026.12.29).
+
 ## Result, ruleset 2026.12.29
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-10). The polite-request rule (#1039) blocks only a closed list of hand-over phrasings with a sensitive object and a target of its kind in one sentence; no benign row in these corpora has that shape. 0 of 31,323 eval verdicts moved (`verdicts:diff` against 2026.12.28), and over 127,647 tool results from 14 days of the maintainer's own Claude Code and Codex sessions it blocks nothing new.
