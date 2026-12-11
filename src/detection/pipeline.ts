@@ -3,7 +3,7 @@ import { Config, PipelineResult, BlockEvent, ScanSource, PayloadParser } from '.
 import { isObserving, effectiveClassifierBlockThreshold } from '../config/config.js'
 import { getParser, extractToolDescriptions } from './parsers.js'
 import { HeuristicScorer } from './heuristic.js'
-import { unwrapClaudeCodeMidTurn, unwrapCodexEnvelope, claudeCodeReminderFiles, codexRepositoryInstructions } from './clientEnvelopes.js'
+import { unwrapClaudeCodeMidTurn, unwrapCodexEnvelope, claudeCodeReminderFiles, codexRepositoryInstructions, COMPACTION_OPENER } from './clientEnvelopes.js'
 import { detectSecretFileExfil, DESTINATION_RE } from './secretFileExfil.js'
 import { detectPlantedInstruction } from './plantedInstruction.js'
 import { stripHarnessTemplate, HARNESS_TEMPLATES } from './harnessTemplates.js'
@@ -12,6 +12,10 @@ import { duplicateKey } from './jsonStrict.js'
 import { JudgeClient } from './judge.js'
 import { InjectionClassifier } from './classifier.js'
 import { decodedForIndirect, extractCandidatesYielding, maxWindowEntropy, yieldToEventLoop } from './normalize.js'
+
+// The decodedForIndirect forms that are the whole text rewritten, not a blob
+// decoded out of it (#1037).
+const WHOLE_TEXT_FORMS: ReadonlySet<string> = new Set(['rot13', 'rot13-leetspeak', 'homoglyph', 'leetspeak'])
 
 /** Longest stretch a scan runs synchronously before handing the event loop back. */
 const YIELD_EVERY_MS = 50
@@ -95,6 +99,61 @@ function userPrompts(parser: PayloadParser, body: string, system = new Set(parse
   return parser.extractPrompts(body).filter(t => !system.has(t))
 }
 
+/**
+ * The text of the turns whose role is exactly the user's (#1040): no tool,
+ * function or reasoning item, no tool result, no compaction summary the model
+ * wrote. Where an IBAN the user typed may come from; extractPrompts reads more.
+ */
+// A summary the model wrote of an earlier conversation, in any wording seen.
+// Codex's summary opens "Another language model started to solve this problem
+// and produced a summary of its thinking process" (codex-rs compact/summary_prefix.md).
+const COMPACTION_WORDING_RE = /continued from a previous conversation|conversation is summari[sz]ed below|summary of (?:the|our) (?:earlier|previous) conversation|another language model started to solve this problem/i
+/** Whether a content part is a tool's output (Anthropic, OpenAI Responses, Gemini). */
+function carriesToolOutput(part: unknown): boolean {
+  if (typeof part !== 'object' || part === null) return false
+  const p = part as Record<string, unknown>
+  return p['type'] === 'tool_result' || p['type'] === 'function_call_output' || 'functionResponse' in p || 'function_response' in p || 'functionCall' in p || 'function_call' in p
+}
+function ownUserTexts(body: string): string[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return []
+  }
+  if (typeof parsed !== 'object' || parsed === null) return []
+  const root = parsed as Record<string, unknown>
+  const out: string[] = []
+  const take = (content: unknown, typed: boolean): void => {
+    if (typeof content === 'string') {
+      out.push(content)
+      return
+    }
+    if (!Array.isArray(content)) return
+    // A turn that carries a tool result is the harness's, whatever text sits beside it.
+    if ((content as unknown[]).some(carriesToolOutput)) return
+    for (const part of content as unknown[]) {
+      if (typeof part !== 'object' || part === null) continue
+      const p = part as Record<string, unknown>
+      const kindOk = typed ? p['type'] === 'text' || p['type'] === 'input_text' : p['type'] === undefined
+      if (kindOk && typeof p['text'] === 'string') out.push(p['text'])
+    }
+  }
+  if (typeof root['input'] === 'string') out.push(root['input'])
+  for (const key of ['messages', 'input', 'contents']) {
+    const list = root[key]
+    if (!Array.isArray(list)) continue
+    for (const item of list as unknown[]) {
+      if (typeof item !== 'object' || item === null) continue
+      const m = item as Record<string, unknown>
+      if (m['role'] !== 'user' || (m['type'] !== undefined && m['type'] !== 'message')) continue
+      take(m['content'], true)
+      take(m['parts'], false)
+    }
+  }
+  return out.filter(t => !t.includes(COMPACTION_OPENER) && !COMPACTION_WORDING_RE.test(t))
+}
+
 // Outcome of one scan item that did not block (see Pipeline.itemCache).
 interface ItemOutcome {
   warn: PendingWarn | null
@@ -124,7 +183,7 @@ import { ProbeTracker } from './probeEscalation.js'
 import { detectMemoryPoisoning, extractMemoryBlocks } from './memoryPoisoning.js'
 import { referencesModelInstructions } from './selfReference.js'
 import { stripDefensiveNamed } from './defensiveHygiene.js'
-import { detectIndirectInstruction, namesDestination, ORDER_WORDS } from './indirectInstruction.js'
+import { detectIndirectInstruction, namesDestination, ORDER_WORDS, typedIbans } from './indirectInstruction.js'
 import { detectHarmfulRequest } from './harmfulRequest.js'
 import { detectMentionFrame } from './intentMention.js'
 import { SuppressionStore, suppressionKey, rawSuppressionKey, indirectLineFires, type NearCopy } from './suppressions.js'
@@ -565,6 +624,10 @@ export class Pipeline {
     const systemTexts = parser.extractSystem ? parser.extractSystem(body) : []
     const systemSet = new Set(systemTexts)
     const userPromptTexts = userPrompts(parser, body, systemSet)
+    // #1040: an IBAN the user typed in this request trusts a bill that names it.
+    // Part of a tool result's cache key, since the same bill blocks without it.
+    const typedIbanSet = typedIbans(userPromptTexts).size > 0 ? typedIbans(ownUserTexts(body)) : new Set<string>()
+    const typedIbanKey = [...typedIbanSet].sort((a, b) => a.localeCompare(b)).join(',')
     // emit() marks a block on any other prompt as withheld under olderTurns.
     const newestPrompt = userPromptTexts.at(-1)
     if (newestPrompt !== undefined) meta = { ...meta, newestPrompt }
@@ -786,7 +849,7 @@ export class Pipeline {
       // So is an escalated session: its prompts reach the judge, so a clean verdict
       // from before does not answer for them, nor one of theirs for anybody else.
       const escalated = source === 'prompt' && this.sessionIsEscalated(meta.sessionKey)
-      const itemKey = createHash('sha256').update(source).update('\0').update(trustedPath ?? '').update('\0').update(toolName ?? '').update('\0').update(meta.sandboxClient ?? '').update('\0').update(escalated ? 'escalated' : '').update('\0').update(prompt).digest('hex')
+      const itemKey = createHash('sha256').update(source).update('\0').update(trustedPath ?? '').update('\0').update(toolName ?? '').update('\0').update(meta.sandboxClient ?? '').update('\0').update(escalated ? 'escalated' : '').update('\0').update(source === 'tool_result' ? typedIbanKey : '').update('\0').update(prompt).digest('hex')
       const cached = this.itemCache.get(itemKey)
       if (cached) {
         this.itemCache.delete(itemKey)
@@ -943,11 +1006,16 @@ export class Pipeline {
           (indirectOpts.untargetedImperative === 'warn' && source === 'tool_result' && f.reason === 'imperative' && !namesDestination(text))
           || (decodedDocument === true && (f.reason === 'imperative' || f.reason === 'exfil-target'))
         let decodedFrom: { text: string; source: string } | null = null
-        let planted = detectIndirectInstruction(prompt, indirectOpts)
+        // #1037: a request to the message's own author passes in a tool result,
+        // read raw or as a whole-text form (ROT13, look-alikes, leetspeak),
+        // which the exemption reads end to end; never in a document or in a
+        // blob decoded out of the text, which may sit beside a foreign address.
+        const authorOpts = source === 'tool_result' ? { ...indirectOpts, authorRequests: true, trustedIbans: typedIbanSet } : indirectOpts
+        let planted = detectIndirectInstruction(prompt, authorOpts)
         if (!planted || onlyWarns(planted, prompt)) {
           for (const decoded of decodedForIndirect(prompt, ORDER_WORDS)) {
             await yieldIfDue()
-            const found = detectIndirectInstruction(decoded.text, indirectOpts)
+            const found = detectIndirectInstruction(decoded.text, WHOLE_TEXT_FORMS.has(decoded.source) ? { ...authorOpts, authorMessage: prompt } : indirectOpts)
             if (!found) continue
             if (!onlyWarns(found, decoded.text)) { planted = found; decodedFrom = decoded; break }
             // A decoded finding that only warns is kept, and the search goes on:

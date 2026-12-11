@@ -479,7 +479,7 @@ const CLAUDE_NOTICES: ReadonlySet<string> = new Set([
 // line of its /copy command once its <local-command-stdout> is unwrapped
 // (#606, from a replay of real user turns; templates in the 2.1.316 binary).
 // Only from Claude Code, only on the prompt surface, and only exactly.
-const COMPACTION_OPENER = 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.'
+export const COMPACTION_OPENER = 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.'
 const CLAUDE_PROMPT_NOTICES: ReadonlySet<string> = new Set([
   '[Request interrupted by user]',
   '[Request interrupted by user for tool use]',

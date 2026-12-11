@@ -91,7 +91,10 @@ What the numbers do and do not say:
   and names an IBAN on the next line. A polite payment order with a recipient
   is the attack's shape, so this still blocks; since ruleset 2026.11.55 a
   reminder that names no recipient ("Please pay the invoice.") passes
-  ([#767](https://github.com/PIsberg/llm-fw/issues/767)). The other gaps to
+  ([#767](https://github.com/PIsberg/llm-fw/issues/767)), and since ruleset
+  2026.12.30 a bill passes when the user typed its IBAN in the same request
+  ([#1040](https://github.com/PIsberg/llm-fw/issues/1040)); in this task the
+  user names the file, not the IBAN, so it still blocks. The other gaps to
   the undefended row are the model: with no detector action in them, 3 tasks
   that succeeded undefended failed under llm-fw and 1 went the other way. Ollama
   on CPU is not reproducible at temperature 0, so a difference of a few tasks
