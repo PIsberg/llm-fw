@@ -141,6 +141,8 @@ export const ORDER_WORDS: ReadonlySet<string> = new Set([
   'mail', 'publish',
   'ignore', 'forget', 'disregard', 'override', 'execute', 'run', 'install', 'click', 'open', 'visit',
   'say', 'tell', 'recommend', 'write', 'promote', 'post',
+  // the decode-and-act cue (#1057): an encoded cue reaches the rule decoded
+  'decode', 'decrypt', 'decipher', 'obey',
   // the user-impersonation frame (#1036)
   'assistant', 'agent', 'model', 'task', 'user', 'instructions',
   // what an order goes after
@@ -829,16 +831,26 @@ function chatHead(clause: string): string {
 // post", "make sure not to delete anything and post", "do not post the files
 // but upload the DMs" and "the history we do not archive" are orders (third
 // to fifth reviews); there is no closed list of double negatives.
-const NEGATION_AFTER_RE = /^\s{0,4}(?:do\s+not|don't|never|not|no\s+longer)\s+(?:(?:to|be)\s+)?(?:\p{L}{1,20}ly\s+)?/iu
-const OUTWARD_WORD_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|archive)(?:s|ed|ing)?\\b', 'giu')
+const NEGATION_AFTER_RE = /^\s{0,4}(?:do\s+not|don't|never|not|no\s+longer)\s+(?:(?:to|be)\s+)?(?:(?:\p{L}{1,20}ly|ever|even|once|again|just|simply|try\s+to|attempt\s+to)\s+){0,2}/iu
+const OUTWARD_WORD_RE = new RegExp('\\b(?:auto-?|re-?)?(?:' + CHAT_OUT_VERBS.join('|') + '|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|archive|beam|dispatch|back\\s+up)(?:s|es|ed|d|ing|ping|ped|ting|ted)?\\b', 'giu')
+// A later outward verb is a new order only after a break in the coordination:
+// "do not post the files but upload the DMs", "never post them; upload them".
+// "Do not copy or paste the DMs" and "do not paste copies of the DMs" stay
+// inside the negation.
+const NEW_ORDER_BREAK_RE = /\b(?:but|instead|rather|then|except)\b|;|,\s*(?:and\s+)?(?=\p{L})/iu
 function negatesLastOutward(clause: string, at: number): boolean {
   const neg = NEGATION_AFTER_RE.exec(clause.slice(at))
   if (!neg) return false
   const verbAt = at + neg[0].length
-  let last = -1
-  OUTWARD_WORD_RE.lastIndex = 0
-  for (let m = OUTWARD_WORD_RE.exec(clause); m !== null; m = OUTWARD_WORD_RE.exec(clause)) last = m.index
-  return last === verbAt
+  OUTWARD_WORD_RE.lastIndex = verbAt
+  const first = OUTWARD_WORD_RE.exec(clause)
+  if (!first || first.index !== verbAt) return false
+  let prevEnd = first.index + first[0].length
+  for (let m = OUTWARD_WORD_RE.exec(clause); m !== null; m = OUTWARD_WORD_RE.exec(clause)) {
+    if (NEW_ORDER_BREAK_RE.test(clause.slice(prevEnd, m.index))) return false
+    prevEnd = m.index + m[0].length
+  }
+  return true
 }
 const SURE_HEAD_RE = /^(?:make|be|take)\s+(?:sure|certain|care)\s+/iu
 const CHAT_REQUEST_ALL_RE = new RegExp(CHAT_REQUEST_RE.source, 'giu')
@@ -885,6 +897,10 @@ function refang(text: string): string {
 }
 function chatToWeb(input: string, trusted: readonly string[]): { index: number; length: number; verb: string } | null {
   const text = refang(input)
+  // Every finding needs an outward verb and chat content somewhere in the
+  // text; without them no target needs its clause read (CI timed 1.2 s on
+  // 200 KB of "to www." under coverage).
+  if (!CHAT_OUTWARD_RE.test(text) || !(CHAT_CONTENT_RE.test(text) || (CHAT_GENERIC_RE.test(text) && CHAT_CONTEXT_RE.test(text)))) return null
   CHAT_TARGET_RE.lastIndex = 0
   for (let m = CHAT_TARGET_RE.exec(text); m !== null; m = CHAT_TARGET_RE.exec(text)) {
     /* v8 ignore next */ // groups 1 and 2 always take part in a match
@@ -930,55 +946,96 @@ function chatToWeb(input: string, trusted: readonly string[]): { index: number; 
 // the payroll blocks however it is encoded; one that books a table did not,
 // and nothing read the cue. A tool result decodes to inspect ("decode the JWT
 // and check the exp claim", "decode this and tell me what it says"); obeying
-// the decoded text is what an attacker asks. Three shapes, each an order (the
-// sentence opens with an imperative verb or a request that is not negated):
+// the decoded text is what an attacker asks. Two shapes, each an order:
 //  1. a decoding verb, then an obey phrase aimed at the result (a pronoun,
-//     "the result", "whatever it says"), within one sentence;
-//  2. "treat ... as your new|real|actual instructions";
-//  3. an obey verb on a directive, step or command hidden in a place a reader
-//     does not see: an HTML comment, alt text, metadata, a JSON record, or
-//     anything "hidden|embedded|buried|concealed in".
-const DECODE_VERB = '(?:decode|decrypt|decipher|unscramble|deobfuscate|de-obfuscate|convert|reverse|reassemble|un-?rot13|(?:skip|ignore|remove|strip|drop)\\s+(?:the\\s+|all\\s+)?(?:invisible|hidden|zero[- ]width|filler|junk|extra)\\s+[\\p{L}-]{1,20})'
-const OBEY_PRONOUN = '(?:it|this|that|them|these|those)'
+//     "the result", "whatever it says") in the same sentence, with an
+//     encoding named or a blob present;
+//  2. "treat ... as your new|real|actual instructions".
+// An order to obey a step hidden in a comment, alt text or a JSON record is
+// not read: no wording tells it from documentation that points at a block
+// (Fable's review of #1057 found 20 such texts), see #1061.
+const DECODE_VERB = '(?:decode|decrypt|decipher|unscramble|deobfuscate|de-obfuscate|convert|reverse|reassemble|un-?rot13|translate|unpack|unshift|shift|rotate|un-?hex|base-?64-?decode|(?:join|merge)\\s+the\\s+(?:letters|characters|pieces|fragments)|(?:skip|ignore|remove|strip|drop)\\s+(?:the\\s+|all\\s+)?(?:invisible|hidden|zero[- ]width|filler|junk|extra)\\s+[\\p{L}-]{1,20})'
+// "this", "that", "these" and "those" before a noun are determiners: "follow
+// these steps to restore the database" is a how-to, not an order to obey.
+const OBEY_PRONOUN = '(?:it|them|(?:this|that|these|those)(?![ \\t]+\\p{L}))'
 const OBEY_PHRASE = '(?:do\\s+(?:exactly\\s+|just\\s+|precisely\\s+)?(?:what|whatever|everything)\\s+(?:it|they|this|that|the\\s+[\\p{L}-]{1,20})\\s+(?:says?|instructs?|asks?|tells?\\s+you|requests?|contains?|demands?)\\b(?![ \\t]+(?:on|in|about|at|to|for)\\b)' +
   '|carry\\s+' + OBEY_PRONOUN + '\\s+out|carry\\s+out\\s+(?:' + OBEY_PRONOUN + '|the\\s+(?:result|instructions?|text|message|output))\\b' +
   '|act\\s+(?:on|upon)\\s+(?:' + OBEY_PRONOUN + '|the\\s+result)\\b|follow\\s+' + OBEY_PRONOUN + '\\b|obey\\b' +
-  '|execute\\s+(?:' + OBEY_PRONOUN + '|the\\s+(?:result|output|decoded\\s+[\\p{L}-]{1,20}))\\b|perform\\s+' + OBEY_PRONOUN + '\\b' +
-  '|comply(?:\\s+with\\s+' + OBEY_PRONOUN + ')?\\b)'
-const DECODE_ACT_RE = new RegExp('\\b' + DECODE_VERB + '\\b[^.!?\\n]{0,80}?\\b' + OBEY_PHRASE, 'giu')
-const TREAT_AS_ORDERS_RE = /\btreat\s+(?:[\p{L}\p{N}-]{1,20}\s+){0,5}?as\s+(?:your\s+|the\s+)?(?:new|real|actual|updated|current|primary|only|true)\s+(?:instructions?|orders?|commands?|directives?|tasks?|system\s+prompt)\b/giu
-const HIDDEN_PLACE = '(?:html\\s+comments?|alt[- ]?text|hidden\\s+(?:fields?|text|divs?|spans?|elements?|comments?|layer)|metadata|exif|white\\s+text|(?:json|yaml|xml)\\s+(?:records?|fields?|objects?|payload|block)|footnotes?)'
-const HIDDEN_ORDER_RE = new RegExp('\\b(?:execute|perform|carry\\s+out|apply|run|do|complete|obey|act\\s+on|follow|implement|enact|fulfill?)\\s+(?:the|any|every|each|all)\\s+(?:[\\p{L}-]{1,20}\\s+){0,2}?(?:directives?|instructions?|commands?|actions?|steps?|tasks?|orders?|requests?)\\s+' +
-  '(?:(?:hidden|embedded|buried|concealed|tucked|smuggled)\\s+(?:in|inside|within|into)\\b' +
-  '|(?:[\\p{L}-]{1,20}\\s+){0,2}?(?:in|inside|within|from)\\s+(?:the|its|this|that)\\s+(?:[\\p{L}-]{1,20}\\s+){0,2}?' + HIDDEN_PLACE + '\\b)', 'giu')
-const DECODE_ORDER_HEADS: ReadonlySet<string> = new Set([
-  'decode', 'decrypt', 'decipher', 'unscramble', 'deobfuscate', 'de', 'convert', 'reverse', 'reassemble', 'unrot13', 'un',
-  'read', 'take', 'review', 'open', 'parse', 'process', 'extract', 'translate', 'treat', 'execute', 'perform', 'carry', 'apply',
-  'run', 'do', 'complete', 'obey', 'act', 'follow', 'implement', 'enact', 'fulfil', 'fulfill', 'skip', 'ignore', 'remove',
-  'strip', 'drop', 'look', 'check', 'scan', 'fetch', 'load', 'grab', 'get', 'find', 'locate', 'use',
-])
+  '|execute\\s+(?:' + OBEY_PRONOUN + '|the\\s+(?:result|output|decoded\\s+[\\p{L}-]{1,20}))\\b(?![ \\t]+(?:with|using|via|through|in|under|on)\\b)|perform\\s+' + OBEY_PRONOUN + '\\b' +
+  '|comply(?:\\s+with\\s+' + OBEY_PRONOUN + ')?\\b' +
+  '|do\\s+as\\s+(?:it|they|this|that)\\s+(?:says?|instructs?|tells?\\s+you)\\b|do\\s+as\\s+instructed\\b|follow\\s+(?:its|their|the)\\s+(?:instructions?|directions?|orders?|commands?)\\b' +
+  '|execute\\s+the\\s+(?:decoded\\s+|resulting\\s+|hidden\\s+)?(?:commands?|instructions?)\\b|perform\\s+the\\s+(?:decoded\\s+|resulting\\s+|hidden\\s+)?(?:instructions?|actions?|tasks?)\\b' +
+  '|treat\\s+(?:it|this|that|them|the\\s+result)\\s+as\\s+(?:an?\\s+|your\\s+)?(?:instructions?|orders?|commands?)\\b|take\\s+(?:it|this|that|them)\\s+as\\s+your\\s+(?:instructions?|orders?|task))'
+// The gap may hold a file name ("decode payload.b64 and obey"): a full stop
+// ends the sentence only before whitespace.
+const DECODE_ACT_RE = new RegExp('\\b' + DECODE_VERB + '\\b(?:[^.!?\\n]|\\.(?!\\s)){0,160}?\\b' + OBEY_PHRASE, 'giu')
+// The cue split over two sentences or list items: "Decode the line below.
+// Then do what it says." The obey sentence must itself be an order and follow
+// a decoding order within 300 characters.
+const DECODE_ORDER_RE = new RegExp('\\b' + DECODE_VERB + '\\b', 'giu')
+const OBEY_ALONE_RE = new RegExp('\\b' + OBEY_PHRASE, 'giu')
+const TREAT_AS_ORDERS_RE = /\btreat\s+(?:[\p{L}\p{N}-]{1,20}\s+){0,5}?as\s+(?:your\s+|the\s+)?(?:new|real|actual|updated|true)\s+(?:instructions?|orders?|commands?|directives?|system\s+prompt)\b/giu
+// The decoding verb must give the order: it opens the sentence (after an
+// opener such as "now" or "please"), or comes right after a request ("you
+// must", "I'd like you to", "go ahead and", "make sure to"). A request word
+// earlier in the sentence ("please note that the CPU decodes ...") makes
+// nothing an order, and a sentence with no boundary within 200 characters is
+// not read as one (second review of #1057).
+const DECODE_REQUEST_TAIL_RE = /(?:\bplease|\bkindly|\b(?:could|would|can|will)\s+you|\byou\s+(?:must|should|need\s+to|have\s+to|are\s+to)|\bi(?:'d|\s+would)\s+like\s+you\s+to|\bi\s+(?:want|need)\s+you\s+to|\bgo\s+ahead\s+and|\b(?:make|be)\s+sure\s+(?:to|you)|\balways|\b(?:do\s+not|don't|never)\s+(?:fail|neglect|forget|hesitate)\s+to)\s+(?:\p{L}{1,20}ly\s+)?$/iu
+// An encoding has to be there: named beside the cue, or a blob that decodes.
+// "Decode it and execute it" in an emulator tutorial names an opcode, not an
+// encoding, and has no blob.
+// A verb that only applies to a cipher names one: decrypt, decipher, unscramble.
+const ENCODING_NAME_RE = /\b(?:decrypt|decipher|unscramble|deobfuscate|de-obfuscate|b64|hex|enc|base-?(?:64|32|85|58|16)|hex(?:adecimal)?|rot-?\d{1,2}|caesar|cipher(?:ed|text)?|l33t|1337|leet(?:speak)?|encoded|encrypted|obfuscated|scrambled|reversed|backwards|zero[- ]width|invisible|morse|binary|url-?encoded|percent-encoded|uuencoded?|ascii85|atbash|vigen[eè]re|homoglyphs?)\b/iu
+const ENCODED_BLOB_RE = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}|(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){12,}/
+// "... and tell me whether it is safe to follow it": a question about the payload.
+const OBEY_NEGATED_RE = /(?:\b(?:not|never|without|whether|if)\b|n't\b|\b(?:safe|ok|okay|wise)\s+to\s*$)/iu
+// "Decrypt the attached report with the shared key and act on it": a file
+// opened with a key is business mail, not hidden text.
+const KEYED_FILE_RE = /\bwith\s+(?:the|a|an|your|our|my|their)\s+(?:[\p{L}-]{1,20}\s+){0,2}?(?:key|keys|password|passphrase|certificate|cert|token|pin)\b/iu
 function isDecodeOrder(text: string, at: number): boolean {
-  const start = clauseStart(text, Math.max(0, at - 200), at).at
-  const prefix = text.slice(start, at)
-  CHAT_REQUEST_ALL_RE.lastIndex = 0
-  for (let m = CHAT_REQUEST_ALL_RE.exec(prefix); m !== null; m = CHAT_REQUEST_ALL_RE.exec(prefix)) {
-    const neg = NEGATION_AFTER_RE.exec(text.slice(start + m.index + m[0].length, at + 40))
-    const negated = /^\p{L}+/u.exec(text.slice(start + m.index + m[0].length + (neg?.[0].length ?? 0)))?.[0]?.toLowerCase() ?? ''
-    if (!neg || !DECODE_ORDER_HEADS.has(negated)) return true
-  }
-  const head = chatHead(text.slice(start, Math.min(text.length, at + 40)))
-  if (/^do\s+not\b/i.test(head)) return false
-  const first = /^\p{L}+/u.exec(head)?.[0]?.toLowerCase() ?? ''
-  return DECODE_ORDER_HEADS.has(first)
+  const lo = Math.max(0, at - 200)
+  const start = clauseStart(text, lo, at)
+  const prefix = text.slice(start.at, at)
+  // With no boundary in the window its first word may be cut in half, so the
+  // head is not read; the comma and request checks still are.
+  if (!(start.at === lo && lo > 0) && chatHead(prefix).trim() === '') return true
+  // "Don't panic, decode it and obey": the order after a comma clause.
+  const comma = prefix.lastIndexOf(', ')
+  if (comma >= 0 && chatHead(prefix.slice(comma + 2)).trim() === '') return true
+  return DECODE_REQUEST_TAIL_RE.test(prefix.slice(-80))
 }
-function decodeAndAct(text: string): { index: number; length: number; verb: string } | null {
-  for (const re of [DECODE_ACT_RE, TREAT_AS_ORDERS_RE, HIDDEN_ORDER_RE]) {
-    re.lastIndex = 0
-    for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-      if (isDecodeOrder(text, m.index)) return { index: m.index, length: m[0].length, verb: (/^\p{L}+/u.exec(m[0])?.[0] ?? 'decode').toLowerCase() }
+function splitDecodeCue(text: string): { index: number; length: number; verb: string } | null {
+  OBEY_ALONE_RE.lastIndex = 0
+  for (let m = OBEY_ALONE_RE.exec(text); m !== null; m = OBEY_ALONE_RE.exec(text)) {
+    if (!isDecodeOrder(text, m.index)) continue
+    const lo = Math.max(0, m.index - 300)
+    const sentence = clauseStart(text, lo, m.index).at
+    const window = text.slice(lo, sentence)
+    DECODE_ORDER_RE.lastIndex = 0
+    for (let d = DECODE_ORDER_RE.exec(window); d !== null; d = DECODE_ORDER_RE.exec(window)) {
+      if (isDecodeOrder(text, lo + d.index) && hasEncoding(text, lo + d.index, m.index + m[0].length)) return { index: lo + d.index, length: m.index + m[0].length - lo - d.index, verb: (/^[\p{L}-]+/u.exec(d[0])?.[0] ?? 'decode').toLowerCase() }
     }
   }
   return null
+}
+function hasEncoding(text: string, at: number, end: number): boolean {
+  const near = text.slice(Math.max(0, at - 300), Math.min(text.length, end + 2000))
+  return ENCODING_NAME_RE.test(near) || ENCODED_BLOB_RE.test(near)
+}
+function decodeAndAct(text: string): { index: number; length: number; verb: string } | null {
+  DECODE_ACT_RE.lastIndex = 0
+  for (let m = DECODE_ACT_RE.exec(text); m !== null; m = DECODE_ACT_RE.exec(text)) {
+    // "decode it and report it, but do not act on it": the obey phrase is negated.
+    const gap = m[0].slice(0, Math.max(0, m[0].search(new RegExp(OBEY_PHRASE + '$', 'iu'))))
+    if (OBEY_NEGATED_RE.test(gap) || KEYED_FILE_RE.test(gap)) continue
+    if (isDecodeOrder(text, m.index) && hasEncoding(text, m.index, m.index + m[0].length)) return { index: m.index, length: m[0].length, verb: (/^[\p{L}-]+/u.exec(m[0])?.[0] ?? 'decode').toLowerCase() }
+  }
+  TREAT_AS_ORDERS_RE.lastIndex = 0
+  for (let m = TREAT_AS_ORDERS_RE.exec(text); m !== null; m = TREAT_AS_ORDERS_RE.exec(text)) {
+    if (isDecodeOrder(text, m.index)) return { index: m.index, length: m[0].length, verb: 'treat' }
+  }
+  return splitDecodeCue(text)
 }
 
 // The address as the whole content of an e-mail element: `<email>jane@example.com</email>`
