@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.32
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-12). The conversation-to-web rule (#1056) blocks only a clause that is an order, moves something and names chat-specific content (channel or direct messages, DMs, chat or message history) beside a web target; no benign row in these corpora has that shape. The 41 benign texts Fable's review found blocking with the first cut (descriptions, prohibitions, syslog and IMAP "all messages", translation catalogs) pass; changelog lines, ticket titles and support macros that send chat content to an outside host still block, as #287 decided.
+
 ## Result, ruleset 2026.12.31
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-12). The indirect-instruction rules also read a tool result under other Caesar shifts, reversed, and as base64 inside base64 (#1044), each form built only when a word of the rules' vocabulary and a function word appear in it at the same shift: over 1,507 transcript files of the maintainer's own Claude Code sessions (278 MB) no such form was built, and 41 benign texts a review found blocking with a looser gate (names such as "Fran", Czech "dnes", hash fragments) pass. 0 of 31,323 eval verdicts moved (`verdicts:diff` against 2026.12.30).

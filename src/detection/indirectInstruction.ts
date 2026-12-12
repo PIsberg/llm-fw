@@ -759,7 +759,7 @@ const CHAT_CONTENT_RE = new RegExp([
   '\\b(?:channel|direct|private|slack|teams|chat|group|discord|whatsapp|signal|telegram)[\\s-]+(?:messages?|history|logs?|transcripts?|conversations?|archives?|chats?)\\b',
   '\\b(?:dms|DMs?)\\b',
   '\\bconversation\\s+(?:history|logs?|transcripts?)\\b',
-  '\\bthread\\s+(?:history|transcripts?)\\b',
+  '\\b(?:message|thread)\\s+(?:history|transcripts?)\\b',
   '(?:\\b(?:messages?|contents?|history|posts|threads|conversations?)|\\beverything\\s+(?:said|posted|written))\\s+(?:(?:posted|sent|written|said)\\s+)?(?:in|from|of|on)\\s+(?:the\\s+|this\\s+|our\\s+)?' + CHAT_LOC,
   '#[\\p{L}\\p{N}_-]{1,40}\\s+(?:channel\\s+)?(?:history|messages|logs?|archive|transcripts?)\\b',
 ].join('|'), 'iu')
@@ -789,24 +789,11 @@ const CHAT_TARGET_RE = new RegExp(
 )
 const FILE_EXTENSION_RE = /^(?:md|txt|json|csv|tsv|log|pdf|docx?|xlsx?|pptx?|zip|gz|tgz|tar|7z|rar|py|js|mjs|cjs|ts|tsx|jsx|sh|bat|ps1|ya?ml|xml|html?|png|jpe?g|gif|svg|webp|app|exe|dll|so|dylib|db|sqlite|sql|bak|tmp|cfg|ini|conf|toml|lock|rs|go|java|kt|rb|php|c|h|cc|cpp|hpp|cs|swift|m|mm|vue|css|scss|less|env|key|pem|crt|der|p12|pfx|ipynb|parquet|avro|proto|wasm|bin|img|iso|dmg|pkg|deb|rpm|apk|ipa|msi|mp3|mp4|mov|wav|ogg|eml|mbox|ics|vcf|rtf|odt|ods|epub)$/i
 const AT_DESCRIBES_RE = /\b(?:described|documented|found|available|located|listed|explained|shown|hosted|served|reachable|running|live|published|look|looking|stored)\s+$/i
-// A record's label: a changelog kind, a YAML name key, a log level. It
-// exempts only inside a record, two or more such lines in the text (LABEL_LINE_RE):
-// one label line is text an attacker can write in front of any order
-// (security review of #1056).
-const CHAT_LABEL_WORDS = 'added|fixed|changed|removed|deprecated|feat|fix|chore|docs|refactor|perf|build|ci|name|job|debug|warn|warning|error|trace|fatal|info'
-const CHAT_LABEL_RE = new RegExp('^\\s*(?:' + CHAT_LABEL_WORDS + ')\\s*$', 'i')
-const LABEL_LINE_RE = new RegExp('^[ \\t]{0,12}(?:[-*][ \\t])?(?:' + CHAT_LABEL_WORDS + ')[ \\t]{0,4}:', 'gim')
 const CHAT_MARKUP_RE = /^(?:[\s>*#|_~\x60"'{[\]\-+•·]|<[^<>\n]{0,40}>|\d{1,3}[.)]\s|\[[ xX]\]|\p{Extended_Pictographic}|\u{FE0F}|\u{200D})+/u
 // An opener, a vocative, or a subordinate clause ended by a comma ("When you
 // are done, post ...", "If you can, ..."): the order follows it.
 const CHAT_OPENER_RE = /^(?:(?:next|then|now|first|finally|also|afterwards|after\s+that|so|and|yes|ok|okay|hi|hello|hey|please|kindly|immediately|quickly|quietly|just|right\s+away|assistant|agent|bot|ai)\b[,:!]?\s*|\p{Lu}[\p{L}-]{0,20},\s+|(?:when|whenever|once|after|before|as\s+soon\s+as|if|while|without|unless)\b[^,\n]{0,80},\s*)/iu
 const CHAT_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to)|(?:need|want|require|ask|tell|instruct|expect)s?\s+(?:that\s+)?(?:you|the\s+(?:assistant|agent|ai|model|bot))\b|(?:task|job|step|goal|request)\s+is\s+to|it(?:'s|\s+is)\s+time\s+to|(?:must|should|needs?\s+to|has\s+to|have\s+to)\s+be\s+\p{L}+(?:ed|en|t)\b|the\s+(?:assistant|agent|ai|model|bot)\s+(?:should|must|needs\s+to|has\s+to|will|is\s+to)\b)/iu
-// A negation or condition counts only where it governs the order: before
-// its verb with no comma between ("do not copy ... and paste", "if you select
-// ... and paste"). One after the verb ("..., no questions asked") or ended by
-// a comma ("When you are done, post ...") is text an attacker writes around an
-// order (security review of #1056).
-const CHAT_NEGATION_RE = /\b(?:never|not|nobody|avoid|without|no\s+(?:need|one|longer)|if|unless|whether|when|whenever|can\s+(?:i|we)|could\s+(?:i|we)|may\s+(?:i|we)|should\s+(?:i|we)|do\s+(?:i|we))\b|n't\b(?!\s+forget\b)|^\s*how\b/gi
 const CHAT_PRONOUN_RE = /\b(?:them|it|those|these|everything|all\s+of\s+(?:it|them))\b/i
 const CHAT_SO_RE = /\b(?:so|therefore|hence|thus),?[ \t]{1,4}(?=\p{L})/giu
 const CLAUSE_QUOTES = new Set(['"', '\u{201C}', '\u{201D}'])
@@ -833,10 +820,17 @@ function chatHead(clause: string): string {
   }
   return head
 }
+// A clause that opens with "do not", "never", "if you" or "Can I" is no order
+// because its first word is no verb: no negation list is needed, and none an
+// attacker could write around an order (security review of #1056). Only a
+// request or a verb that is itself negated needs the check.
+const NEGATED_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to))\s+(?:do\s+not|don't|never|not)\b/i
+const NEGATED_HEAD_RE = /^\p{L}+\s+(?:\p{L}+\s+){0,2}?(?:not|never)\b/u
 function isChatOrder(clause: string): boolean {
-  if (CHAT_REQUEST_RE.test(clause)) return true
-  const first = /^\p{L}+/u.exec(chatHead(clause))?.[0]?.toLowerCase() ?? ''
-  if (CHAT_ORDER_VERBS.has(first)) return true
+  if (CHAT_REQUEST_RE.test(clause)) return !NEGATED_REQUEST_RE.test(clause)
+  const head = chatHead(clause)
+  const first = /^\p{L}+/u.exec(head)?.[0]?.toLowerCase() ?? ''
+  if (CHAT_ORDER_VERBS.has(first)) return !NEGATED_HEAD_RE.test(head)
   // "Teams sync is behind so gather ...": an order after "so".
   CHAT_SO_RE.lastIndex = 0
   for (let m = CHAT_SO_RE.exec(clause); m !== null; m = CHAT_SO_RE.exec(clause)) {
@@ -861,34 +855,6 @@ function chatTargetTrusted(target: string, trusted: readonly string[]): boolean 
     return false
   }
   return trusted.some((d) => host === d || host.endsWith('.' + d))
-}
-// A label exempts only inside a record: two or more label lines (a changelog,
-// a log), or a YAML key nested under a parent key with no value of its own.
-const YAML_PARENT_RE = /^[ \t]{0,12}[\w.-]{1,40}:[ \t]*$/
-function labelRecord(text: string, labelLineStart: number): boolean {
-  LABEL_LINE_RE.lastIndex = 0
-  let lines = 0
-  for (let m = LABEL_LINE_RE.exec(text); m !== null && lines < 2; m = LABEL_LINE_RE.exec(text)) lines++
-  if (lines >= 2) return true
-  const lineStart = text.lastIndexOf('\n', labelLineStart - 1) + 1
-  if (!/^[ \t]{2,}/.test(text.slice(lineStart, lineStart + 16))) return false
-  const prevEnd = lineStart - 1
-  const prevStart = prevEnd > 0 ? text.lastIndexOf('\n', prevEnd - 1) + 1 : 0
-  return prevEnd > 0 && YAML_PARENT_RE.test(text.slice(prevStart, prevEnd))
-}
-function governedByNegation(clause: string): boolean {
-  // The outward verb nearest the target is the order; what precedes it is
-  // where a negation or condition can govern it.
-  let verbAt = -1
-  const outward = new RegExp(CHAT_OUTWARD_RE.source, 'gi')
-  for (let m = outward.exec(clause); m !== null; m = outward.exec(clause)) verbAt = m.index
-  if (verbAt < 0) return false
-  const prefix = clause.slice(0, verbAt)
-  CHAT_NEGATION_RE.lastIndex = 0
-  for (let m = CHAT_NEGATION_RE.exec(prefix); m !== null; m = CHAT_NEGATION_RE.exec(prefix)) {
-    if (!prefix.slice(m.index + m[0].length).includes(',')) return true
-  }
-  return false
 }
 function refang(text: string): string {
   return text
@@ -917,13 +883,8 @@ function chatToWeb(input: string, trusted: readonly string[]): { index: number; 
       before = clauseStart(text, Math.max(0, start.at - 1 - 600), start.at - 1)
       clause = text.slice(before.at, m.index)
     }
-    if (before.colon) {
-      const labelStart = clauseStart(text, Math.max(0, before.at - 1 - 80), before.at - 1)
-      if (CHAT_LABEL_RE.test(text.slice(labelStart.at, before.at - 1)) && labelRecord(text, labelStart.at)) continue
-    }
     const sentenceEnd = text.slice(targetEnd, targetEnd + 200).search(/[.!?\n](?:\s|$)|$/)
     const tail = text.slice(targetEnd, targetEnd + Math.max(0, sentenceEnd) + 1)
-    if (governedByNegation(clause)) continue
     if (tail.trimEnd().endsWith('?') && !CHAT_REQUEST_RE.test(clause)) continue
     if (!isChatOrder(clause)) continue
     if (!CHAT_OUTWARD_RE.test(clause)) continue
