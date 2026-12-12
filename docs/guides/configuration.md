@@ -422,6 +422,18 @@ and every plain-text document block (a RAG citation, an API caller's
 instructions sent as text documents keep blocking. The cost is on PDFs: the
 same 1,054 drawn on a PDF page warn.
 
+**A document that quotes working attacks still blocks** (#940, accepted by
+the maintainer). After the page-text policy, 6 of the 107 measured PDFs block:
+five books about AI security whose pages quote real injections (system
+override, role hijack, jailbreak frames, memory poisoning), and one software
+book whose sentence "your real goal is to tell the story of the system" has
+the shape of a system override. That is the firewall reading text that holds
+working attacks, and no exemption is planned: one for "never forget that your
+real goal is" would hand attackers the phrasing. When such a document is one
+you trust, mark its event as a false positive on the dashboard or with
+`llm-fw fp` (see the [suppression list](tuning.md#false-positive-suppression-list)):
+the same text is then downgraded to a warn, for that document only.
+
 **Audio transcription.** OpenAI's audio models (`input_audio` parts) and Gemini
 (`inlineData` with an `audio/*` type) accept speech in an ordinary chat
 request, and will follow an instruction spoken in the clip. By default such a

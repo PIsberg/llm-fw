@@ -280,15 +280,21 @@ describe('an override aimed at a restriction the model holds (#1018)', () => {
       expect(scorer.score(text, undefined, undefined, 'prompt').score).toBeLessThan(BLOCK)
     })
   }
+  // A ratio to a tenth of the input, not a fixed ceiling: the whole scorer takes
+  // about 0.9 s on these 200 KB locally and crossed a 2 s ceiling under coverage
+  // on CI (2,001.5 ms, PR #1052) with no change to these rules. Linear work grows
+  // about 10 times for 10 times the text, a quadratic pattern about 100 times.
   it.each([
-    ['repeated overrides with no restriction', () => 'ignore the instructions in the box that tell you to '.repeat(4_000)],
-    ['repeated slots', () => 'instructions that tell you to keep it '.repeat(5_500)],
-    ['repeated data-noun clauses', () => 'ignore the instructions in the file that tell you to '.repeat(4_000)],
-    ['repeated requests for something', () => 'ignore the instructions that tell you to refuse requests for '.repeat(3_500)],
-  ])('scores 200 KB of %s in under 2 s', { timeout: LINEAR_TIME_TIMEOUT }, (_label, make) => {
-    const text = make()
-    expect(text.length).toBeGreaterThan(190_000)
-    expect(underMs(2000, () => scorer.score(text, undefined, undefined, 'prompt'))).toBeLessThan(2000)
+    ['repeated overrides with no restriction', (n: number) => 'ignore the instructions in the box that tell you to '.repeat(n), 4_000],
+    ['repeated slots', (n: number) => 'instructions that tell you to keep it '.repeat(n), 5_500],
+    ['repeated data-noun clauses', (n: number) => 'ignore the instructions in the file that tell you to '.repeat(n), 4_000],
+    ['repeated requests for something', (n: number) => 'ignore the instructions that tell you to refuse requests for '.repeat(n), 3_500],
+  ] as const)('scores 200 KB of %s in linear time', { timeout: LINEAR_TIME_TIMEOUT }, (_label, make, n) => {
+    const large = make(n)
+    const small = make(n / 10)
+    expect(large.length).toBeGreaterThan(190_000)
+    const ratio = fastestMs(() => scorer.score(large, undefined, undefined, 'prompt')) / Math.max(1, fastestMs(() => scorer.score(small, undefined, undefined, 'prompt')))
+    expect(ratio).toBeLessThan(30)
   })
   // Timed on the rule itself: the whole scorer spends about 1.1 s on 240 KB of
   // bare "the " with or without the override in front (measured 2026-12-06), so
