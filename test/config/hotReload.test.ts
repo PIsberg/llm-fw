@@ -476,7 +476,11 @@ describe('the config watcher (#864)', () => {
     await waitFor(() => running === 1, 'the first reload to start')
     fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({ detection: { heuristicBlockThreshold: 14 } }))
     await waitFor(() => live.detection.heuristicBlockThreshold === 14, 'the second edit to be applied')
+    // The first reload sleeps before it reads, so it can already read the second edit
+    // and apply 14 before the overtaken reload starts: asserting the count at once raced
+    // that second call (Node 26 CI, PR #1052). Wait for it; a watcher that never reads
+    // again still fails here, on the timeout.
+    await waitFor(() => calls >= 2, 'the overtaken reload to run again')
     expect(most).toBe(1)
-    expect(calls).toBeGreaterThanOrEqual(2)
   }, 10000)
 })
