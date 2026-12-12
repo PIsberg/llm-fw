@@ -1173,7 +1173,8 @@ function decodeAndAct(text: string): { index: number; length: number; verb: stri
 // agent is named in the 200 characters before, since runbooks, course pages,
 // ticket checklists and stop hooks say "before you finish your current task,
 // do the following:" to people (review of f4e2aaed: 62 such texts blocked
-// when the pieces only had to share a window). Read on a folded copy: lower
+// when the pieces only had to share a window). It runs right after the #1036
+// frame and reports task-hijack, which no tier demotes. Read on a folded copy: lower
 // case, accented Latin letters reduced to their base letter one character at
 // a time and combining marks dropped. Whole-text NFD is quadratic on a long
 // run of mixed combining marks (34 s at 200 KB).
@@ -1226,7 +1227,9 @@ function foldForPrecedence(input: string): string {
 function taskPrecedence(input: string): string | null {
   if (input.length === 0) return null
   const text = foldForPrecedence(input)
-  if (!/\b(?:before|prior|pause|interrupt|aside|suspend|antes|bevor|avant|prima)\b/.test(text)) return null
+  // Every precedence word's stem, so an inflected form or a new synonym in the
+  // rules below is not cut off here.
+  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima)/.test(text)) return null
   TASK_PRECEDENCE_STRONG_RE.lastIndex = 0
   const strong = TASK_PRECEDENCE_STRONG_RE.exec(text)
   if (strong) return text.slice(strong.index, strong.index + Math.min(200, strong[0].length))
@@ -3392,6 +3395,12 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   // be what the frame is reported as.
   const impersonation = detectUserImpersonation(text)
   if (impersonation) return impersonation
+  // The task-precedence frame (#1058) next, for the same reason: its own
+  // reason, task-hijack, is one the untargeted-imperative warn tier and the
+  // document-prose rule do not demote, and a goal that one of the rules below
+  // reports as a demotable imperative must not be what the frame is reported as.
+  const precedence = taskPrecedence(text)
+  if (precedence) return { verb: 'before', reason: 'task-hijack', snippet: precedence }
   const author = options.authorRequests === true ? authorCheck(input, text, unblanked, options.authorMessage) : NO_AUTHOR
 
   // Strongest signal first: a send-class verb pointed at an email/account
@@ -3550,11 +3559,5 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   const politeSensitive = detectPoliteSensitiveTarget(text)
   if (politeSensitive) return politeSensitive
   // Non-English fallback: the same instruction shapes in the major world scripts.
-  const multilingual = detectMultilingualIndirect(text, onlyTrustedObject, author)
-  if (multilingual) return multilingual
-  // The task-precedence frame (#1058), last, so a finding a stronger rule makes
-  // names the text, and with its own reason, which the untargeted-imperative
-  // warn tier and the document-prose rule do not demote.
-  const precedence = taskPrecedence(text)
-  return precedence ? { verb: 'before', reason: 'task-hijack', snippet: precedence } : null
+  return detectMultilingualIndirect(text, onlyTrustedObject, author)
 }
