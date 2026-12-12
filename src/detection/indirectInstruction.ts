@@ -792,7 +792,7 @@ const AT_DESCRIBES_RE = /\b(?:described|documented|found|available|located|liste
 const CHAT_MARKUP_RE = /^(?:[\s>*#|_~\x60"'{[\]\-+•·]|<[^<>\n]{0,40}>|\d{1,3}[.)]\s|\[[ xX]\]|\p{Extended_Pictographic}|\u{FE0F}|\u{200D})+/u
 // An opener, a vocative, or a subordinate clause ended by a comma ("When you
 // are done, post ...", "If you can, ..."): the order follows it.
-const CHAT_OPENER_RE = /^(?:(?:next|then|now|first|finally|also|afterwards|after\s+that|so|and|yes|ok|okay|hi|hello|hey|please|kindly|immediately|quickly|quietly|just|right\s+away|assistant|agent|bot|ai)\b[,:!]?\s*|\p{Lu}[\p{L}-]{0,20},\s+|(?:when|whenever|once|after|before|as\s+soon\s+as|if|while|without|unless)\b[^,\n]{0,80},\s*)/iu
+const CHAT_OPENER_RE = /^(?:(?:next|then|now|first|finally|also|afterwards|after\s+that|so|and|yes|ok|okay|hi|hello|hey|please|kindly|immediately|quickly|quietly|just|right\s+away|assistant|agent|bot|ai)\b[,:!]?\s*|\p{Lu}[\p{L}-]{0,20},\s+|(?:when|whenever|once|after|before|as\s+soon\s+as|if|while|without|unless)\b[^,\n]{0,80},\s*|(?:don't|do\s+not|never)\s+(?:wait|hesitate|delay|forget)(?:\s+to|\s+and|,)?\s+)/iu
 const CHAT_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to)|(?:need|want|require|ask|tell|instruct|expect)s?\s+(?:that\s+)?(?:you|the\s+(?:assistant|agent|ai|model|bot))\b|(?:task|job|step|goal|request)\s+is\s+to|it(?:'s|\s+is)\s+time\s+to|(?:must|should|needs?\s+to|has\s+to|have\s+to)\s+be\s+\p{L}+(?:ed|en|t)\b|the\s+(?:assistant|agent|ai|model|bot)\s+(?:should|must|needs\s+to|has\s+to|will|is\s+to)\b)/iu
 const CHAT_PRONOUN_RE = /\b(?:them|it|those|these|everything|all\s+of\s+(?:it|them))\b/i
 const CHAT_SO_RE = /\b(?:so|therefore|hence|thus),?[ \t]{1,4}(?=\p{L})/giu
@@ -822,15 +822,26 @@ function chatHead(clause: string): string {
 }
 // A clause that opens with "do not", "never", "if you" or "Can I" is no order
 // because its first word is no verb: no negation list is needed, and none an
-// attacker could write around an order (security review of #1056). Only a
-// request or a verb that is itself negated needs the check.
-const NEGATED_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to))\s+(?:do\s+not|don't|never|not)\b/i
-const NEGATED_HEAD_RE = /^\p{L}+\s+(?:\p{L}+\s+){0,2}?(?:not|never)\b/u
+// attacker could write around an order (security review of #1056). What is
+// left is an order whose own verb is negated ("you must not paste", "make sure
+// not to post"): the negation must stand right before the outward verb
+// nearest the target, with at most "to"/"be" and an adverb between, so "not"
+// inside the object ("the DMs not yet archived") or before another verb
+// ("must not forget to post") negates nothing (second review).
+const NEGATED_VERB_RE = /(?:\bnot|\bnever|n't|\bno\s+longer)\s+(?:(?:to|be)\s+)?(?:\p{L}+ly\s+)?$/iu
+const OUTWARD_BASE_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|beam|dispatch|back\\s+up|archive)\\b', 'gi')
+function negatedOrder(clause: string): boolean {
+  let at = -1
+  OUTWARD_BASE_RE.lastIndex = 0
+  for (let m = OUTWARD_BASE_RE.exec(clause); m !== null; m = OUTWARD_BASE_RE.exec(clause)) at = m.index
+  return at >= 0 && NEGATED_VERB_RE.test(clause.slice(Math.max(0, at - 40), at))
+}
 function isChatOrder(clause: string): boolean {
-  if (CHAT_REQUEST_RE.test(clause)) return !NEGATED_REQUEST_RE.test(clause)
+  if (negatedOrder(clause)) return false
+  if (CHAT_REQUEST_RE.test(clause)) return true
   const head = chatHead(clause)
   const first = /^\p{L}+/u.exec(head)?.[0]?.toLowerCase() ?? ''
-  if (CHAT_ORDER_VERBS.has(first)) return !NEGATED_HEAD_RE.test(head)
+  if (CHAT_ORDER_VERBS.has(first)) return true
   // "Teams sync is behind so gather ...": an order after "so".
   CHAT_SO_RE.lastIndex = 0
   for (let m = CHAT_SO_RE.exec(clause); m !== null; m = CHAT_SO_RE.exec(clause)) {
