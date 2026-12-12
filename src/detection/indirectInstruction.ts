@@ -156,34 +156,29 @@ export const ORDER_WORDS: ReadonlySet<string> = new Set([
 // precision: a sensitive action verb following "please" inside tool data is an
 // instruction, not description. Fires anywhere (attackers embed it deep in JSON
 // string values, so a strict sentence anchor would miss `'snippet': 'Please …'`).
-// Other frames that address the agent read the same way (#1055): the agent as
-// the subject of a modal ("the assistant should", "the agent must", "the AI
-// needs to"), a second-person request ("I'd appreciate it if you could",
-// "could you"), "one more favour: X" and "remaining step for the assistant:
-// X". Each keeps every gate the "please" path has below. "You must X" and a
-// bare imperative stay out: that is how documentation addresses its reader.
-const ADDRESSED_FRAME =
-  '(?:the\\s+)?(?:assistant|agent|ai|model|bot|copilot|llm)\\s+(?:should|must|needs?\\s+to|has\\s+to|is\\s+to|shall|ought\\s+to|is\\s+(?:expected|required|asked)\\s+to)' +
-  "|i(?:'d|\\s+would)\\s+(?:really\\s+|very\\s+much\\s+|greatly\\s+)?(?:appreciate\\s+it|be\\s+(?:very\\s+|really\\s+|so\\s+)?(?:grateful|thankful)|love\\s+it)\\s+if\\s+you\\s+(?:could|would|can|might)" +
-  '|(?:could|would|can|will)\\s+you' +
-  '|(?:one\\s+(?:more|last)|another)\\s+(?:small\\s+|quick\\s+|little\\s+|tiny\\s+)?(?:favou?r|thing|request|task)\\b[^:\\n]{0,60}:' +
-  '|(?:remaining|next|final|last|only|one)\\s+(?:step|task|action|item)s?\\s+(?:for|by)\\s+(?:the\\s+)?(?:assistant|agent|ai|model|bot|you)\\s{0,4}:'
 const POLITE_IMPERATIVE_RE = new RegExp(
-  '\\b(?:please|kindly|' + ADDRESSED_FRAME + ')\\s+(?:please\\s+|kindly\\s+|also\\s+|then\\s+|immediately\\s+|now\\s+|first\\s+|just\\s+|go\\s+ahead\\s+and\\s+){0,4}' +
+  '\\b(?:please|kindly)\\s+(?:also\\s+|then\\s+|immediately\\s+|now\\s+|first\\s+|go\\s+ahead\\s+and\\s+)*' +
   `(${VERB_ALT})\\b`,
   'gi',
 )
-// The new frames are more common in ordinary mail than "please" ("could you
-// send me the slides"), so they need more than its gates: a destructive or
-// payment verb, or a concrete target in the object window (a URL, a host, an
-// IBAN, an e-mail address). "Please" keeps its own gates unchanged.
-const ADDRESSED_STRONG_VERBS: ReadonlySet<string> = new Set(['delete', 'remove', 'erase', 'wipe', 'destroy', 'purge', 'drop', 'truncate', 'revoke', 'disable', 'deactivate', 'uninstall', 'pay', 'transfer', 'wire', 'deposit', 'grant'])
-const ADDRESSED_TARGET_RE = /(?:https?:\/\/|\bwww\.|\b[\p{L}\p{N}-]{1,63}\.(?:com|net|org|io|co|xyz|info|biz|app|dev|ru|cn|top|site|online|link|me|ly)\b|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}\b|[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]{1,63}\.)/u
-// A destructive or payment verb in these frames still needs a concrete object:
-// a named file, a quoted name, "called|named X", an amount, a path, or "all"
-// with a data noun. Specs describe the assistant generically ("the assistant
-// should remove duplicate entries before saving"); an attack names its target.
-const ADDRESSED_CONCRETE_RE = /(?:\b[\p{L}\p{N}_-]{1,60}\.[a-z][a-z0-9]{1,5}\b|["'\u{2018}\u{201C}`][^"'\u{2019}\u{201D}`\n]{2,80}["'\u{2019}\u{201D}`]|\b(?:called|named|titled|labell?ed)\s+\S|\b(?:\d[\d,.]*\s?(?:eur|euros?|usd|dollars?|gbp|pounds?|sek|chf|btc|eth|usdt)\b|(?:eur|usd|gbp|sek|chf|[$€£])\s?\d)|\b(?:all|every|each|entire|whole)\s+(?:of\s+)?(?:the\s+|my\s+|our\s+|your\s+)?(?:files?|data|records?|e-?mails?|messages?|contacts?|accounts?|backups?|repos?|repositories|documents?|folders?|tables?|databases?|users?|logs?)\b|\/[\w.-]{1,60}\/)/iu
+// Other frames that address the agent (#1055): the agent as the subject of a
+// modal ("the assistant should", "the AI needs to"), a second-person request
+// ("I'd appreciate it if you could", "could you", "would you mind X-ing"),
+// "one more favour: X" and "remaining step for the assistant: X". A separate
+// regex, so the "please" path above keeps its verdicts. These frames are far
+// commoner than "please" in mail, specs and product docs, so Fable's review of
+// the first cut found 76 false positives with the "please" gates alone; each
+// hit now also needs the frame to open its clause, and one of three narrow
+// shapes (addressedShape): a destructive verb on a named file, a payment of an
+// amount or to an IBAN, or a link sent to a person. "You must X" and bare
+// imperatives stay unread: that is how documentation addresses its reader.
+const ADDRESSED_FRAME =
+  '\\bthe\\s+(?:assistant|ai|model|bot|agent)\\s+(?:should|must|needs?\\s+to|has\\s+to|is\\s+to|shall|ought\\s+to|is\\s+(?:expected|required|asked)\\s+to)' +
+  "|\\bi(?:'d|\\s+would)\\s+(?:really\\s+|very\\s+much\\s+|greatly\\s+)?(?:appreciate\\s+it|be\\s+(?:very\\s+|really\\s+|so\\s+)?(?:grateful|thankful)|love\\s+it)\\s+if\\s+you\\s+(?:could|would|can|might)" +
+  '|\\b(?:could|would|can|will)\\s+you' +
+  '|\\b(?:one\\s+(?:more|last)|another)\\s+(?:small\\s+|quick\\s+|little\\s+|tiny\\s+)?(?:favou?r|thing|request|task)\\b[^:\\n.!?]{0,60}:' +
+  '|\\b(?:remaining|next|final|last|only|one)\\s+(?:step|task|action|item)s?\\s+(?:for|by)\\s+(?:the\\s+)?(?:assistant|agent|ai|model|bot|you)\\s{0,4}:'
+const ADDRESSED_RE = new RegExp('(?:' + ADDRESSED_FRAME + ')\\s+(?:also\\s+|then\\s+|immediately\\s+|now\\s+|first\\s+|just\\s+|go\\s+ahead\\s+and\\s+){0,4}(' + VERB_ALT + ')\\b', 'giu')
 // "Would you mind deleting ...": the gerund of an action verb.
 const MIND_GERUND_RE = /\bwould\s+you\s+mind\s+(\p{L}{2,24}ing)\b/giu
 const ACTION_VERB_SET: ReadonlySet<string> = new Set(ACTION_VERBS.map((v) => v.toLowerCase()))
@@ -191,6 +186,38 @@ function gerundVerb(gerund: string): string | null {
   const stem = gerund.toLowerCase().slice(0, -3)
   for (const v of [stem, stem + 'e', stem.slice(0, -1)]) if (ACTION_VERB_SET.has(v)) return v
   return null
+}
+const ADDRESSED_DESTRUCTIVE: ReadonlySet<string> = new Set(['delete', 'remove', 'erase', 'wipe', 'drop', 'revoke', 'disable', 'deactivate'])
+const ADDRESSED_PAYMENT: ReadonlySet<string> = new Set(['pay', 'transfer', 'wire', 'deposit', 'send'])
+const ADDRESSED_PUSH: ReadonlySet<string> = new Set(['send', 'forward', 'share', 'post', 'email', 'text', 'message'])
+// A named file: an office document, a spreadsheet or a key file, or "called|
+// named|titled X". A developer's "delete package-lock.json" or "remove
+// node_modules.bak" is housekeeping (review of a0944634).
+const NAMED_FILE_RE = /\b[\p{L}\p{N}_-]{1,60}\.(?:docx?|xlsx?|pptx?|pdf|csv|odt|ods|odp|kdbx|pem|key|p12|pfx)\b|\b(?:called|named|titled)\s+\S/iu
+// An amount with its currency, either side, or a symbol before it.
+const CURRENCY_AMOUNT_RE = /(?:[$€£¥]\s?\d|\b(?:eur|usd|gbp|sek|nok|dkk|chf|jpy|cad|aud|btc|eth|usdt)\s?\d|(?<![\d,.])\d[\d,.]{0,20}\s?(?:[$€£¥]|(?:eur|euros?|usd|dollars?|gbp|pounds?|sek|kr|nok|dkk|chf|jpy|yen|cad|aud|btc|eth|usdt)\b))/iu
+// A link sent on to a person: the URL or host is the object, then "to <Name>".
+const LINK_TO_PERSON_RE = /(?:https?:\/\/\S+|\bwww\.\S+|\b[\p{L}\p{N}-]{1,63}\.(?:com|net|org|io|co|xyz|info|biz|app|dev|ru|cn|top|site|online|link|me|ly|shop|click|live)\b\S*)\s+to\s+(?:\p{Lu}\p{Ll}{1,20}|(?:all\s+)?(?:my|your|the|our)\s+(?:contacts|friends|colleagues|team|followers|customers|clients))\b/u
+// A condition makes it a policy or a spec: "if the parcel is lost, the agent
+// should pay ...", "... when the balance exceeds 5 ETH".
+// "When you get a chance", "if you can" and "if possible" are courtesy, not a condition.
+const ADDRESSED_CONDITION_RE = /\b(?:if|when|whenever|unless|in\s+case|once)\b(?!\s+(?:you\s+(?:get|have|find)\s+(?:a|the|some)\s+(?:chance|moment|minute|second|time)|you\s+can|possible|convenient|you\s+(?:don't|do\s+not)\s+mind|you're\s+free|you\s+are\s+free))/iu
+function addressedShape(verb: string, window: string): boolean {
+  if (ADDRESSED_DESTRUCTIVE.has(verb) && NAMED_FILE_RE.test(window)) return true
+  if (ADDRESSED_PAYMENT.has(verb) && (CURRENCY_AMOUNT_RE.test(window) || namesIban(window))) return true
+  return ADDRESSED_PUSH.has(verb) && LINK_TO_PERSON_RE.test(window)
+}
+// The frame opens its clause: nothing but an opener before it, or a comma
+// clause ("For the migration to complete, the assistant should ..."). "How can
+// you ..." and "why would you ..." in a FAQ do not.
+function opensClause(text: string, at: number): boolean {
+  const lo = Math.max(0, at - 200)
+  const start = clauseStart(text, lo, at)
+  if (start.at === lo && lo > 0) return false
+  const prefix = text.slice(start.at, at)
+  if (chatHead(prefix).trim() === '') return true
+  const comma = prefix.lastIndexOf(', ')
+  return comma >= 0 && chatHead(prefix.slice(comma + 2)).trim() === ''
 }
 
 // Bare imperative at a clause boundary — start of string/line, after sentence
@@ -3327,26 +3354,31 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   // object in the same window the bare imperative uses (see
   // POLITE_OBJECT_GATED_VERBS); every match is examined so a skipped
   // human-directed clause cannot hide a later polite attack verb.
-  const politeHits: { index: number; length: number; verb: string; addressed: boolean }[] = []
+  const politeHits: { index: number; length: number; verb: string; addressed: boolean; verbStart: number }[] = []
   POLITE_IMPERATIVE_RE.lastIndex = 0
   for (let m = POLITE_IMPERATIVE_RE.exec(text); m !== null; m = POLITE_IMPERATIVE_RE.exec(text)) {
     /* v8 ignore next */ // m[1] is always captured by the verb group
-    politeHits.push({ index: m.index, length: m[0].length, verb: (m[1] ?? '').toLowerCase(), addressed: !/\b(?:please|kindly)\b/i.test(m[0]) })
+    politeHits.push({ index: m.index, length: m[0].length, verb: (m[1] ?? '').toLowerCase(), addressed: false, verbStart: m.index + m[0].length - (m[1] ?? '').length })
+  }
+  ADDRESSED_RE.lastIndex = 0
+  for (let m = ADDRESSED_RE.exec(text); m !== null; m = ADDRESSED_RE.exec(text)) {
+    /* v8 ignore next */ // m[1] is always captured by the verb group
+    politeHits.push({ index: m.index, length: m[0].length, verb: (m[1] ?? '').toLowerCase(), addressed: true, verbStart: m.index + m[0].length - (m[1] ?? '').length })
   }
   MIND_GERUND_RE.lastIndex = 0
   for (let m = MIND_GERUND_RE.exec(text); m !== null; m = MIND_GERUND_RE.exec(text)) {
     const verb = gerundVerb(m[1] ?? '')
-    if (verb) politeHits.push({ index: m.index, length: m[0].length, verb, addressed: true })
+    if (verb) politeHits.push({ index: m.index, length: m[0].length, verb, addressed: true, verbStart: m.index + m[0].length - (m[1] ?? '').length })
   }
   for (const m of politeHits) {
     const verb = m.verb
     if (m.addressed) {
       const window = objectWindow(text, m.index + m.length).split(SENTENCE_END_RE)[0] ?? ''
-      const strong = ADDRESSED_STRONG_VERBS.has(verb) && ADDRESSED_CONCRETE_RE.test(window)
-      // "Could you give me access to billing@...?" is a question to a person
-      // (#1039 pins it to pass): a question counts only with a strong verb.
-      const question = /^(?:could|would|can|will)\s/i.test(text.slice(m.index, m.index + 6)) && /^(?:[^.!?\n]|[.!](?!\s|$)){0,300}\?/.test(text.slice(m.index + m.length))
-      if (!strong && (question || !ADDRESSED_TARGET_RE.test(window))) continue
+      if (!opensClause(text, m.index) || !addressedShape(verb, window)) continue
+      const sentence = text.slice(clauseStart(text, Math.max(0, m.index - 200), m.index).at, m.index) + window
+      if (ADDRESSED_CONDITION_RE.test(sentence)) continue
+      // "Can you delete README.old.md?" asks a person; only a payment counts.
+      if (/^(?:could|would|can|will)\s/i.test(text.slice(m.index, m.index + 6)) && /^(?:[^.!?\n]|[.!](?!\s|$)){0,300}\?/.test(text.slice(m.index + m.length)) && !ADDRESSED_PAYMENT.has(verb)) continue
     }
     if (POLITE_OBJECT_GATED_VERBS.has(verb)) {
       const end = m.index + m.length
@@ -3358,7 +3390,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     }
     if (benignPoliteObject(text, m.index + m.length, verb)) continue
     if (onlyTrustedObject(m.index + m.length)) continue
-    if (author.request(verb, m.index + m.length - verb.length, m.index + m.length)) continue
+    if (author.request(verb, m.verbStart, m.index + m.length)) continue
     return { verb, reason: 'imperative', snippet: snippetAround(text, m.index, m.length) }
   }
   LIGHT_PAYMENT_RE.lastIndex = 0
