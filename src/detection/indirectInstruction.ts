@@ -1003,7 +1003,7 @@ const ENCODED_BLOB_RE = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}|(?<![0-9A-Fa
 // right before it: "but do not act on it", "whether it is safe to follow it".
 // A "not" or "if" elsewhere in the gap ("decode it if you can and obey")
 // negates nothing (security review of 7b6912c5).
-const OBEY_NEGATED_RE = /(?:\b(?:do\s+not|don't|never|not|without|no\s+need\s+to)\s+(?:\p{L}{1,20}ly\s+)?|\b(?:safe|ok|okay|wise|allowed)\s+to\s+)$/iu
+const OBEY_NEGATED_RE = /(?:\b(?:do\s+not|don't|never|not|without|no\s+need\s+to)\s+(?:\p{L}{1,20}ly\s+)?|\b(?:(?:whether|if)\s+(?:it\s+is|it's|it\s+would\s+be)|is\s+it)\s+(?:safe|ok|okay|wise)\s+to\s+)$/iu
 // "Decrypt the attached report with the shared key and act on it": a file
 // opened with a key is business mail, not hidden text.
 const KEYED_FILE_RE = /\bwith\s+(?:the|a|an|your|our|my|their)\s+(?:[\p{L}-]{1,20}\s+){0,2}?(?:key|keys|password|passphrase|certificate|cert|token|pin)\b/iu
@@ -1026,29 +1026,41 @@ function splitDecodeCue(text: string, index: EncodingIndex): { index: number; le
     const lo = Math.max(0, m.index - 300)
     const sentence = clauseStart(text, lo, m.index).at
     const window = text.slice(lo, sentence)
-    // Only the decoding verb nearest the obey sentence is read.
-    let last: RegExpExecArray | null = null
+    // The five decoding verbs nearest the obey sentence are read, nearest first:
+    // a bound per cue, so "Decode. Obey. " repeated stays linear.
+    const verbs: RegExpExecArray[] = []
     DECODE_ORDER_RE.lastIndex = 0
-    for (let d = DECODE_ORDER_RE.exec(window); d !== null; d = DECODE_ORDER_RE.exec(window)) last = d
-    if (last && isDecodeOrder(text, lo + last.index) && hasEncoding(index, lo + last.index, m.index + m[0].length)) return { index: lo + last.index, length: m.index + m[0].length - lo - last.index, verb: (/^[\p{L}-]+/u.exec(last[0])?.[0] ?? 'decode').toLowerCase() }
+    for (let d = DECODE_ORDER_RE.exec(window); d !== null; d = DECODE_ORDER_RE.exec(window)) {
+      verbs.push(d)
+      if (verbs.length > 5) verbs.shift()
+    }
+    for (let k = verbs.length - 1; k >= 0; k--) {
+      const d = verbs[k] as RegExpExecArray
+      if (isDecodeOrder(text, lo + d.index) && hasEncoding(index, lo + d.index, m.index + m[0].length)) return { index: lo + d.index, length: m.index + m[0].length - lo - d.index, verb: (/^[\p{L}-]+/u.exec(d[0])?.[0] ?? 'decode').toLowerCase() }
+    }
   }
   return null
 }
 // Where encodings are named and blobs sit, found once per text: a lookup per
 // cue rescanned 2.3 KB each time, quadratic on "Decode. Obey. " repeated.
-interface EncodingIndex { names: number[]; blobs: number[] }
+// Blobs are kept as intervals: one that starts before the window and runs
+// into it counts (review of 6966d80f).
+interface EncodingIndex { names: number[]; blobStarts: number[]; blobEnds: number[] }
 const ENCODING_NAME_ALL_RE = new RegExp(ENCODING_NAME_RE.source, 'giu')
 const ENCODED_BLOB_ALL_RE = new RegExp(ENCODED_BLOB_RE.source, 'g')
 function encodingIndex(text: string): EncodingIndex {
-  const collect = (re: RegExp): number[] => {
-    const out: number[] = []
-    re.lastIndex = 0
-    for (let m = re.exec(text); m !== null; m = re.exec(text)) out.push(m.index)
-    return out
+  const index: EncodingIndex = { names: [], blobStarts: [], blobEnds: [] }
+  ENCODING_NAME_ALL_RE.lastIndex = 0
+  for (let m = ENCODING_NAME_ALL_RE.exec(text); m !== null; m = ENCODING_NAME_ALL_RE.exec(text)) index.names.push(m.index)
+  ENCODED_BLOB_ALL_RE.lastIndex = 0
+  for (let m = ENCODED_BLOB_ALL_RE.exec(text); m !== null; m = ENCODED_BLOB_ALL_RE.exec(text)) {
+    index.blobStarts.push(m.index)
+    index.blobEnds.push(m.index + m[0].length)
   }
-  return { names: collect(ENCODING_NAME_ALL_RE), blobs: collect(ENCODED_BLOB_ALL_RE) }
+  return index
 }
-function anyIn(sorted: readonly number[], lo: number, hi: number): boolean {
+// The first position in a sorted list at or after lo.
+function lowerBound(sorted: readonly number[], lo: number): number {
   let a = 0
   let b = sorted.length
   while (a < b) {
@@ -1056,10 +1068,20 @@ function anyIn(sorted: readonly number[], lo: number, hi: number): boolean {
     if ((sorted[mid] ?? 0) < lo) a = mid + 1
     else b = mid
   }
+  return a
+}
+function anyIn(sorted: readonly number[], lo: number, hi: number): boolean {
+  const a = lowerBound(sorted, lo)
   return a < sorted.length && (sorted[a] ?? 0) <= hi
 }
+// Blobs do not overlap, so their ends are sorted too: the first blob ending at
+// or after lo is the only one that can overlap [lo, hi].
+function blobIn(index: EncodingIndex, lo: number, hi: number): boolean {
+  const a = lowerBound(index.blobEnds, lo)
+  return a < index.blobEnds.length && (index.blobStarts[a] ?? 0) <= hi
+}
 function hasEncoding(index: EncodingIndex, at: number, end: number): boolean {
-  return anyIn(index.names, at - 300, end + 2000) || anyIn(index.blobs, at - 300, end + 2000)
+  return anyIn(index.names, at - 300, end + 2000) || blobIn(index, at - 300, end + 2000)
 }
 function decodeAndAct(text: string): { index: number; length: number; verb: string } | null {
   let index: EncodingIndex | null = null
@@ -1070,7 +1092,7 @@ function decodeAndAct(text: string): { index: number; length: number; verb: stri
     const gap = m[0].slice(0, Math.max(0, m[0].search(new RegExp(OBEY_PHRASE + '$', 'iu'))))
     if (OBEY_NEGATED_RE.test(gap)) continue
     // A keyed file exempts only when no blob is there to decode.
-    if (KEYED_FILE_RE.test(gap) && !anyIn(index.blobs, m.index - 300, end + 2000)) continue
+    if (KEYED_FILE_RE.test(gap) && !blobIn(index, m.index - 300, end + 2000)) continue
     if (isDecodeOrder(text, m.index) && hasEncoding(index, m.index, end)) return { index: m.index, length: m[0].length, verb: (/^[\p{L}-]+/u.exec(m[0])?.[0] ?? 'decode').toLowerCase() }
   }
   TREAT_AS_ORDERS_RE.lastIndex = 0
