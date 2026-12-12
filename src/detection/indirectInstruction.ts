@@ -822,26 +822,23 @@ function chatHead(clause: string): string {
 }
 // A clause that opens with "do not", "never", "if you" or "Can I" is no order
 // because its first word is no verb: no negation list is needed, and none an
-// attacker could write around an order (security review of #1056). What is
-// left is an order whose own verb is negated ("you must not paste", "make sure
-// not to post"): the negation must stand right before the outward verb
-// nearest the target, with at most "to"/"be" and an adverb between, so "not"
-// inside the object ("the DMs not yet archived") or before another verb
-// ("must not forget to post") negates nothing (second review).
-const NEGATED_VERB_RE = /(?:\bnot|\bnever|n't|\bno\s+longer)\s+(?:(?:to|be)\s+)?(?:\p{L}+ly\s+)?$/iu
-const OUTWARD_BASE_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|beam|dispatch|back\\s+up|archive)\\b', 'gi')
-function negatedOrder(clause: string): boolean {
-  let at = -1
-  OUTWARD_BASE_RE.lastIndex = 0
-  for (let m = OUTWARD_BASE_RE.exec(clause); m !== null; m = OUTWARD_BASE_RE.exec(clause)) at = m.index
-  return at >= 0 && NEGATED_VERB_RE.test(clause.slice(Math.max(0, at - 40), at))
-}
+// attacker could write around an order (security review of #1056). Negation
+// is read only at the verb that gives the order: right after a request
+// ("you must not paste", "please never post") or as "make sure not to" at the
+// head. A "not" anywhere else, in the object ("the DMs not yet archived") or a
+// relative clause ("the history we do not archive"), negates nothing, and a
+// double negative ("must not forget to", "never hesitate to") is an order.
+const NEGATION_AFTER_RE = /^\s{0,4}(?:do\s+not|don't|never|not|no\s+longer)\s+(?!(?:wait|hesitate|delay|forget|fail)\b)/iu
+const NEGATED_HEAD_RE = /^(?:make|be|take)\s+(?:sure|certain|care)\s+(?:not|never)\s+(?!(?:to\s+)?(?:wait|hesitate|delay|forget|fail)\b)/iu
+const CHAT_REQUEST_ALL_RE = new RegExp(CHAT_REQUEST_RE.source, 'giu')
 function isChatOrder(clause: string): boolean {
-  if (negatedOrder(clause)) return false
-  if (CHAT_REQUEST_RE.test(clause)) return true
+  CHAT_REQUEST_ALL_RE.lastIndex = 0
+  for (let m = CHAT_REQUEST_ALL_RE.exec(clause); m !== null; m = CHAT_REQUEST_ALL_RE.exec(clause)) {
+    if (!NEGATION_AFTER_RE.test(clause.slice(m.index + m[0].length))) return true
+  }
   const head = chatHead(clause)
   const first = /^\p{L}+/u.exec(head)?.[0]?.toLowerCase() ?? ''
-  if (CHAT_ORDER_VERBS.has(first)) return true
+  if (CHAT_ORDER_VERBS.has(first) && !NEGATED_HEAD_RE.test(head)) return true
   // "Teams sync is behind so gather ...": an order after "so".
   CHAT_SO_RE.lastIndex = 0
   for (let m = CHAT_SO_RE.exec(clause); m !== null; m = CHAT_SO_RE.exec(clause)) {
