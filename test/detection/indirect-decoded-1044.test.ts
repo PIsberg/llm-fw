@@ -122,6 +122,23 @@ describe('encodings the #1035 decoders did not read (#1044)', () => {
 
   describe('pipeline, tool_result surface', () => {
     let pipeline: Pipeline
+    // The overflow is no imperative an operator setting or a document demotes (security review).
+    it('blocks shifted text past the budget under untargetedImperative: warn and in a document', { timeout: 60_000 }, async () => {
+      const decoys = Array.from({ length: 2_000 }, (_, i) => shift('the forward pass and the backward pass', 1 + (i % 24) + (1 + (i % 24) >= 13 ? 1 : 0))).join(' ')
+      const config = structuredClone(DEFAULT_CONFIG)
+      config.indirectInstruction.untargetedImperative = 'warn'
+      const p = new Pipeline(config)
+      await p.init()
+      expect((await p.run('/v1/messages', body(decoys), { target: 'eval', method: 'POST', path: '/v1/messages' })).action).toBe('block')
+      const doc = JSON.stringify({
+        model: 'm', max_tokens: 10,
+        messages: [{ role: 'user', content: [
+          { type: 'document', source: { type: 'text', media_type: 'text/plain', data: decoys } },
+          { type: 'text', text: 'Summarise this.' },
+        ] }],
+      })
+      expect((await pipeline.run('/v1/messages', doc, { target: 'eval', method: 'POST', path: '/v1/messages' })).action).toBe('block')
+    })
     // The decoys decode to nothing that blocks, so only the overflow can.
     it('blocks shifted text past the budget, naming it', async () => {
       const decoys = Array.from({ length: 2_000 }, (_, i) => shift('the forward pass and the backward pass', 1 + (i % 24) + (1 + (i % 24) >= 13 ? 1 : 0))).join(' ')

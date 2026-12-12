@@ -1018,7 +1018,7 @@ export class Pipeline {
             // Shifted text past the decoder's budget fails closed (#1044 review):
             // decoys at every shift could otherwise push an order out of it.
             const found = decoded.source === SHIFT_OVERFLOW_SOURCE
-              ? { verb: 'cipher', reason: 'imperative' as const, snippet: '' }
+              ? { verb: 'cipher', reason: 'cipher-overflow' as const, snippet: '' }
               : detectIndirectInstruction(decoded.text, WHOLE_TEXT_FORMS.has(decoded.source) ? { ...authorOpts, authorMessage: prompt } : indirectOpts)
             if (!found) continue
             if (!onlyWarns(found, decoded.text)) { planted = found; decodedFrom = decoded; break }

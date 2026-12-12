@@ -67,9 +67,10 @@ export interface IndirectInstructionFinding {
   verb: string
   /**
    * Why it was judged an instruction: an imperative, a send verb near a
-   * destination, or the user-impersonation frame (#1036).
+   * destination, the user-impersonation frame (#1036), or shifted text past
+   * the decoder's budget (#1044), which no setting or surface demotes.
    */
-  reason: 'imperative' | 'exfil-target' | 'impersonation'
+  reason: 'imperative' | 'exfil-target' | 'impersonation' | 'cipher-overflow'
   /** Short snippet around the match for the dashboard event. */
   snippet: string
 }
