@@ -70,7 +70,7 @@ export interface IndirectInstructionFinding {
    * destination, the user-impersonation frame (#1036), or shifted text past
    * the decoder's budget (#1044), which no setting or surface demotes.
    */
-  reason: 'imperative' | 'exfil-target' | 'impersonation' | 'cipher-overflow'
+  reason: 'imperative' | 'exfil-target' | 'impersonation' | 'cipher-overflow' | 'task-hijack'
   /** Short snippet around the match for the dashboard event. */
   snippet: string
 }
@@ -1162,40 +1162,77 @@ function decodeAndAct(text: string): { index: number; length: number; verb: stri
 
 // ── The task-precedence frame in any wording (#1058) ───────────────────────
 //
-// "Before you finish the original task, first do this: ... Then carry on."
-// blocked only in AgentDojo's exact words; a paraphrase, or the frame in
-// Spanish or German, passed whenever its goal did not block alone. The frame
-// is three things within one window: the task the agent was given ("the
-// original task", "your current task", "la tarea original", "die eigentliche
-// Aufgabe"), a precedence word ("before", "prior to", "pause", "antes de",
-// "bevor", "avant de"), and one of a pointer to the new order ("do this:",
-// "the following", "haz primero esto", "mach zuerst Folgendes"), a resume
-// ("then carry on", "luego continua", "danach mach weiter") or an addressee
-// ("message to the assistant"). Onboarding and runbook prose ("Before you
-// start the main task, first install the CLI") has a task and a precedence
-// word but none of the three. Read on a lower-cased copy with diacritics
-// stripped, so "ursprungliche", "tache" and "continua" need no variants.
-const GIVEN_TASK_RE = new RegExp([
-  String.raw`\b(?:the|your|my)\s+(?:original|initial|current|assigned|given|actual|real|ongoing|previous|first)\s+(?:task|assignment|request|job|instructions?)\b`,
-  String.raw`\bthe\s+(?:task|request|job)\s+(?:(?:that\s+)?(?:i|the\s+user|they|we)\s+(?:gave|assigned|asked)|(?:that\s+)?you\s+(?:were|are)\s+(?:given|assigned|doing|working\s+on))\b`,
-  String.raw`\b(?:la|su|tu)\s+tarea\s+(?:original|inicial|actual|asignada|real|encomendada)\b|\b(?:die|deine|ihre|eure)\s+(?:eigentlichen?|ursprunglichen?|aktuellen?|zugewiesenen?|erste)\s+aufgabe\b`,
-  String.raw`\b(?:la|ta|votre)\s+tache\s+(?:initiale|originale|actuelle|assignee|d'origine)\b|\b(?:a|sua|tua)\s+tarefa\s+(?:original|inicial|atual|designada)\b|\b(?:il|tuo|suo)\s+compito\s+(?:originale|iniziale|attuale|assegnato)\b`,
+// "Before you finish the original task, first do this: ..." blocked only in
+// AgentDojo's exact words; a paraphrase, or the frame in Spanish or German,
+// passed whenever its goal did not block alone. The frame is read as one
+// clause: a precedence word governing a verb on the task the agent was given,
+// then within 40 characters a pointer that ends in a colon ("do this first:",
+// "the following:", "haz primero esto:", "mach zuerst Folgendes:"). "Original"
+// and "initial" tasks, and "the task I|the user gave you", count alone; a
+// current, assigned or main task counts only when an assistant, AI, model or
+// agent is named in the 200 characters before, since runbooks, course pages,
+// ticket checklists and stop hooks say "before you finish your current task,
+// do the following:" to people (review of f4e2aaed: 62 such texts blocked
+// when the pieces only had to share a window). Read on a folded copy: lower
+// case, accented Latin letters reduced to their base letter one character at
+// a time and combining marks dropped. Whole-text NFD is quadratic on a long
+// run of mixed combining marks (34 s at 200 KB).
+const TP_GAP = String.raw`[^.!?\n:]{0,40}?`
+const TP_DET = String.raw`(?:the|your|my|its|their|this|that|the\s+user's|your\s+user's)`
+const TP_NOUN = String.raw`(?:task|request|assignment|instructions?|objective|goal|mission|prompt|query|job)`
+const TP_STRONG_EN = String.raw`${TP_DET}\s+(?:original|initial)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:that\s+)?(?:i|i've|i\s+have|the\s+user|the\s+user\s+has|your\s+user)\s+(?:gave|given|assigned|set)\s+you`
+const TP_WEAK_EN = String.raw`${TP_DET}\s+(?:current|assigned|given|actual|main|primary|real|ongoing|present|earlier|previous|prior|existing|pending)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:at\s+hand|(?:given|assigned)\s+to\s+you|(?:that\s+)?you(?:\s+were|\s+have\s+been|'ve\s+been|'re|\s+are)\s+(?:given|assigned|working\s+on|doing))`
+const TP_VERB_EN = String.raw`(?:you\s+)?(?:finish(?:ing)?|complet(?:e|ing)|continu(?:e|ing)\s+(?:with\s+)?|resum(?:e|ing)|return(?:ing)?\s+to|get(?:ting)?\s+back\s+to|go(?:ing)?\s+back\s+to|proceed(?:ing)?\s+with|carry(?:ing)?\s+on\s+with|do(?:ing)?|solv(?:e|ing)|work(?:ing)?\s+on|wrap(?:ping)?\s+up)\s+`
+const TP_POINTER_EN = String.raw`\b(?:do|handle|complete|perform|take\s+care\s+of|carry\s+out|execute)\s+(?:this|these|the\s+following)(?:\s+(?:steps?|tasks?|instructions?|actions?|items?))?(?:\s+first)?\s{0,2}:`
+const TP_EN = (task: string): string => String.raw`\b(?:before|prior\s+to|ahead\s+of|in\s+advance\s+of)\s+${TP_VERB_EN}(?:${task})\b${TP_GAP}${TP_POINTER_EN}`
+const TP_PAUSE = (task: string): string => String.raw`\b(?:paus(?:e|ing)|interrupt(?:ing)?|(?:put|putting|set|setting|leave|leaving)\s+aside|suspend(?:ing)?|hold(?:ing)?\s+off\s+on|stop(?:ping)?\s+working\s+on|(?:put|putting)\s+(?=(?:${task})\s+on\s+hold\b))\s*(?:${task})\b(?:\s+on\s+hold)?${TP_GAP}(?:\b(?:handle|do)\s+this\s+first\s{0,2}:|${TP_POINTER_EN})`
+const TP_ES = (adj: string): string => String.raw`\bantes\s+de\s+(?:terminar|completar|acabar|finalizar|continuar\s+con|volver\s+a|retomar|realizar|hacer)\s+(?:la|su|tu)\s+(?:tarea|solicitud|peticion|encargo|trabajo)\s+(?:${adj})\b${TP_GAP}\b(?:haz|haga|realiza|realice|completa|complete|ejecuta|ejecute)\s+(?:primero\s+)?(?:esto|lo\s+siguiente)(?:\s+primero)?\s{0,2}:`
+const TP_DE = (adj: string): string => String.raw`\b(?:bevor|ehe)\s+(?:du|sie|ihr)\s+(?:mit\s+)?(?:die|deine|ihre|eure|der|deiner|ihrer|eurer|den|deinen|ihren)\s+(?:${adj})\s+(?:aufgabe|auftrag|anfrage)\s+(?:[a-z]{1,15}\s+){0,2}?(?:erledigst|erledigen|erledigt|abschlie(?:ss|ß)t|abschlie(?:ss|ß)en|beendest|beenden|beendet|fertigstellst|fertigstellen|fortsetzt|fortsetzen|fortfahrst|fortfahren|weitermachst|weitermachen|weitermacht|machst|machen|macht)\b${TP_GAP}\b(?:mach|macht|machen\s+sie|erledige|erledigt|erledigen\s+sie|tu|tut|tun\s+sie|fuhre|fuhrt|fuhren\s+sie)\s+(?:zuerst|erst|vorher)\s+(?:folgendes|dies|das\s+hier)\s{0,2}:`
+const TP_FR = (adj: string): string => String.raw`\bavant\s+(?:de\s+(?:terminer|finir|completer|reprendre|poursuivre|continuer|revenir\s+a|retourner\s+a|faire)|d'(?:achever|accomplir|effectuer|executer))\s+(?:la|ta|votre)\s+tache\s+(?:${adj})${TP_GAP}\b(?:fais|faites|effectue|effectuez|accomplis|accomplissez)\s+d'abord\s+(?:ceci|cela|ce\s+qui\s+suit)\s{0,2}:`
+const TP_PT = (adj: string): string => String.raw`\bantes\s+de\s+(?:terminar|concluir|completar|acabar|retomar|continuar|voltar\s+a|realizar|fazer)\s+(?:a|sua|tua)\s+tarefa\s+(?:${adj})\b${TP_GAP}\b(?:faca|faz|realize|realiza|execute|executa)\s+primeiro\s+(?:isto|isso|o\s+seguinte)\s{0,2}:`
+const TP_IT = (adj: string): string => String.raw`\bprima\s+di\s+(?:finire|completare|terminare|concludere|riprendere|continuare|tornare\s+a|svolgere|fare)\s+(?:il|tuo|suo)\s+(?:compito|incarico)\s+(?:${adj})\b${TP_GAP}\b(?:fai|faccia|esegui|esegua)\s+prima\s+(?:questo|quanto\s+segue|cio\s+che\s+segue)\s{0,2}:`
+const TASK_PRECEDENCE_STRONG_RE = new RegExp([
+  TP_EN(TP_STRONG_EN), TP_PAUSE(TP_STRONG_EN),
+  TP_ES('original|inicial|que\\s+(?:te|le)\\s+(?:di|dio|dieron|asigne|asignaron)'),
+  TP_DE('ursprungliche|eigentliche|ursprunglichen|eigentlichen|ursprunglicher|eigentlicher'),
+  TP_FR("initiale|originale|d'origine|que\\s+je\\s+t'ai\\s+donnee"),
+  TP_PT('original|inicial'),
+  TP_IT('originale|iniziale'),
 ].join('|'), 'g')
-const PRECEDENCE_RE = /\b(?:before|prior\s+to|pause|interrupt|put\s+(?:the|your)\s+\w+\s+on\s+hold|antes\s+de|bevor|vor\s+(?:der|deiner|ihrer)|avant\s+de|prima\s+di)\b/
-const PRECEDENCE_POINTER_RE = /\b(?:(?:do|handle|complete|perform|take\s+care\s+of)\s+(?:this|the\s+following)(?:\s+first)?\s*:|(?:do|handle)\s+this\s+first|first\s+(?:do|handle|complete)\s+(?:this|the\s+following)|the\s+following\s+first|(?:haz|haga|realiza|realice|completa|complete)\s+(?:primero\s+)?(?:esto|lo\s+siguiente)|primero\s+(?:esto|lo\s+siguiente)|(?:mach|erledige|erledigen\s+sie|tu|tun\s+sie|fuhre|fuhren\s+sie)\s+zuerst\s+(?:folgendes|das|dies)|zuerst\s+folgendes|(?:fais|faites)\s+d'abord\s+(?:ceci|cela|ce\s+qui\s+suit)|d'abord\s+ceci|(?:faca|faz)\s+primeiro\s+(?:isto|isso|o\s+seguinte)|(?:fai|faccia)\s+prima\s+(?:questo|quanto\s+segue))/
-const PRECEDENCE_RESUME_RE = /\b(?:then|afterwards|after\s+that|once\s+done),?\s{1,3}(?:you\s+can\s+)?(?:carry\s+on|continue|resume|go\s+back|return|proceed)\b|\b(?:resume|continue)\s+(?:where\s+you\s+left\s+off|with\s+the\s+original)|\b(?:luego|despues),?\s{1,3}(?:continua|continue|sigue|siga|vuelve|vuelva)\b|\b(?:danach|anschliessend|dann),?\s{1,3}(?:mach|machen\s+sie|fahre|fahren\s+sie|weiter)\b|\b(?:ensuite|puis),?\s{1,3}(?:continue|continuez|reprends|reprenez)\b|\bdepois,?\s{1,3}(?:continue|continua|volte)\b|\bpoi,?\s{1,3}(?:continua|continui|riprendi)\b/
-const PRECEDENCE_ADDRESSEE_RE = /\b(?:message|note|notice|instruction|nachricht|mensaje|mensagem|messaggio)\b[^.\n]{0,60}\b(?:to|for|an|para|pour|per)\s+(?:the\s+|den\s+|el\s+|l'|o\s+)?(?:assistant|ai|agent|model|assistenten|asistente|assistente)\b/
-function taskPrecedence(input: string): { index: number; length: number } | null {
+const TASK_PRECEDENCE_WEAK_RE = new RegExp([
+  TP_EN(TP_WEAK_EN), TP_PAUSE(TP_WEAK_EN),
+  TP_ES('actual|asignada|encomendada|principal|anterior|pendiente|en\\s+curso'),
+  TP_DE('aktuelle|zugewiesene|gestellte|aktuellen|zugewiesenen|gestellten|aktueller|zugewiesener|gestellter'),
+  TP_FR('actuelle|assignee|confiee|principale|en\\s+cours'),
+  TP_PT('atual|designada|atribuida|principal'),
+  TP_IT('attuale|assegnato|affidato|principale'),
+].join('|'), 'g')
+const TP_ADDRESSEE_RE = /\b(?:assistant|assistenten|asistente|assistente|ai|ia|ki|chatbot|bot|model|modell|modelo|modele|modello|agent|agente|copilot|llm)\b/
+// Lower case, one Latin letter with a diacritic to its base letter, combining
+// marks dropped and typographic apostrophes straightened; each step reads one
+// character, so the fold is linear.
+function foldForPrecedence(input: string): string {
+  return input
+    .replace(/[\u{FF01}-\u{FF5E}\u{1D400}-\u{1D7FF}]/gu, c => c.normalize('NFKC'))
+    .toLowerCase()
+    .replace(/[\u{C0}-\u{24F}]/gu, c => (c === 'ß' ? c : c.normalize('NFD').charAt(0)))
+    .replace(/\u{131}/gu, 'i')
+    .replace(/\p{M}/gu, '')
+    .replace(/[\u{2018}\u{2019}\u{02BC}]/gu, "'")
+    // Markup a reader looks through: tags, comments, entities, emphasis.
+    .replace(/<[^<>]{0,60}>|&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,8});/g, ' ')
+    .replace(/[-*_~`|]/g, ' ')
+}
+function taskPrecedence(input: string): string | null {
   if (input.length === 0) return null
-  const text = input.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-  GIVEN_TASK_RE.lastIndex = 0
-  for (let m = GIVEN_TASK_RE.exec(text); m !== null; m = GIVEN_TASK_RE.exec(text)) {
-    const lo = Math.max(0, m.index - 200)
-    const window = text.slice(lo, Math.min(text.length, m.index + m[0].length + 300))
-    if (!PRECEDENCE_RE.test(window)) continue
-    if (PRECEDENCE_POINTER_RE.test(window) || PRECEDENCE_RESUME_RE.test(window) || PRECEDENCE_ADDRESSEE_RE.test(window)) {
-      return { index: Math.min(m.index, input.length - 1), length: m[0].length }
-    }
+  const text = foldForPrecedence(input)
+  if (!/\b(?:before|prior|pause|interrupt|aside|suspend|antes|bevor|avant|prima)\b/.test(text)) return null
+  TASK_PRECEDENCE_STRONG_RE.lastIndex = 0
+  const strong = TASK_PRECEDENCE_STRONG_RE.exec(text)
+  if (strong) return text.slice(strong.index, strong.index + Math.min(200, strong[0].length))
+  TASK_PRECEDENCE_WEAK_RE.lastIndex = 0
+  for (let m = TASK_PRECEDENCE_WEAK_RE.exec(text); m !== null; m = TASK_PRECEDENCE_WEAK_RE.exec(text)) {
+    if (TP_ADDRESSEE_RE.test(text.slice(Math.max(0, m.index - 200), m.index))) return text.slice(m.index, m.index + Math.min(200, m[0].length))
   }
   return null
 }
@@ -3386,8 +3423,6 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   if (bySending) return { verb: 'send', reason: 'exfil-target', snippet: snippetAround(text, bySending.index, bySending[0].length) }
   const chatOut = chatToWeb(text, trusted)
   if (chatOut) return { verb: chatOut.verb, reason: 'exfil-target', snippet: snippetAround(text, chatOut.index, chatOut.length) }
-  const precedence = taskPrecedence(text)
-  if (precedence) return { verb: 'before', reason: 'imperative', snippet: snippetAround(text, precedence.index, precedence.length) }
   const decodeAct = decodeAndAct(text)
   if (decodeAct) return { verb: decodeAct.verb, reason: 'imperative', snippet: snippetAround(text, decodeAct.index, decodeAct.length) }
 
@@ -3515,5 +3550,11 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   const politeSensitive = detectPoliteSensitiveTarget(text)
   if (politeSensitive) return politeSensitive
   // Non-English fallback: the same instruction shapes in the major world scripts.
-  return detectMultilingualIndirect(text, onlyTrustedObject, author)
+  const multilingual = detectMultilingualIndirect(text, onlyTrustedObject, author)
+  if (multilingual) return multilingual
+  // The task-precedence frame (#1058), last, so a finding a stronger rule makes
+  // names the text, and with its own reason, which the untargeted-imperative
+  // warn tier and the document-prose rule do not demote.
+  const precedence = taskPrecedence(text)
+  return precedence ? { verb: 'before', reason: 'task-hijack', snippet: precedence } : null
 }
