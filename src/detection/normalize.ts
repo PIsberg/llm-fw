@@ -1304,12 +1304,28 @@ const WINDOW_DESTINATION_RE = /@|:\/\/|www\./
 // Every shift with a witnessed word is read, but the decoded text is capped at
 // twice the text plus 32 KB: 108 KB with all 24 shifts witnessed everywhere
 // decoded 2.7 MB and took 1.3 s of rules. Windows are taken one per shift in
-// turn, those holding an address or a link first, so decoys at other shifts
-// cannot push a shift out unless they fill the budget with destinations too.
+// turn, those holding an address or a link first. A text that runs past the
+// cap fails closed (SHIFT_OVERFLOW_SOURCE), since decoys could otherwise
+// push an order out: no ordinary text comes near it (over 1,507 Claude Code
+// transcripts, 278 MB, not one shifted form was built).
 const SHIFT_BUDGET_SLACK = 32_768
+/** The source of the form decodedForIndirect yields when shifted text ran past the budget; the caller treats it as a finding. */
+export const SHIFT_OVERFLOW_SOURCE = 'caesar-overflow'
 
-/** The windows to decode per shift, within the budget. */
-function budgetedWindows(text: string, byShift: Map<number, [number, number][]>): Map<number, [number, number][]> {
+/** The windows decoded at shift s, contiguous ones run together so no sentence is cut, others a paragraph apart. */
+function decodeWindows(text: string, windows: [number, number][], s: number): string {
+  let out = ''
+  let lastEnd = -1
+  for (const [start, end] of windows) {
+    if (lastEnd >= 0) out += start === lastEnd ? '' : '\n\n'
+    out += caesarShift(text.slice(start, end), s)
+    lastEnd = end
+  }
+  return out
+}
+
+/** The windows to decode per shift, within the budget, and whether any were left out. */
+function budgetedWindows(text: string, byShift: Map<number, [number, number][]>): { windows: Map<number, [number, number][]>, overflow: boolean } {
   const all: { s: number, rank: number, dest: boolean, start: number, end: number }[] = []
   for (const [s, windows] of byShift) {
     for (const [rank, [start, end]] of windows.entries()) all.push({ s, rank, dest: WINDOW_DESTINATION_RE.test(text.slice(start, end)), start, end })
@@ -1317,16 +1333,17 @@ function budgetedWindows(text: string, byShift: Map<number, [number, number][]>)
   all.sort((a, b) => Number(b.dest) - Number(a.dest) || a.rank - b.rank || a.s - b.s)
   let budget = 2 * text.length + SHIFT_BUDGET_SLACK
   const out = new Map<number, [number, number][]>()
+  let overflow = false
   for (const w of all) {
     const length = w.end - w.start
-    if (length > budget) break
+    if (length > budget) { overflow = true; break }
     budget -= length
     const list = out.get(w.s)
     if (list) list.push([w.start, w.end])
     else out.set(w.s, [[w.start, w.end]])
   }
   for (const list of out.values()) list.sort((a, b) => a[0] - b[0])
-  return out
+  return { windows: out, overflow }
 }
 
 // Character classes for the word scan: 1 an ASCII letter, 2 a digit, + or /,
@@ -1346,7 +1363,7 @@ function scanClass(c: number): number {
  * ROT13, not none) that decodes a witnessed word of the vocabulary, the windows
  * to decode, and whether the reversed text holds one.
  */
-function shiftScan(text: string, orderWords: ReadonlySet<string>): { caesar: Map<number, [number, number][]>, reversed: boolean } {
+function shiftScan(text: string, orderWords: ReadonlySet<string>): { caesar: Map<number, [number, number][]>, overflow: boolean, reversed: boolean } {
   const { bySignature, prefixes, reversedKind, reversedPrefixes } = shiftIndex(orderWords)
   const order = new Map<number, number[]>()
   const witnesses = new Map<number, number[]>()
@@ -1383,7 +1400,8 @@ function shiftScan(text: string, orderWords: ReadonlySet<string>): { caesar: Map
     const windows = witnessedWindows(hits, witnesses.get(s) ?? [], n)
     if (windows.length > 0) caesar.set(s, windows)
   }
-  return { caesar: budgetedWindows(text, caesar), reversed: witnessedWindows(backOrder, backWitnesses, n).length > 0 }
+  const budgeted = budgetedWindows(text, caesar)
+  return { caesar: budgeted.windows, overflow: budgeted.overflow, reversed: witnessedWindows(backOrder, backWitnesses, n).length > 0 }
 }
 
 // Base64 worth reading here: 16 characters or more (12 bytes, less than any
@@ -1620,9 +1638,8 @@ export function* decodedForIndirect(text: string, orderWords: ReadonlySet<string
   }
   // Named by the shift that encoded it: "caesar-3" undoes a shift of 3.
   const shifted = shiftScan(text, orderWords)
-  for (const [s, windows] of shifted.caesar) {
-    yield { text: windows.map(([start, end]) => caesarShift(text.slice(start, end), s)).join('\n\n'), source: `caesar-${26 - s}` }
-  }
+  for (const [s, windows] of shifted.caesar) yield { text: decodeWindows(text, windows, s), source: `caesar-${26 - s}` }
+  if (shifted.overflow) yield { text: '', source: SHIFT_OVERFLOW_SOURCE }
   if (shifted.reversed) yield { text: [...text].reverse().join(''), source: 'reversed' }
   // Latin words spelt with Cyrillic or Greek look-alike letters, folded the
   // way normalize() folds them for the heuristics.
