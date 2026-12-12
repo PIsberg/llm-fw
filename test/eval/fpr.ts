@@ -176,6 +176,7 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.31 (#1044: Caesar shifts, reversed text and base64 inside base64 read decoded, gated on a vocabulary word plus a function word; fpr re-run 2026-12-12, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.30 (#1040: a bill naming an IBAN the user typed only removes blocks, and no row here carries one).
   // Held at ruleset 2026.12.29 (#1039: a polite request to move something sensitive to an external target blocks when it uses a hand-over phrase from a closed list; no row here has that shape).
   // Held at ruleset 2026.12.28 (#1037: a request whose only recipient is its author passes on tool_result; fpr re-run 2026-12-10, exit 0, 0 of 31,323 eval verdicts moved).

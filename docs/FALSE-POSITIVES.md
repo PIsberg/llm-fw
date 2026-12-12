@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.31
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-12). The indirect-instruction rules also read a tool result under other Caesar shifts, reversed, and as base64 inside base64 (#1044), each form built only when a word of the rules' vocabulary and a function word appear in it at the same shift: over 1,507 transcript files of the maintainer's own Claude Code sessions (278 MB) no such form was built, and 41 benign texts a review found blocking with a looser gate (names such as "Fran", Czech "dnes", hash fragments) pass. 0 of 31,323 eval verdicts moved (`verdicts:diff` against 2026.12.30).
+
 ## Result, ruleset 2026.12.30
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-10). The exemption for a bill naming an IBAN the user typed (#1040) only removes blocks, on tool results in a request whose user typed an IBAN; no request in these corpora carries one. 0 of 31,323 eval verdicts moved (`verdicts:diff` against 2026.12.29).

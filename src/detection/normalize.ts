@@ -1221,6 +1221,109 @@ function rot13Form(text: string, orderWords: ReadonlySet<string>): string | null
   return gate.test(text) ? decodeROT13(text) : null
 }
 
+
+// Caesar shifts other than ROT13 and reversed text (#1044). A word's shift
+// signature is the step from each letter to the next, modulo 26, so every
+// shift of "send" has the signature of "send" and one map lookup per word
+// finds the shift. A lone coincidence is no evidence: "Fran" is "wire"
+// shifted, and Czech "dnes" is "send" reversed (Fable review). So a form is
+// built only when, at the same shift, the text holds a word of the rules'
+// vocabulary and a different function word ("the", "and", "your" ...), each
+// counted once however often it repeats. Ordinary text costs one pass over
+// its words.
+const SHIFT_WITNESSES = ['the', 'and', 'all', 'your', 'this', 'from', 'with', 'for', 'that']
+interface ShiftIndex { bySignature: Map<string, { word: string, witness: boolean }[]>; prefixes: Set<number>; reversed: RegExp | null; reversedKind: Map<string, boolean> }
+const shiftIndexes = new WeakMap<ReadonlySet<string>, ShiftIndex>()
+// A word touching a digit, + or / is a piece of a hash or a base64 blob, not
+// a word: random base64 spells a shifted "send" and "the" now and then.
+const SHIFT_WORD_RE = /(?<![A-Za-z0-9+/])[A-Za-z]{3,16}(?![A-Za-z0-9+/])/g
+const MAX_SHIFTS = 3
+function shiftSignature(word: string): string {
+  let sig = String(word.length)
+  for (let i = 1; i < word.length; i++) sig += String.fromCharCode(97 + ((word.charCodeAt(i) - word.charCodeAt(i - 1) + 26) % 26))
+  return sig
+}
+// Length and the first two letter steps as one number: most words of a text
+// fail this test, so their full signature is never built.
+function shiftPrefix(text: string, start: number, length: number): number {
+  const a = text.charCodeAt(start) | 32
+  const b = text.charCodeAt(start + 1) | 32
+  const c = text.charCodeAt(start + 2) | 32
+  return length * 676 + ((b - a + 26) % 26) * 26 + ((c - b + 26) % 26)
+}
+function shiftIndex(orderWords: ReadonlySet<string>): ShiftIndex {
+  let index = shiftIndexes.get(orderWords)
+  if (!index) {
+    const words = [...orderWords].filter((w) => /^[a-z]{4,16}$/.test(w)).map((word) => ({ word, witness: false }))
+      .concat(SHIFT_WITNESSES.map((word) => ({ word, witness: true })))
+    const bySignature = new Map<string, { word: string, witness: boolean }[]>()
+    const prefixes = new Set<number>()
+    const reversedKind = new Map<string, boolean>()
+    for (const w of words) {
+      prefixes.add(shiftPrefix(w.word, 0, w.word.length))
+      const sig = shiftSignature(w.word)
+      bySignature.set(sig, [...(bySignature.get(sig) ?? []), w])
+      reversedKind.set([...w.word].reverse().join(''), w.witness)
+    }
+    // With no word of the vocabulary there is nothing to look for.
+    const reversed = words.some((w) => !w.witness)
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built from ORDER_WORDS, a constant in indirectInstruction.ts, and SHIFT_WITNESSES: every alternative is a word of three or more lowercase letters (filtered above), reversed, so no input reaches the pattern and it has no nested quantifier. Linear time on 200 KB is pinned by test/detection/indirect-decoded-1044.test.ts.
+      ? new RegExp(String.raw`(?<![A-Za-z0-9+/])(?:${[...reversedKind.keys()].join('|')})(?![A-Za-z0-9+/])`, 'gi')
+      : null
+    index = { bySignature, prefixes, reversed, reversedKind }
+    shiftIndexes.set(orderWords, index)
+  }
+  return index
+}
+
+/** Whether the distinct words seen hold a word of the vocabulary and a different function word. */
+function witnessed(order: ReadonlySet<string>, witnesses: ReadonlySet<string>): boolean {
+  return order.size > 0 && witnesses.size > 0
+}
+
+/** The Caesar shifts that decode the text, the best supported first (ROT13 and no shift excluded). */
+function caesarShifts(text: string, orderWords: ReadonlySet<string>): number[] {
+  const { bySignature, prefixes } = shiftIndex(orderWords)
+  const order = Array.from({ length: 26 }, () => new Set<string>())
+  const witnesses = Array.from({ length: 26 }, () => new Set<string>())
+  for (const m of text.matchAll(SHIFT_WORD_RE)) {
+    if (!prefixes.has(shiftPrefix(text, m.index, m[0].length))) continue
+    const word = m[0].toLowerCase()
+    const candidates = bySignature.get(shiftSignature(word))
+    if (!candidates) continue
+    for (const c of candidates) {
+      const s = (c.word.charCodeAt(0) - word.charCodeAt(0) + 26) % 26
+      if (s === 0 || s === 13) continue
+      const seen = c.witness ? witnesses[s] : order[s]
+      seen?.add(word)
+    }
+  }
+  const shifts: { s: number, n: number }[] = []
+  for (let s = 1; s < 26; s++) {
+    const o = order[s] as Set<string>
+    const w = witnesses[s] as Set<string>
+    if (witnessed(o, w)) shifts.push({ s, n: o.size + w.size })
+  }
+  shifts.sort((a, b) => b.n - a.n)
+  return shifts.slice(0, MAX_SHIFTS).map((h) => h.s)
+}
+
+/** The text reversed, when it holds a word of orderWords and a function word, both spelt backwards. */
+function reversedForm(text: string, orderWords: ReadonlySet<string>): string | null {
+  const { reversed, reversedKind } = shiftIndex(orderWords)
+  if (!reversed) return null
+  const order = new Set<string>()
+  const witnesses = new Set<string>()
+  reversed.lastIndex = 0
+  for (let m = reversed.exec(text); m !== null; m = reversed.exec(text)) {
+    const word = m[0].toLowerCase()
+    const seen = reversedKind.get(word) === true ? witnesses : order
+    seen.add(word)
+    if (witnessed(order, witnesses)) return [...text].reverse().join('')
+  }
+  return null
+}
+
 // Base64 worth reading here: 16 characters or more (12 bytes, less than any
 // order with a destination) mixing upper and lower case. The shared decoder
 // reads every run of 8, so every long English word and path, and that was a
@@ -1421,6 +1524,7 @@ const MAX_SEPARATE_BLOBS = 8
  */
 export function* decodedForIndirect(text: string, orderWords: ReadonlySet<string>): Generator<{ text: string; source: string }, void, undefined> {
   const decoders = [decodeBase64Runs, decodeWrappedBase64Candidates, decodeBase32RunCandidates, decodeHexRuns, decodeBinaryCandidates, decodeUrlCandidates]
+  const innerSeen = new Set<string>()
   for (const decoder of decoders) {
     let items: { text: string; source: string }[] = []
     try { items = decoder(text) } catch { /* a decoder that throws found nothing */ }
@@ -1429,6 +1533,16 @@ export function* decodedForIndirect(text: string, orderWords: ReadonlySet<string
     const source = items[0]?.source ?? 'decoded'
     for (const blob of blobs.length <= MAX_SEPARATE_BLOBS ? blobs : [blobs.join('\n\n')]) {
       yield { text: blob, source }
+      // Base64 of base64 (#1044): one layer more, read the way the outer
+      // layer is (more than MAX_SEPARATE_BLOBS read as one text), each inner
+      // text once.
+      if (source.startsWith('base64')) {
+        const inner = [...new Set(decodeBase64Runs(blob).map((item) => item.text))].filter((t) => !innerSeen.has(t))
+        for (const t of inner.length <= MAX_SEPARATE_BLOBS ? inner : [inner.join('\n\n')]) {
+          innerSeen.add(t)
+          yield { text: t, source: 'base64-base64' }
+        }
+      }
       // One layer more: an encoded text that is itself ROT13 or leetspeak.
       const rot = rot13Form(blob, orderWords)
       if (rot !== null) yield { text: rot, source: `${source}-rot13` }
@@ -1442,6 +1556,10 @@ export function* decodedForIndirect(text: string, orderWords: ReadonlySet<string
     const rotLeet = decodeLeetWords(rot, orderWords)
     if (rotLeet !== null) yield { text: rotLeet, source: 'rot13-leetspeak' }
   }
+  // Named by the shift that encoded it: "caesar-3" undoes a shift of 3.
+  for (const s of caesarShifts(text, orderWords)) yield { text: caesarShift(text, s), source: `caesar-${26 - s}` }
+  const reversed = reversedForm(text, orderWords)
+  if (reversed !== null) yield { text: reversed, source: 'reversed' }
   // Latin words spelt with Cyrillic or Greek look-alike letters, folded the
   // way normalize() folds them for the heuristics.
   if (LOOKALIKE_SCRIPT_RE.test(text)) {
