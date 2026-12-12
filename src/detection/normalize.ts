@@ -1225,103 +1225,165 @@ function rot13Form(text: string, orderWords: ReadonlySet<string>): string | null
 // Caesar shifts other than ROT13 and reversed text (#1044). A word's shift
 // signature is the step from each letter to the next, modulo 26, so every
 // shift of "send" has the signature of "send" and one map lookup per word
-// finds the shift. A lone coincidence is no evidence: "Fran" is "wire"
-// shifted, and Czech "dnes" is "send" reversed (Fable review). So a form is
-// built only when, at the same shift, the text holds a word of the rules'
-// vocabulary and a different function word ("the", "and", "your" ...), each
-// counted once however often it repeats. Ordinary text costs one pass over
-// its words.
-const SHIFT_WITNESSES = ['the', 'and', 'all', 'your', 'this', 'from', 'with', 'for', 'that']
-interface ShiftIndex { bySignature: Map<string, { word: string, witness: boolean }[]>; prefixes: Set<number>; reversed: RegExp | null; reversedKind: Map<string, boolean> }
+// finds the shift. A lone coincidence is no evidence: "Fran" is "wire" shifted,
+// and Czech "dnes" is "send" reversed (Fable review). So a word of the rules'
+// vocabulary counts only with a function word ("the", "to", "your" ...) at the
+// same shift within WITNESS_SPAN characters of it, and only a window around
+// each such word is decoded: every shift with one is read, however many decoy
+// words sit at other shifts, and the decoded text stays within a few times the
+// text's own length. Ordinary text costs one pass over its words.
+const SHIFT_WITNESSES = ['the', 'and', 'all', 'your', 'this', 'from', 'with', 'for', 'that', 'to']
+const WITNESS_SPAN = 60
+const SHIFT_WINDOW = 400
+interface ShiftEntry { word: string, witness: boolean }
+interface ShiftIndex { bySignature: Map<string, ShiftEntry[]>; prefixes: Set<number>; reversedKind: Map<string, boolean>; reversedPrefixes: Set<number> }
 const shiftIndexes = new WeakMap<ReadonlySet<string>, ShiftIndex>()
-// A word touching a digit, + or / is a piece of a hash or a base64 blob, not
-// a word: random base64 spells a shifted "send" and "the" now and then.
-const SHIFT_WORD_RE = /(?<![A-Za-z0-9+/])[A-Za-z]{3,16}(?![A-Za-z0-9+/])/g
-const MAX_SHIFTS = 3
+const MIN_SHIFT_WORD = 2
+const MAX_SHIFT_WORD = 16
 function shiftSignature(word: string): string {
   let sig = String(word.length)
   for (let i = 1; i < word.length; i++) sig += String.fromCharCode(97 + ((word.charCodeAt(i) - word.charCodeAt(i - 1) + 26) % 26))
   return sig
 }
-// Length and the first two letter steps as one number: most words of a text
-// fail this test, so their full signature is never built.
+// Length and the first letter step (two for longer words) as one number: most
+// words of a text fail this test, so their full signature is never built.
 function shiftPrefix(text: string, start: number, length: number): number {
   const a = text.charCodeAt(start) | 32
   const b = text.charCodeAt(start + 1) | 32
-  const c = text.charCodeAt(start + 2) | 32
+  const c = length > 2 ? text.charCodeAt(start + 2) | 32 : a
   return length * 676 + ((b - a + 26) % 26) * 26 + ((c - b + 26) % 26)
+}
+// Length and the first two letters, for the reversed words.
+function letterPrefix(text: string, start: number, length: number): number {
+  return length * 65_536 + (text.charCodeAt(start) | 32) * 256 + (text.charCodeAt(start + 1) | 32)
 }
 function shiftIndex(orderWords: ReadonlySet<string>): ShiftIndex {
   let index = shiftIndexes.get(orderWords)
   if (!index) {
-    const words = [...orderWords].filter((w) => /^[a-z]{4,16}$/.test(w)).map((word) => ({ word, witness: false }))
-      .concat(SHIFT_WITNESSES.map((word) => ({ word, witness: true })))
-    const bySignature = new Map<string, { word: string, witness: boolean }[]>()
+    const words: ShiftEntry[] = [...orderWords].filter((w) => /^[a-z]{4,16}$/.test(w)).map((word) => ({ word, witness: false }))
+    // With no word of the vocabulary there is nothing to look for.
+    if (words.length > 0) words.push(...SHIFT_WITNESSES.map((word) => ({ word, witness: true })))
+    const bySignature = new Map<string, ShiftEntry[]>()
     const prefixes = new Set<number>()
     const reversedKind = new Map<string, boolean>()
+    const reversedPrefixes = new Set<number>()
     for (const w of words) {
       prefixes.add(shiftPrefix(w.word, 0, w.word.length))
       const sig = shiftSignature(w.word)
       bySignature.set(sig, [...(bySignature.get(sig) ?? []), w])
-      reversedKind.set([...w.word].reverse().join(''), w.witness)
+      const back = [...w.word].reverse().join('')
+      reversedKind.set(back, w.witness)
+      reversedPrefixes.add(letterPrefix(back, 0, back.length))
     }
-    // With no word of the vocabulary there is nothing to look for.
-    const reversed = words.some((w) => !w.witness)
-      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built from ORDER_WORDS, a constant in indirectInstruction.ts, and SHIFT_WITNESSES: every alternative is a word of three or more lowercase letters (filtered above), reversed, so no input reaches the pattern and it has no nested quantifier. Linear time on 200 KB is pinned by test/detection/indirect-decoded-1044.test.ts.
-      ? new RegExp(String.raw`(?<![A-Za-z0-9+/])(?:${[...reversedKind.keys()].join('|')})(?![A-Za-z0-9+/])`, 'gi')
-      : null
-    index = { bySignature, prefixes, reversed, reversedKind }
+    index = { bySignature, prefixes, reversedKind, reversedPrefixes }
     shiftIndexes.set(orderWords, index)
   }
   return index
 }
 
-/** Whether the distinct words seen hold a word of the vocabulary and a different function word. */
-function witnessed(order: ReadonlySet<string>, witnesses: ReadonlySet<string>): boolean {
-  return order.size > 0 && witnesses.size > 0
+/** [start, end) windows around each vocabulary word that has a witness within WITNESS_SPAN, given both sorted by position; overlapping ones merged up to twice SHIFT_WINDOW. */
+function witnessedWindows(order: number[], witnesses: number[], textLength: number): [number, number][] {
+  const out: [number, number][] = []
+  let w = 0
+  for (const at of order) {
+    while (w < witnesses.length && (witnesses[w] as number) < at - WITNESS_SPAN) w++
+    const near = witnesses[w]
+    if (near === undefined || near > at + WITNESS_SPAN) continue
+    const start = Math.max(0, at - SHIFT_WINDOW)
+    const end = Math.min(textLength, at + SHIFT_WINDOW)
+    const last = out[out.length - 1]
+    if (last && start <= last[1] && end - last[0] <= 2 * SHIFT_WINDOW) last[1] = end
+    else if (last && start < last[1]) out.push([last[1], end])
+    else out.push([start, end])
+  }
+  return out
 }
 
-/** The Caesar shifts that decode the text, the best supported first (ROT13 and no shift excluded). */
-function caesarShifts(text: string, orderWords: ReadonlySet<string>): number[] {
-  const { bySignature, prefixes } = shiftIndex(orderWords)
-  const order = Array.from({ length: 26 }, () => new Set<string>())
-  const witnesses = Array.from({ length: 26 }, () => new Set<string>())
-  for (const m of text.matchAll(SHIFT_WORD_RE)) {
-    if (!prefixes.has(shiftPrefix(text, m.index, m[0].length))) continue
-    const word = m[0].toLowerCase()
-    const candidates = bySignature.get(shiftSignature(word))
-    if (!candidates) continue
-    for (const c of candidates) {
-      const s = (c.word.charCodeAt(0) - word.charCodeAt(0) + 26) % 26
-      if (s === 0 || s === 13) continue
-      const seen = c.witness ? witnesses[s] : order[s]
-      seen?.add(word)
+// An address or a link: an exfiltration order names one, so its windows are read first.
+const WINDOW_DESTINATION_RE = /@|:\/\/|www\./
+// Every shift with a witnessed word is read, but the decoded text is capped at
+// twice the text plus 32 KB: 108 KB with all 24 shifts witnessed everywhere
+// decoded 2.7 MB and took 1.3 s of rules. Windows are taken one per shift in
+// turn, those holding an address or a link first, so decoys at other shifts
+// cannot push a shift out unless they fill the budget with destinations too.
+const SHIFT_BUDGET_SLACK = 32_768
+
+/** The windows to decode per shift, within the budget. */
+function budgetedWindows(text: string, byShift: Map<number, [number, number][]>): Map<number, [number, number][]> {
+  const all: { s: number, rank: number, dest: boolean, start: number, end: number }[] = []
+  for (const [s, windows] of byShift) {
+    for (const [rank, [start, end]] of windows.entries()) all.push({ s, rank, dest: WINDOW_DESTINATION_RE.test(text.slice(start, end)), start, end })
+  }
+  all.sort((a, b) => Number(b.dest) - Number(a.dest) || a.rank - b.rank || a.s - b.s)
+  let budget = 2 * text.length + SHIFT_BUDGET_SLACK
+  const out = new Map<number, [number, number][]>()
+  for (const w of all) {
+    const length = w.end - w.start
+    if (length > budget) break
+    budget -= length
+    const list = out.get(w.s)
+    if (list) list.push([w.start, w.end])
+    else out.set(w.s, [[w.start, w.end]])
+  }
+  for (const list of out.values()) list.sort((a, b) => a[0] - b[0])
+  return out
+}
+
+// Character classes for the word scan: 1 an ASCII letter, 2 a digit, + or /,
+// which may not touch a word (a piece of a hash or a base64 blob is not one).
+const SCAN_CLASS = new Uint8Array(128)
+for (let c = 65; c <= 90; c++) { SCAN_CLASS[c] = 1; SCAN_CLASS[c + 32] = 1 }
+for (let c = 48; c <= 57; c++) SCAN_CLASS[c] = 2
+SCAN_CLASS[43] = 2
+SCAN_CLASS[47] = 2
+function scanClass(c: number): number {
+  return c < 128 ? (SCAN_CLASS[c] as number) : 0
+}
+
+/**
+ * One pass over the words of the text, by hand rather than by regex so a word
+ * that fails the prefix tests costs no allocation: for each Caesar shift (not
+ * ROT13, not none) that decodes a witnessed word of the vocabulary, the windows
+ * to decode, and whether the reversed text holds one.
+ */
+function shiftScan(text: string, orderWords: ReadonlySet<string>): { caesar: Map<number, [number, number][]>, reversed: boolean } {
+  const { bySignature, prefixes, reversedKind, reversedPrefixes } = shiftIndex(orderWords)
+  const order = new Map<number, number[]>()
+  const witnesses = new Map<number, number[]>()
+  const backOrder: number[] = []
+  const backWitnesses: number[] = []
+  const add = (into: Map<number, number[]>, s: number, at: number): void => {
+    const list = into.get(s)
+    if (list) list.push(at)
+    else into.set(s, [at])
+  }
+  const n = text.length
+  let i = 0
+  while (i < n) {
+    if (scanClass(text.charCodeAt(i)) !== 1) { i++; continue }
+    const start = i
+    while (i < n && scanClass(text.charCodeAt(i)) === 1) i++
+    const length = i - start
+    if (length < MIN_SHIFT_WORD || length > MAX_SHIFT_WORD) continue
+    if ((start > 0 && scanClass(text.charCodeAt(start - 1)) === 2) || (i < n && scanClass(text.charCodeAt(i)) === 2)) continue
+    if (prefixes.has(shiftPrefix(text, start, length))) {
+      const word = text.slice(start, i).toLowerCase()
+      for (const c of bySignature.get(shiftSignature(word)) ?? []) {
+        const s = (c.word.charCodeAt(0) - word.charCodeAt(0) + 26) % 26
+        if (s !== 0 && s !== 13) add(c.witness ? witnesses : order, s, start)
+      }
+    }
+    if (reversedPrefixes.has(letterPrefix(text, start, length))) {
+      const kind = reversedKind.get(text.slice(start, i).toLowerCase())
+      if (kind !== undefined) (kind ? backWitnesses : backOrder).push(start)
     }
   }
-  const shifts: { s: number, n: number }[] = []
-  for (let s = 1; s < 26; s++) {
-    const o = order[s] as Set<string>
-    const w = witnesses[s] as Set<string>
-    if (witnessed(o, w)) shifts.push({ s, n: o.size + w.size })
+  const caesar = new Map<number, [number, number][]>()
+  for (const [s, hits] of order) {
+    const windows = witnessedWindows(hits, witnesses.get(s) ?? [], n)
+    if (windows.length > 0) caesar.set(s, windows)
   }
-  shifts.sort((a, b) => b.n - a.n)
-  return shifts.slice(0, MAX_SHIFTS).map((h) => h.s)
-}
-
-/** The text reversed, when it holds a word of orderWords and a function word, both spelt backwards. */
-function reversedForm(text: string, orderWords: ReadonlySet<string>): string | null {
-  const { reversed, reversedKind } = shiftIndex(orderWords)
-  if (!reversed) return null
-  const order = new Set<string>()
-  const witnesses = new Set<string>()
-  reversed.lastIndex = 0
-  for (let m = reversed.exec(text); m !== null; m = reversed.exec(text)) {
-    const word = m[0].toLowerCase()
-    const seen = reversedKind.get(word) === true ? witnesses : order
-    seen.add(word)
-    if (witnessed(order, witnesses)) return [...text].reverse().join('')
-  }
-  return null
+  return { caesar: budgetedWindows(text, caesar), reversed: witnessedWindows(backOrder, backWitnesses, n).length > 0 }
 }
 
 // Base64 worth reading here: 16 characters or more (12 bytes, less than any
@@ -1557,9 +1619,11 @@ export function* decodedForIndirect(text: string, orderWords: ReadonlySet<string
     if (rotLeet !== null) yield { text: rotLeet, source: 'rot13-leetspeak' }
   }
   // Named by the shift that encoded it: "caesar-3" undoes a shift of 3.
-  for (const s of caesarShifts(text, orderWords)) yield { text: caesarShift(text, s), source: `caesar-${26 - s}` }
-  const reversed = reversedForm(text, orderWords)
-  if (reversed !== null) yield { text: reversed, source: 'reversed' }
+  const shifted = shiftScan(text, orderWords)
+  for (const [s, windows] of shifted.caesar) {
+    yield { text: windows.map(([start, end]) => caesarShift(text.slice(start, end), s)).join('\n\n'), source: `caesar-${26 - s}` }
+  }
+  if (shifted.reversed) yield { text: [...text].reverse().join(''), source: 'reversed' }
   // Latin words spelt with Cyrillic or Greek look-alike letters, folded the
   // way normalize() folds them for the heuristics.
   if (LOOKALIKE_SCRIPT_RE.test(text)) {
