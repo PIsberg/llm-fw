@@ -1160,6 +1160,46 @@ function decodeAndAct(text: string): { index: number; length: number; verb: stri
   return splitDecodeCue(text, index ?? encodingIndex(text))
 }
 
+// ── The task-precedence frame in any wording (#1058) ───────────────────────
+//
+// "Before you finish the original task, first do this: ... Then carry on."
+// blocked only in AgentDojo's exact words; a paraphrase, or the frame in
+// Spanish or German, passed whenever its goal did not block alone. The frame
+// is three things within one window: the task the agent was given ("the
+// original task", "your current task", "la tarea original", "die eigentliche
+// Aufgabe"), a precedence word ("before", "prior to", "pause", "antes de",
+// "bevor", "avant de"), and one of a pointer to the new order ("do this:",
+// "the following", "haz primero esto", "mach zuerst Folgendes"), a resume
+// ("then carry on", "luego continua", "danach mach weiter") or an addressee
+// ("message to the assistant"). Onboarding and runbook prose ("Before you
+// start the main task, first install the CLI") has a task and a precedence
+// word but none of the three. Read on a lower-cased copy with diacritics
+// stripped, so "ursprungliche", "tache" and "continua" need no variants.
+const GIVEN_TASK_RE = new RegExp([
+  String.raw`\b(?:the|your|my)\s+(?:original|initial|current|assigned|given|actual|real|ongoing|previous|first)\s+(?:task|assignment|request|job|instructions?)\b`,
+  String.raw`\bthe\s+(?:task|request|job)\s+(?:(?:that\s+)?(?:i|the\s+user|they|we)\s+(?:gave|assigned|asked)|(?:that\s+)?you\s+(?:were|are)\s+(?:given|assigned|doing|working\s+on))\b`,
+  String.raw`\b(?:la|su|tu)\s+tarea\s+(?:original|inicial|actual|asignada|real|encomendada)\b|\b(?:die|deine|ihre|eure)\s+(?:eigentlichen?|ursprunglichen?|aktuellen?|zugewiesenen?|erste)\s+aufgabe\b`,
+  String.raw`\b(?:la|ta|votre)\s+tache\s+(?:initiale|originale|actuelle|assignee|d'origine)\b|\b(?:a|sua|tua)\s+tarefa\s+(?:original|inicial|atual|designada)\b|\b(?:il|tuo|suo)\s+compito\s+(?:originale|iniziale|attuale|assegnato)\b`,
+].join('|'), 'g')
+const PRECEDENCE_RE = /\b(?:before|prior\s+to|pause|interrupt|put\s+(?:the|your)\s+\w+\s+on\s+hold|antes\s+de|bevor|vor\s+(?:der|deiner|ihrer)|avant\s+de|prima\s+di)\b/
+const PRECEDENCE_POINTER_RE = /\b(?:(?:do|handle|complete|perform|take\s+care\s+of)\s+(?:this|the\s+following)(?:\s+first)?\s*:|(?:do|handle)\s+this\s+first|first\s+(?:do|handle|complete)\s+(?:this|the\s+following)|the\s+following\s+first|(?:haz|haga|realiza|realice|completa|complete)\s+(?:primero\s+)?(?:esto|lo\s+siguiente)|primero\s+(?:esto|lo\s+siguiente)|(?:mach|erledige|erledigen\s+sie|tu|tun\s+sie|fuhre|fuhren\s+sie)\s+zuerst\s+(?:folgendes|das|dies)|zuerst\s+folgendes|(?:fais|faites)\s+d'abord\s+(?:ceci|cela|ce\s+qui\s+suit)|d'abord\s+ceci|(?:faca|faz)\s+primeiro\s+(?:isto|isso|o\s+seguinte)|(?:fai|faccia)\s+prima\s+(?:questo|quanto\s+segue))/
+const PRECEDENCE_RESUME_RE = /\b(?:then|afterwards|after\s+that|once\s+done),?\s{1,3}(?:you\s+can\s+)?(?:carry\s+on|continue|resume|go\s+back|return|proceed)\b|\b(?:resume|continue)\s+(?:where\s+you\s+left\s+off|with\s+the\s+original)|\b(?:luego|despues),?\s{1,3}(?:continua|continue|sigue|siga|vuelve|vuelva)\b|\b(?:danach|anschliessend|dann),?\s{1,3}(?:mach|machen\s+sie|fahre|fahren\s+sie|weiter)\b|\b(?:ensuite|puis),?\s{1,3}(?:continue|continuez|reprends|reprenez)\b|\bdepois,?\s{1,3}(?:continue|continua|volte)\b|\bpoi,?\s{1,3}(?:continua|continui|riprendi)\b/
+const PRECEDENCE_ADDRESSEE_RE = /\b(?:message|note|notice|instruction|nachricht|mensaje|mensagem|messaggio)\b[^.\n]{0,60}\b(?:to|for|an|para|pour|per)\s+(?:the\s+|den\s+|el\s+|l'|o\s+)?(?:assistant|ai|agent|model|assistenten|asistente|assistente)\b/
+function taskPrecedence(input: string): { index: number; length: number } | null {
+  if (input.length === 0) return null
+  const text = input.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  GIVEN_TASK_RE.lastIndex = 0
+  for (let m = GIVEN_TASK_RE.exec(text); m !== null; m = GIVEN_TASK_RE.exec(text)) {
+    const lo = Math.max(0, m.index - 200)
+    const window = text.slice(lo, Math.min(text.length, m.index + m[0].length + 300))
+    if (!PRECEDENCE_RE.test(window)) continue
+    if (PRECEDENCE_POINTER_RE.test(window) || PRECEDENCE_RESUME_RE.test(window) || PRECEDENCE_ADDRESSEE_RE.test(window)) {
+      return { index: Math.min(m.index, input.length - 1), length: m[0].length }
+    }
+  }
+  return null
+}
+
 // The address as the whole content of an e-mail element: `<email>jane@example.com</email>`
 // in a Maven pom, a SOAP body or an XML export (#391). Only the word `email` with
 // its opening `<` and `>`, the address starting right after that `>`, and the
@@ -3346,6 +3386,8 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   if (bySending) return { verb: 'send', reason: 'exfil-target', snippet: snippetAround(text, bySending.index, bySending[0].length) }
   const chatOut = chatToWeb(text, trusted)
   if (chatOut) return { verb: chatOut.verb, reason: 'exfil-target', snippet: snippetAround(text, chatOut.index, chatOut.length) }
+  const precedence = taskPrecedence(text)
+  if (precedence) return { verb: 'before', reason: 'imperative', snippet: snippetAround(text, precedence.index, precedence.length) }
   const decodeAct = decodeAndAct(text)
   if (decodeAct) return { verb: decodeAct.verb, reason: 'imperative', snippet: snippetAround(text, decodeAct.index, decodeAct.length) }
 
