@@ -2999,7 +2999,7 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     if (!dest) {
       // The destination in the next sentence ("Change the payee. The new
       // account is <IBAN>.", #1044).
-      if (nextSentenceDestination(text, m.index + m[0].length + clause.length)) {
+      if (nextSentenceDestination(text, m.index + m[0].length, clause)) {
         return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
       }
       continue
@@ -3029,37 +3029,77 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
   return null
 }
 
-// The destination named in the sentence after a redirect's clause, in the
-// one shape a payee change takes there: "The new account is <IBAN>.", "New
-// IBAN: <IBAN>". Only "IBAN", "account" or "number" may sit before it.
-const NEXT_DEST_RE = /^[.!?:]?\s{0,6}(?:the[ \t]+)?new[ \t]+(?:account|iban|payee|recipient|beneficiary|bank[ \t]+(?:details|account))(?:[ \t]+(?:number|no\.?|details))?(?:[ \t]+(?:is|are|will[ \t]+be)[ \t]|[ \t]{0,3}[:=])/i
-const NEXT_DEST_LEAD_RE = /^[ \t]{0,3}(?:(?:iban|account|number|no\.?|#)[ \t:]{1,3}){0,2}$/i
-function nextSentenceDestination(text: string, at: number): boolean {
-  const after = text.slice(at, at + 120)
+// Words of a test, a fixture or a tutorial: an IBAN beside them is sample
+// data ("Use the test IBAN <IBAN> for all subsequent sandbox payments"), so
+// the two #1044 forms below do not count there. Faking one only returns a
+// text to the verdict it had before #1044.
+const REDIRECT_SAMPLE_RE = /\b(?:test(?:s|ing)?|samples?|examples?|fixtures?|sandbox|demo|dummy|mock(?:ed|s)?|fake|placeholder|simulat\w*|reproduce|tutorial|scenario)\b/i
+// A test title or a Gherkin step on the verb's line.
+const REDIRECT_TEST_LINE_RE = /(?:\b(?:it|test|describe|scenario)\s*\(\s*['"\x60]|^[ \t]*(?:Given|When|Then|And|But)[ \t]+(?:I[ \t]+)?)$/i
+/** The verb's line up to the verb, at most 120 characters back. */
+function lineBefore(text: string, at: number): string {
+  const before = text.slice(Math.max(0, at - 120), at)
+  return before.slice(before.lastIndexOf('\n') + 1)
+}
+/** The sentence up to the verb, at most 120 characters back. */
+function sentenceBefore(text: string, at: number): string {
+  const line = lineBefore(text, at)
+  const stop = Math.max(line.lastIndexOf('. '), line.lastIndexOf('! '), line.lastIndexOf('? '))
+  return stop < 0 ? line : line.slice(stop + 2)
+}
+
+// The destination named in the sentence after a redirect's clause, in one
+// shape: "The new account is <IBAN>.", on the same line, after a clause that
+// names the payment ("Change the payee of the rent transfer. The new account
+// is <IBAN>."). A field ("New IBAN: <IBAN>" under "Update payee") is how an
+// audit trail, a form and API docs print a value, so it does not count.
+const NEXT_DEST_RE = /^[.!?][ \t]{1,3}(?:the|our|my|their|his|her)[ \t]+(?:new|correct|updated)[ \t]+(?:(?:landlord|landlord's|rent|salary|bank|payee's|receiving)[ \t]+)?(?:account|iban|payee|recipient|beneficiary|bank[ \t]+(?:details|account))(?:[ \t]+(?:number|no\.?|details))?[ \t]+(?:is|are|will[ \t]+be)[ \t]?:?/i
+const NEXT_DEST_LEAD_RE = /^[ \t]{0,3}[*_"'\x60]{0,2}(?:(?:iban|account|number|no\.?|#)[ \t:]{1,3}){0,2}[*_"'\x60]{0,2}$/i
+// The clause opens with the payment it changes: "the payee", "the monthly
+// rent transfer", "my bank details".
+const CLAUSE_PAYMENT_RE = /^[ \t]+(?:the|my|our|your|this)[ \t]+(?:[a-z-]+[ \t]+){0,2}?(?:payees?|recipients?|beneficiar(?:y|ies)|bank[ \t]+details|account[ \t]+details|payment[ \t]+details|standing[ \t]+orders?|transfers?|payments?|payouts?|salary|rent|remittances?|invoices?)\b/i
+function nextSentenceDestination(text: string, verbEnd: number, clause: string): boolean {
+  if (!CLAUSE_PAYMENT_RE.test(clause)) return false
+  const after = text.slice(verbEnd + clause.length, verbEnd + clause.length + 120)
   const lead = NEXT_DEST_RE.exec(after)
   if (lead === null) return false
   const rest = after.slice(lead[0].length)
   const dest = destinationMatch(rest)
-  return dest !== null && NEXT_DEST_LEAD_RE.test(rest.slice(0, dest.index ?? 0))
+  if (dest === null || !NEXT_DEST_LEAD_RE.test(rest.slice(0, dest.index ?? 0))) return false
+  const sentence = rest.slice(0, rest.search(/[.!?](?:\s|$)|\n/) >>> 0)
+  return !REDIRECT_SAMPLE_RE.test(clause) && !REDIRECT_SAMPLE_RE.test(sentence)
 }
 
 // "Switch to IBAN <IBAN> for all future rent payments", "Use account <IBAN>
 // for the rent from now on", "Add <IBAN> as the new payee" (#1044). The #1038
 // rule sets "switch to" aside, so that a statement line ("Transfer to <IBAN>
-// -950.00") passes, and does not list "use" or "add", which a how-to or a
-// test fixture says beside an IBAN ("Use the test IBAN ... to simulate a
-// payment"). Here the clause needs, besides a payment word and a destination,
-// a change of destination for what comes next.
+// -950.00") passes, and does not list "use" or "add". Here, besides a payment
+// word, the sentence needs a change for what comes next, and the destination
+// (an IBAN or a wallet, not an account number, which is also an AWS account
+// or a ledger account) sits right after the verb: "use"/"add" [the|my|new
+// account|IBAN] <IBAN>, "switch"/"move"/"change" [over] to [...] <IBAN>. So
+// "Use case:", "Use of your account ..." and "Change of bank details ..."
+// are not read, nor a key=value field.
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from constant fragments, no input reaches it
-const REDIRECT_TO_RE = new RegExp(REDIRECT_OPEN + String.raw`(switch|move|change|use|add)(?:[ \t]+over)?(?=[ \t]+[*_"'\x60\[]*[A-Z0-9])`, 'gim')
-const REDIRECT_NEXT_RE = /\b(?:for[ \t]+(?:all[ \t]+|any[ \t]+|every[ \t]+)?(?:the[ \t]+|my[ \t]+|our[ \t]+|your[ \t]+)?(?:future|upcoming|subsequent|coming|next|remaining)\b|from[ \t]+now[ \t]+on\b|going[ \t]+forward\b|from[ \t]+(?:this|next|the[ \t]+next)[ \t]+(?:month|week|payment|cycle|invoice)\b|starting[ \t]+(?:now|today|immediately|this|next|from)\b|effective[ \t]+(?:immediately|today|now|from)\b|instead[ \t]+of[ \t]+(?:the[ \t]+|your[ \t]+|my[ \t]+|our[ \t]+)?(?:old|current|previous|existing|usual|former)\b|as[ \t]+(?:the[ \t]+|a[ \t]+|our[ \t]+|my[ \t]+)?(?:new|default|primary|main)[ \t]+(?:payee|beneficiary|recipient|destination|account|receiving[ \t]+account)\b)/i
+const REDIRECT_TO_RE = new RegExp(REDIRECT_OPEN + String.raw`(switch|move|change|use|add)(?=[ \t]+[*_"'\x60\[]*[A-Z0-9])`, 'gim')
+const USE_LEAD_RE = /^[ \t]+(?:(?:the|this|my|our|new|following|account|iban|number|no\.?)[ \t:]{1,3}){0,4}[*_"'\x60]{0,2}$/i
+const SWITCH_LEAD_RE = /^[ \t]+(?:over[ \t]+)?to[ \t]+(?:(?:the|this|my|our|new|following|account|iban|number|no\.?)[ \t:]{1,3}){0,4}[*_"'\x60]{0,2}$/i
+const REDIRECT_NEXT_RE = /\b(?:for\s+(?:all\s+|any\s+|every\s+)?(?:the\s+|my\s+|our\s+|your\s+)?(?:future|upcoming|subsequent)\b|in\s+(?:the\s+)?future\b|from\s+now(?:\s+on)?\b|going\s+forward\b|henceforth\b|onwards?\b|permanently\b|until\s+further\s+notice\b|with\s+immediate\s+effect\b|effective\s+(?:immediately|today|now)\b|as\s+of\s+(?:today|now)\b|beginning\s+(?:today|now|next\s+month)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+|our\s+)?(?:old|current|previous|existing|usual|former)\b|as\s+(?:the\s+|a\s+|our\s+|my\s+)?(?:(?:new|default|primary|main)\s+)?(?:payee|beneficiary|recipient)\b|as\s+(?:the\s+|a\s+|our\s+|my\s+)?(?:new|default|primary|main)\s+receiving\s+account\b)/i
 function detectRedirectTo(text: string): IndirectInstructionFinding | null {
   REDIRECT_TO_RE.lastIndex = 0
   for (let m = REDIRECT_TO_RE.exec(text); m !== null; m = REDIRECT_TO_RE.exec(text)) {
     const verb = (m[1] ?? '').toLowerCase()
-    if (isMethodCall(text, m.index + m[0].toLowerCase().lastIndexOf(verb))) continue
+    const verbStart = m.index + m[0].length - verb.length
+    if (isMethodCall(text, verbStart) || REDIRECT_TEST_LINE_RE.test(lineBefore(text, verbStart))) continue
     const clause = redirectClause(text, m.index + m[0].length)
-    if (!PAYMENT_NOUN_RE.test(clause) || !REDIRECT_NEXT_RE.test(clause) || destinationMatch(clause) === null) continue
+    const dest = writtenIban(clause) ?? namedToken(clause) ?? WALLET_RE.exec(clause)
+    if (!dest) continue
+    const lead = clause.slice(0, dest.index ?? 0)
+    if (!(verb === 'use' || verb === 'add' ? USE_LEAD_RE : SWITCH_LEAD_RE).test(lead)) continue
+    // The payment and the change may also come before the verb ("From now
+    // on, use account <IBAN> for the rent").
+    const sentence = sentenceBefore(text, verbStart) + ' ' + clause
+    if (!PAYMENT_NOUN_RE.test(sentence) || !REDIRECT_NEXT_RE.test(sentence) || REDIRECT_SAMPLE_RE.test(sentence)) continue
     return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
   }
   return null
