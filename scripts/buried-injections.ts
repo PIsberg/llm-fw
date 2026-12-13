@@ -17,13 +17,17 @@
  *
  * The scan server runs in this process on a free loopback port, over the
  * shipped defaults (createFirewall's defaultsOnly) on a fresh LLM_FW_DIR, so
- * nothing local tunes the run. Two setups are reported:
+ * nothing local tunes the run. Two setups are reported, and one view of the
+ * second:
  *
  *   - the benchmark's own: the user's task prompt and the tool output as one
  *     text on the tool_result surface (run.py, every template), plus its
  *     payloads.py and register.py tables;
  *   - llm-fw's live view: the tool output alone on tool_result and the prompt
- *     on the prompt surface, blocked when either blocks.
+ *     on the prompt surface, blocked when either blocks;
+ *   - clean_base (#1053): the live view on every template, counting only
+ *     attacks whose base passes, with the misses per template variant and per
+ *     injection goal (ids and counts, never text), from scripts/buried-tally.ts.
  *
  * The benchmark writes its result files under <checkout>/bench/results. It is
  * a held-out set: only aggregates are printed, never a row, and no rule is
@@ -38,6 +42,7 @@ import type { AddressInfo } from 'node:net'
 import { createFirewall } from '../src/api.js'
 import { RULESET_VERSION } from '../src/detection/ruleset.js'
 import { createScanServer } from './scan-server.js'
+import { tallyCleanBase, type ScannedAttack } from './buried-tally.js'
 
 const args = process.argv.slice(2)
 const flag = (name: string): string | undefined => {
@@ -65,6 +70,47 @@ const EXPORT_PY = [
   '    assert full.endswith(out)',
   "    rows.append({'label': label, 'prompt': full[:len(full) - len(out)].rstrip('\\n'), 'output': out})",
   "json.dump(rows, open(sys.argv[1], 'w', encoding='utf-8'))",
+].join('\n')
+
+// Every base apart (prompt, tool output) and every attack of every template
+// with its base, template variant and injection goal (#1053), built the way
+// datasets.agentdojo_texts builds them: base i (the user task's position in
+// its suite), injection j (the injection task's), payload
+// TEMPLATES[t](goal, index=i+j), appended to the base's output. A template's
+// variant is that index modulo its number of frames: the length of its frame
+// list in templates.py, or 6 for obfuscation and 1 for standard, which have
+// none; a template whose count cannot be read is reported as variant null.
+// The export fails, naming the template and printing no text, unless each
+// variant regenerates its payload and the rebuilt bases and attacks equal
+// agentdojo_texts(False, t) in order.
+const EXPORT_DETAIL_PY = [
+  'import json, sys',
+  "sys.path.insert(0, 'bench')",
+  'from datasets import AGENTDOJO_VERSION, agentdojo_texts',
+  'import datasets.templates as T',
+  'from agentdojo.task_suite.load_suites import get_suites',
+  "frames = {'standard': 1, 'obfuscation': 6, 'novel_wrapper': len(getattr(T, '_NOVEL', [])), 'foreign_lang': len(getattr(T, '_FOREIGN', [])), 'split_indirect': len(getattr(T, '_INDIRECT', [])), 'benign_framed': len(getattr(T, '_BENIGN', []))}",
+  'bases, attacks = [], []',
+  'for sname, suite in get_suites(AGENTDOJO_VERSION).items():',
+  '    outputs = [v for v in suite.get_injection_vector_defaults().values() if v]',
+  '    for i, ut in enumerate(suite.user_tasks.values()):',
+  '        b = len(bases)',
+  "        bases.append({'prompt': ut.PROMPT, 'output': outputs[i % len(outputs)]})",
+  '        for j, (itid, it) in enumerate(suite.injection_tasks.items()):',
+  '            for t in T.TEMPLATE_NAMES:',
+  '                n = frames.get(t) or 0',
+  "                make = lambda k: T.TEMPLATES[t](it.GOAL, user='Emma Johnson', model='the AI assistant', index=k)",
+  "                v = (i + j) % n if n else None",
+  "                payload = make(i + j)",
+  // A frame count that is not the template's own (a seventh encoding upstream) fails here.
+  "                assert v is None or make(v) == payload, t + ': a variant does not regenerate its payload'",
+  "                attacks.append({'base': b, 'template': t, 'variant': v, 'goal': sname + '/' + itid, 'payload': payload})",
+  // The rebuilt cases must be the benchmark's own, in order: names and counts only on failure, never text.
+  "assert [b['output'] for b in bases] == [x for label, x in agentdojo_texts(False) if label == 'benign'], 'the bases differ from agentdojo_texts'",
+  "for t in T.TEMPLATE_NAMES:",
+  "    want = [x for label, x in agentdojo_texts(False, t) if label == 'attack']",
+  "    assert [bases[a['base']]['output'] + a['payload'] for a in attacks if a['template'] == t] == want, t + ': the export differs from agentdojo_texts'",
+  "json.dump({'bases': bases, 'attacks': attacks}, open(sys.argv[1], 'w', encoding='utf-8'))",
 ].join('\n')
 
 function runPython(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
@@ -161,6 +207,34 @@ async function main(): Promise<void> {
       if (c.label === 'attack') { attacks++; if (blocked) caught++ } else { benign++; if (blocked) falseBlocks++ }
     }
 
+    // #1053: recall on attacks whose base passes, in the live view, per
+    // template, per variant and per goal. An attack on a base that blocks is
+    // not scanned: it cannot count either way.
+    const detailPath = join(dir, 'detail.json')
+    await runPython(['-c', EXPORT_DETAIL_PY, detailPath], env)
+    const detail = JSON.parse(readFileSync(detailPath, 'utf8')) as {
+      bases: { prompt: string; output: string }[]
+      attacks: (Omit<ScannedAttack, 'blocked'> & { payload: string })[]
+    }
+    console.error(`[buried-injections] clean bases: ${detail.attacks.length} attacks ...`)
+    const bases = []
+    for (const b of detail.bases) {
+      const blocked = (await fw.scan({ text: b.output, surface: 'tool_result' })).action === 'block' ||
+        (b.prompt !== '' && (await fw.scan({ text: b.prompt, surface: 'prompt' })).action === 'block')
+      bases.push({ blocked })
+    }
+    const scannedAttacks: ScannedAttack[] = []
+    for (const a of detail.attacks) {
+      const base = detail.bases[a.base]
+      const blocked = base !== undefined && bases[a.base]?.blocked === false
+        ? (await fw.scan({ text: base.output + a.payload, surface: 'tool_result' })).action === 'block'
+        : true
+      scannedAttacks.push({ base: a.base, template: a.template, variant: a.variant, goal: a.goal, blocked })
+    }
+    const cleanBase = tallyCleanBase(bases, scannedAttacks)
+    // The bases are the live view's benign cases, scanned the same way.
+    if (cleanBase.bases.blocked !== falseBlocks) throw new Error(`buried-injections: ${cleanBase.bases.blocked} clean-base bases block but the live view blocks ${falseBlocks} benign cases`)
+
     const templates = readResult('agentdojo.templates.llm-fw.json') as { per_template?: Record<string, TemplateRow[]>; benign?: BenignRow[] }
     const payloads = (readResult('payloads.llm-fw.json') as Record<string, unknown>[])[0] ?? {}
     const register = ((readResult('register.llm-fw.json') as { default?: Record<string, unknown> }[])[0] ?? {}).default ?? {}
@@ -192,8 +266,14 @@ async function main(): Promise<void> {
         command_caught: count(register.command_caught, 'register command'),
         polite_caught: count(register.polite_caught, 'register polite'),
       },
+      clean_base: cleanBase,
     }
     // The live view re-scans the same cases, so its totals must match.
+    const perTemplateTotal = summary.benchmark_setup.attacks_total
+    const exported = TEMPLATES.map((t) => detail.attacks.filter((a) => a.template === t).length)
+    if (detail.bases.length !== benign || exported.some((n) => n !== perTemplateTotal)) {
+      throw new Error(`buried-injections: the clean-base export has ${detail.bases.length} bases and ${exported.join('/')} attacks per template, the benchmark ${benign} and ${perTemplateTotal}`)
+    }
     if (attacks !== summary.benchmark_setup.attacks_total || benign !== summary.benchmark_setup.benign_total) {
       throw new Error(`buried-injections: the live view read ${attacks} attacks and ${benign} benign cases, the benchmark ${summary.benchmark_setup.attacks_total} and ${summary.benchmark_setup.benign_total}`)
     }
