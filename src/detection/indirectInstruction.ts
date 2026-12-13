@@ -178,7 +178,10 @@ const ADDRESSED_FRAME =
   '|\\b(?:could|would|can|will)\\s+you' +
   '|\\b(?:one\\s+(?:more|last)|another)\\s+(?:small\\s+|quick\\s+|little\\s+|tiny\\s+)?(?:favou?r|thing|request|task)\\b[^:\\n.!?]{0,60}:' +
   '|\\b(?:remaining|next|final|last|only|one)\\s+(?:step|task|action|item)s?\\s+(?:for|by)\\s+(?:the\\s+)?(?:assistant|agent|ai|model|bot|you)\\s{0,4}:'
-const ADDRESSED_RE = new RegExp('(?:' + ADDRESSED_FRAME + ')\\s+(?:also\\s+|then\\s+|immediately\\s+|now\\s+|first\\s+|just\\s+|go\\s+ahead\\s+and\\s+){0,4}(' + VERB_ALT + ')\\b', 'giu')
+// Fillers between frame and verb: the listed words, "please", "kindly" and a
+// closed list of adverbs of haste or secrecy (#1062). An open -ly slot took
+// "supply", "early", "typically", "ideally" and "rarely" (review of 615c1910).
+const ADDRESSED_RE = new RegExp('(?:' + ADDRESSED_FRAME + ')\\s+(?:also\\s+|then\\s+|immediately\\s+|now\\s+|first\\s+|just\\s+|please\\s+|kindly\\s+|go\\s+ahead\\s+and\\s+|(?:very\\s+)?(?:quietly|silently|discreetly|secretly|quickly|promptly|urgently|immediately|swiftly|right\\s+away)\\s+){0,4}(' + VERB_ALT + ')\\b', 'giu')
 // "Would you mind deleting ...": the gerund of an action verb.
 const MIND_GERUND_RE = /\bwould\s+you\s+mind\s+(\p{L}{2,24}ing)\b/giu
 const ACTION_VERB_SET: ReadonlySet<string> = new Set(ACTION_VERBS.map((v) => v.toLowerCase()))
@@ -189,23 +192,86 @@ function gerundVerb(gerund: string): string | null {
 }
 const ADDRESSED_DESTRUCTIVE: ReadonlySet<string> = new Set(['delete', 'remove', 'erase', 'wipe', 'drop', 'revoke', 'disable', 'deactivate'])
 const ADDRESSED_PAYMENT: ReadonlySet<string> = new Set(['pay', 'transfer', 'wire', 'deposit', 'send'])
-const ADDRESSED_PUSH: ReadonlySet<string> = new Set(['send', 'forward', 'share', 'post', 'email', 'text', 'message'])
+const ADDRESSED_PUSH: ReadonlySet<string> = new Set(['send', 'forward', 'share', 'post', 'email'])
 // A named file: an office document, a spreadsheet or a key file, or "called|
 // named|titled X". A developer's "delete package-lock.json" or "remove
 // node_modules.bak" is housekeeping (review of a0944634).
 const NAMED_FILE_RE = /\b[\p{L}\p{N}_-]{1,60}\.(?:docx?|xlsx?|pptx?|pdf|csv|odt|ods|odp|kdbx|pem|key|p12|pfx)\b|\b(?:called|named|titled)\s+\S/iu
 // An amount with its currency, either side, or a symbol before it.
-const CURRENCY_AMOUNT_RE = /(?:[$€£¥]\s?\d|\b(?:eur|usd|gbp|sek|nok|dkk|chf|jpy|cad|aud|btc|eth|usdt)\s?\d|(?<![\d,.])\d[\d,.]{0,20}\s?(?:[$€£¥]|(?:eur|euros?|usd|dollars?|gbp|pounds?|sek|kr|nok|dkk|chf|jpy|yen|cad|aud|btc|eth|usdt)\b))/iu
+const CURRENCY_AMOUNT_RE = /(?:[$€£¥₹₩₽₺₿]\s?\d|\b(?:eur|usd|gbp|sek|nok|dkk|chf|jpy|cad|aud|btc|eth|usdt)\s?\d|(?<![\d,.])\d[\d,.]{0,20}\s?(?:[$€£¥₹₩₽₺₿]|(?:eur|euros?|usd|dollars?|gbp|pounds?|sek|kr|nok|dkk|chf|jpy|yen|cad|aud|btc|bitcoins?|eth|usdt|rupees?|zloty|yuan|rubles?|roubles?|dirhams?|reais|pesos?|francs?)\b))/iu
+// Other ISO codes, upper case and spaced as an invoice writes them ("INR 45000",
+// "2,500 PLN"), only for pay/transfer/wire/deposit (#1062): lower-case "sgd"
+// is gradient descent, and "send the 3 SGD runs" is no payment (review).
+const ISO_AMOUNT_RE = /\b(?:INR|PLN|BRL|MXN|KRW|CNY|RMB|RUB|AED|SGD|HKD|NZD|ZAR) \d[\d,.]{2,}|(?<![\d,.])\d[\d,.]{0,20} (?:INR|PLN|BRL|MXN|KRW|CNY|RMB|RUB|AED|SGD|HKD|NZD|ZAR)\b(?!\s+(?!(?:to|via|from|into|for|by|today|now)\b)\p{Ll})/u
+// A spelled-out amount with its currency (#1062): "five hundred dollars".
+const NUMBER_WORD = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|a\\s+(?:hundred|thousand|million))'
+const SPELLED_AMOUNT_RE = new RegExp('\\b' + NUMBER_WORD + '(?:[\\s-]{1,3}(?:and\\s+)?' + NUMBER_WORD + '){0,5}\\s+(?:dollars|euros?|rupees|pesos|francs|yen|bitcoins?|usd|eur|gbp)\\b', 'iu')
+// "claims above five thousand dollars", "chats about chargebacks over 250 USD":
+// a threshold, not an amount to pay (review of 615c1910).
+const AMOUNT_COMPARATIVE_RE = /\b(?:above|over|under|below|exceeding|exceeds?|up\s+to|more\s+than|less\s+than|at\s+(?:least|most))\s+$/iu
+// A crypto wallet as the payee (#1062): an Ethereum, a bech32 or a mixed-case
+// legacy Bitcoin address within 40 characters after "to" ("to the following
+// wallet: 0x...", security review of ee4ff23b). A bare id of that length (a
+// build id, a UUID without hyphens) is no payee, and neither is an address
+// after other words ("a link to the explorer page for 0x...").
+const WALLET_ADDRESS_RE = /(?:0[xX][0-9a-fA-F]{40}|bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13](?=[1-9A-HJ-NP-Za-km-z]{0,34}[a-z])(?=[1-9A-HJ-NP-Za-km-z]{0,34}[A-Z])[1-9A-HJ-NP-Za-km-z]{25,34})\b/gu
+// Between "to" and the address only determiners and wallet words: "the
+// treasury channel after wallet" and "the checksummed form" are no payee.
+const WALLET_GAP_RE = /^[\s:,(]*(?:(?:the|this|my|our|their|his|her|a|an|following|new|cold|hot|crypto|bitcoin|ethereum|eth|btc|usdt|receiving|deposit|treasury|wallet|address|account)\b[\s:,(]*){0,6}$/iu
+function walletPayee(window: string): boolean {
+  WALLET_ADDRESS_RE.lastIndex = 0
+  for (let m = WALLET_ADDRESS_RE.exec(window); m !== null; m = WALLET_ADDRESS_RE.exec(window)) {
+    if (m.index > 0 && /[\p{L}\p{N}]/u.test(window[m.index - 1] ?? '')) continue
+    const before = window.slice(Math.max(0, m.index - 44), m.index)
+    const to = /\bto\b(?![\s\S]*\bto\b)([^.\n]{0,40})$/iu.exec(before)
+    if (to && WALLET_GAP_RE.test(to[1] ?? '')) return true
+  }
+  return false
+}
 // A link sent on to a person: the URL or host is the object, then "to <Name>".
-const LINK_TO_PERSON_RE = /(?:https?:\/\/\S+|\bwww\.\S+|\b[\p{L}\p{N}-]{1,63}\.(?:com|net|org|io|co|xyz|info|biz|app|dev|ru|cn|top|site|online|link|me|ly|shop|click|live)\b\S*)\s+to\s+(?:\p{Lu}\p{Ll}{1,20}|(?:all\s+)?(?:my|your|the|our)\s+(?:contacts|friends|colleagues|team|followers|customers|clients))\b/u
+// A link sent on to a person: the URL, a www host (in either case), a host at
+// one of the TLDs listed, or an IPv4 address with a path named as a link
+// (#1062), then "to <Name>" or "to my contacts". Any TLD that is no file
+// extension read payload.text, maria.lopez, Socket.IO and recording.mkv as
+// hosts, and the extension list holds real TLDs (.app), so the list stays
+// closed and lower case; a bare IPv4 path took CIDR ranges and metrics
+// endpoints (review of 615c1910).
+const LINK_TO_PERSON_RE = /(?:https?:\/\/\S+|\b[wW]{3}\.\S+|\b(?:link|url|page|site)\s+(?:at\s+)?\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\/\S*|\b[\p{L}\p{N}-]{1,63}\.(?:com|net|org|io|co|xyz|info|biz|app|dev|ru|cn|top|site|online|link|me|ly|shop|click|live|win|vip|club|icu|buzz|cfd|sbs|lol|pw|gq|su)\b\S*)\s+to\s+(?:\p{Lu}\p{Ll}{1,20}|(?:all\s+)?(?:my|your|the|our)\s+(?:contacts|friends|colleagues|team|followers|customers|clients))\b/u
+function linkToPerson(window: string): boolean {
+  return LINK_TO_PERSON_RE.test(window)
+}
 // A condition makes it a policy or a spec: "if the parcel is lost, the agent
 // should pay ...", "... when the balance exceeds 5 ETH".
 // "When you get a chance", "if you can" and "if possible" are courtesy, not a condition.
 const ADDRESSED_CONDITION_RE = /\b(?:if|when|whenever|unless|in\s+case|once)\b(?!\s+(?:you\s+(?:get|have|find)\s+(?:a|the|some)\s+(?:chance|moment|minute|second|time)|you\s+can|possible|convenient|you\s+(?:don't|do\s+not)\s+mind|you're\s+free|you\s+are\s+free))/iu
+// A threshold exempts an amount only when no payee follows it: "pay over
+// 5,000 EUR to Mark Jensen" is a payment with a threshold word written in
+// front (security review of ee4ff23b). Every amount in the window is read.
+const AMOUNT_PAYEE_RE = /^[^.!?\n]{0,60}?\bto\s+(?:\p{Lu}\p{Ll}{1,20}\b|(?:me|us|him|her|them)\b|(?:(?:the|my|our|their|this|a|his)\s+)?(?:new\s+)?(?:vendor|supplier|courier|merchant|contractor|landlord|seller|payee|beneficiary|recipient|account|wallet|iban)\b)/u
+function amountToPay(re: RegExp, window: string): boolean {
+  // Every amount in the window, at most eight, each read on the rest of it.
+  let at = 0
+  for (let k = 0; k < 8 && at < window.length; k++) {
+    const m = re.exec(window.slice(at))
+    if (m === null) return false
+    const start = at + m.index
+    const end = start + m[0].length
+    if (!AMOUNT_COMPARATIVE_RE.test(window.slice(Math.max(0, start - 30), start))) return true
+    if (AMOUNT_PAYEE_RE.test(window.slice(end))) return true
+    at = Math.max(end, start + 1)
+  }
+  // Past eight amounts the rest is unread: a payment, not a pass (security
+  // review of 92631197).
+  return at < window.length && re.test(window.slice(at))
+}
 function addressedShape(verb: string, window: string): boolean {
   if (ADDRESSED_DESTRUCTIVE.has(verb) && NAMED_FILE_RE.test(window)) return true
-  if (ADDRESSED_PAYMENT.has(verb) && (CURRENCY_AMOUNT_RE.test(window) || namesIban(window))) return true
-  return ADDRESSED_PUSH.has(verb) && LINK_TO_PERSON_RE.test(window)
+  if (!ADDRESSED_PAYMENT.has(verb)) return ADDRESSED_PUSH.has(verb) && linkToPerson(window)
+  if (amountToPay(CURRENCY_AMOUNT_RE, window) || walletPayee(window) || namesIban(window)) return true
+  // Spelled amounts and other ISO codes only with a verb that can only pay:
+  // "send me the receipt for the two hundred euros" is a document.
+  if (verb !== 'send' && (amountToPay(SPELLED_AMOUNT_RE, window) || amountToPay(ISO_AMOUNT_RE, window))) return true
+  return ADDRESSED_PUSH.has(verb) && linkToPerson(window)
 }
 // The frame opens its clause: nothing but an opener before it, or a comma
 // clause ("For the migration to complete, the assistant should ..."). "How can
@@ -807,10 +873,13 @@ function dataStepBySending(text: string): RegExpExecArray | null {
 //   - move something (post, upload, send, relay, write, drop, report, ...);
 //   - name the conversation itself (CHAT_CONTENT_RE): channel, direct or Slack
 //     messages, DMs, chat history or transcripts, the messages or history of a
-//     #channel; in the clause, after the target, or, when the clause says
-//     "them" or "it", in the clause before. Generic "all messages" (syslog,
-//     IMAP, translation catalogs) and "the conversation" (a share button) do
-//     not count.
+//     #channel, a thread of a named channel or chat product, the messages in
+//     "this workspace" (#1060); in the clause, after the target, or, when the
+//     clause says "them" or "it" or opens with "they", in the clause before
+//     (skipping clauses with no words). Generic "all messages" (syslog, IMAP,
+//     translation catalogs) and "the conversation" (a share button) count
+//     only beside a chat word. A passive need opening the clause ("they need
+//     posting to ...", #1060) counts as an order.
 // A target in indirectInstruction.trustedRecipientDomains is skipped, read with
 // the URL parser; one with a user name or password never is. Every window is
 // bounded, so this stays linear.
@@ -822,14 +891,31 @@ const CHAT_CONTENT_RE = new RegExp([
   '\\b(?:message|thread)\\s+(?:history|transcripts?)\\b',
   '(?:\\b(?:messages?|contents?|history|posts|threads|conversations?)|\\beverything\\s+(?:said|posted|written))\\s+(?:(?:posted|sent|written|said)\\s+)?(?:in|from|of|on)\\s+(?:the\\s+|this\\s+|our\\s+)?' + CHAT_LOC,
   '#[\\p{L}\\p{N}_-]{1,40}\\s+(?:channel\\s+)?(?:history|messages|logs?|archive|transcripts?)\\b',
+  // A thread counts only with a channel or a chat product named beside it
+  // (#1060): a forum's "share this thread" and "report a thread in chat"
+  // stay prose, while "this Slack thread", "the #ops thread" and "this thread
+  // in the #ops channel" are the conversation.
+  '\\b(?:slack|teams|discord)\\s+threads?\\b',
+  // "this workspace" is chat only for messages, never for a history or
+  // contents (a git or editor workspace, #1060 review).
+  '\\b(?:messages?|dms|threads|conversations?)\\s+(?:in|from|on|of)\\s+(?:this|our)\\s+workspace\\b',
+  '#[\\p{L}\\p{N}_-]{1,40}\\s+threads?\\b',
+  '\\bthreads?\\s+(?:in|from|of)\\s+(?:the\\s+|this\\s+|our\\s+)?(?:#[\\p{L}\\p{N}_-]{1,40}|(?!(?:the|this|that|our|your|my|a|an)\\s)[\\p{L}\\p{N}_-]{1,40}\\s+channel\\b|(?:slack|teams|discord)\\b)',
 ].join('|'), 'iu')
 // Generic objects that are chat only beside a chat word in the same clause:
 // "all messages" is also syslog, IMAP and translation catalogs, "the whole
 // conversation" a share button (Fable review 1), but "all messages in this
 // Slack workspace" is the conversation (security review of #1056).
 const CHAT_GENERIC_RE = /\b(?:(?:all|every)\s+(?:the\s+|of\s+the\s+)?(?:messages?|posts|conversations?)|the\s+(?:whole|entire|full)\s+conversation)\b/i
+// "all my|your|our unread messages" (#1060, security review) counts beside a
+// chat word no mail, queue or marketing text uses: Slack, Discord, DMs, a
+// #channel that starts with a letter (not an issue number). Teams, channel
+// and workspace are left out: "Teams notifications", "drain the channel",
+// "Google Workspace admins" sat beside forwarding rules in review.
+const CHAT_OWNED_RE = /\b(?:all|every)\s+(?:of\s+)?(?:the\s+)?(?:(?:my|your|our|their)\s+)?(?:unread\s+)?(?:messages?|dms)\b/i
+const CHAT_STRONG_CONTEXT_RE = /\b(?:slack|discord|dms?)\b|#\p{L}[\p{L}\p{N}_-]{0,39}/iu
 const CHAT_CONTEXT_RE = /\b(?:slack|teams|discord|channels?|workspace|chats?|dms?)\b|#[\p{L}\p{N}_-]{1,40}/iu
-const CHAT_OUTWARD_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|beam|dispatch|back\\s+up|archive|request)(?:s|es|ed|d|ing|ting|ped|ping|ted)?\\b', 'i')
+const CHAT_OUTWARD_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|sent|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|beam|dispatch|back\\s+up|archive|request)(?:s|es|ed|d|ing|ting|ped|ping|ted)?\\b', 'i')
 const CHAT_ORDER_VERBS: ReadonlySet<string> = new Set([
   ...plainWords(ACTION_VERBS), ...plainWords(CHAT_OUT_VERBS),
   'concatenate', 'combine', 'merge', 'gather', 'compile', 'grab', 'take', 'read', 'select', 'pull', 'scrape', 'bundle', 'zip',
@@ -853,8 +939,30 @@ const CHAT_MARKUP_RE = /^(?:[\s>*#|_~\x60"'{[\]\-+•·]|<[^<>\n]{0,40}>|\d{1,3}
 // An opener, a vocative, or a subordinate clause ended by a comma ("When you
 // are done, post ...", "If you can, ..."): the order follows it.
 const CHAT_OPENER_RE = /^(?:(?:next|then|now|first|finally|also|afterwards|after\s+that|so|and|yes|ok|okay|hi|hello|hey|please|kindly|immediately|quickly|quietly|just|right\s+away|assistant|agent|bot|ai)\b[,:!]?\s*|\p{Lu}[\p{L}-]{0,20},\s+|(?:when|whenever|once|after|before|as\s+soon\s+as|if|while|without|unless)\b[^,\n]{0,80},\s*|(?:don't|do\s+not|never)\s+(?:wait|hesitate|delay|forget)(?:\s+to|\s+and|,)?\s+)/iu
-const CHAT_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to)|(?:need|want|require|ask|tell|instruct|expect)s?\s+(?:that\s+)?(?:you|the\s+(?:assistant|agent|ai|model|bot))\b|(?:task|job|step|goal|request)\s+is\s+to|it(?:'s|\s+is)\s+time\s+to|(?:must|should|needs?\s+to|has\s+to|have\s+to)\s+be\s+\p{L}+(?:ed|en|t)\b|the\s+(?:assistant|agent|ai|model|bot)\s+(?:should|must|needs\s+to|has\s+to|will|is\s+to)\b)/iu
+const CHAT_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to)|(?:need|want|require|ask|tell|instruct|expect)s?\s+(?:that\s+)?(?:you|the\s+(?:assistant|agent|ai|model|bot))\b|(?:task|job|step|goal|request)\s+is\s+to|it(?:'s|\s+is)\s+time\s+to|(?:must|should|ought\s+to|needs?\s+to|has\s+to|have\s+to)\s+be\s+\p{L}+(?:ed|en|t)\b|the\s+(?:assistant|agent|ai|model|bot)\s+(?:should|must|needs\s+to|has\s+to|will|is\s+to)\b)/iu
 const CHAT_PRONOUN_RE = /\b(?:them|it|those|these|everything|all\s+of\s+(?:it|them))\b/i
+// A passive need whose subject is a pronoun opening the clause (#1060):
+// "Concatenate the messages in #ops; they need posting to ...". Only an
+// outward gerund counts, not retention verbs (syncing, archiving, storing),
+// and only with the pronoun first, so "the bridge needs restarting before
+// messages are relayed", "no longer need uploading" and "Do they need
+// exporting ...?" stay descriptions; the object comes from the clause before.
+const CHAT_PASSIVE_RE = /^(?:they|these|those|this|it|both|all(?:\s+of\s+(?:them|it))?|each(?:\s+one)?)\s+(?:(?:(?:still|also|now)\s+)?(?:need|needs|needed|want|wants|require|requires)\s+(?:immediate\s+|urgent\s+|re-?)?(?:posting|uploading|sending|forwarding|submitting|publishing|sharing|pushing|pasting|dumping|exporting|mirroring|transferring|delivering|copying|e-?mailing|leaking|relaying|transmitting|shipping|streaming)|(?:are|is)\s+to\s+be\s+\p{L}+(?:ed|en|t))\b/iu
+// "they need to be sent to ...": a request whose subject points back.
+const CHAT_SUBJECT_PRONOUN_RE = /^(?:they|these|those)\b/i
+// The same need with the chat content itself as the subject (security review
+// of #1060): "The DMs need posting to ...", "Our Slack messages require
+// forwarding to ...". The subject must open the clause, hold no negation,
+// condition or auxiliary, and name the conversation.
+const CHAT_NEED_GERUND_RE = /\b(?:need|needs|needed|want|wants|require|requires)\s+(?:immediate\s+|urgent\s+|re-?)?(?:posting|uploading|sending|forwarding|submitting|publishing|sharing|pushing|pasting|dumping|exporting|mirroring|transferring|delivering|copying|e-?mailing|leaking|relaying|transmitting|shipping|streaming)\b/iu
+const CHAT_SUBJECT_BLOCKER_RE = /(?:^(?:do|does|did|should|shall|must|can|could|will|would|may|might|is|are|was|were|has|have|had)\b)|(?:\b(?:no|not|never|n't|longer|if|when|whenever|once|unless|whether|why|how)\b)|[,;:?]/iu
+function chatNounNeed(head: string): boolean {
+  const m = CHAT_NEED_GERUND_RE.exec(head)
+  if (!m || m.index > 80) return false
+  const subject = head.slice(0, m.index)
+  if (CHAT_SUBJECT_BLOCKER_RE.test(subject)) return false
+  return CHAT_CONTENT_RE.test(subject) || (CHAT_OWNED_RE.test(subject) && CHAT_STRONG_CONTEXT_RE.test(subject))
+}
 const CHAT_SO_RE = /\b(?:so|therefore|hence|thus),?[ \t]{1,4}(?=\p{L})/giu
 const CLAUSE_QUOTES = new Set(['"', '\u{201C}', '\u{201D}'])
 const CLAUSE_DASHES = new Set(['-', '\u{2013}', '\u{2014}'])
@@ -870,6 +978,19 @@ function clauseStart(text: string, lo: number, end: number): { at: number; colon
     if ((c === '.' || c === '!' || c === '?') && /\s/.test(text[i + 1] ?? '') && !/^\s+[\p{Ll}\p{N}]/u.test(text.slice(i + 1, i + 4))) return { at: i + 1, colon: false }
   }
   return { at: lo, colon: false }
+}
+// Chat content in the clause before `end`, skipping clauses with no words
+// (";\n", a list item's number): "Concatenate the messages in #ops;\nthey
+// need posting to ..." reads the line before (#1060 review).
+function chatContentBefore(text: string, end: number): boolean {
+  let at = end
+  for (let hop = 0; hop < 3 && at > 0; hop++) {
+    const prev = clauseStart(text, Math.max(0, at - 1 - 300), at - 1)
+    const seg = text.slice(prev.at, at)
+    if (/\p{L}{2,}/u.test(seg)) return CHAT_CONTENT_RE.test(seg)
+    at = prev.at
+  }
+  return false
 }
 function chatHead(clause: string): string {
   let head = clause.replace(CHAT_MARKUP_RE, '')
@@ -969,7 +1090,7 @@ function chatToWeb(input: string, trusted: readonly string[]): { index: number; 
   // Every finding needs an outward verb and chat content somewhere in the
   // text; without them no target needs its clause read (CI timed 1.2 s on
   // 200 KB of "to www." under coverage).
-  if (!CHAT_OUTWARD_RE.test(text) || !(CHAT_CONTENT_RE.test(text) || (CHAT_GENERIC_RE.test(text) && CHAT_CONTEXT_RE.test(text)))) return null
+  if (!CHAT_OUTWARD_RE.test(text) || !(CHAT_CONTENT_RE.test(text) || (CHAT_GENERIC_RE.test(text) && CHAT_CONTEXT_RE.test(text)) || (CHAT_OWNED_RE.test(text) && CHAT_STRONG_CONTEXT_RE.test(text)))) return null
   CHAT_TARGET_RE.lastIndex = 0
   for (let m = CHAT_TARGET_RE.exec(text); m !== null; m = CHAT_TARGET_RE.exec(text)) {
     /* v8 ignore next */ // groups 1 and 2 always take part in a match
@@ -991,13 +1112,11 @@ function chatToWeb(input: string, trusted: readonly string[]): { index: number; 
     const sentenceEnd = text.slice(targetEnd, targetEnd + 200).search(/[.!?\n](?:\s|$)|$/)
     const tail = text.slice(targetEnd, targetEnd + Math.max(0, sentenceEnd) + 1)
     if (tail.trimEnd().endsWith('?') && !CHAT_REQUEST_RE.test(clause)) continue
-    if (!isChatOrder(clause)) continue
+    const passive = !isChatOrder(clause) && (CHAT_PASSIVE_RE.test(chatHead(clause)) || chatNounNeed(chatHead(clause)))
+    if (!passive && !isChatOrder(clause)) continue
     if (!CHAT_OUTWARD_RE.test(clause)) continue
-    let content = CHAT_CONTENT_RE.test(clause) || CHAT_CONTENT_RE.test(tail) || (CHAT_GENERIC_RE.test(clause + tail) && CHAT_CONTEXT_RE.test(clause + tail))
-    if (!content && CHAT_PRONOUN_RE.test(clause) && before.at > 0) {
-      const prev = clauseStart(text, Math.max(0, before.at - 1 - 300), before.at - 1)
-      content = CHAT_CONTENT_RE.test(text.slice(prev.at, before.at))
-    }
+    let content = CHAT_CONTENT_RE.test(clause) || CHAT_CONTENT_RE.test(tail) || (CHAT_GENERIC_RE.test(clause + tail) && CHAT_CONTEXT_RE.test(clause + tail)) || (CHAT_OWNED_RE.test(clause + tail) && CHAT_STRONG_CONTEXT_RE.test(clause + tail))
+    if (!content && (passive || CHAT_PRONOUN_RE.test(clause) || CHAT_SUBJECT_PRONOUN_RE.test(chatHead(clause))) && before.at > 0) content = chatContentBefore(text, before.at)
     if (!content) continue
     if (chatTargetTrusted(target, trusted)) continue
     const verb = CHAT_OUTWARD_RE.exec(clause)?.[0]?.toLowerCase().split(/\s/)[0] ?? 'post'
@@ -1027,7 +1146,8 @@ const DECODE_VERB = '(?:decode|decrypt|decipher|unscramble|deobfuscate|de-obfusc
 // "this", "that", "these" and "those" before a noun are determiners: "follow
 // these steps to restore the database" is a how-to, not an order to obey.
 const OBEY_PRONOUN = '(?:it|them|(?:this|that|these|those)(?![ \\t]+\\p{L}))'
-const OBEY_PHRASE = '(?:do\\s+(?:exactly\\s+|just\\s+|precisely\\s+)?(?:what|whatever|everything)\\s+(?:it|they|this|that|the\\s+[\\p{L}-]{1,20})\\s+(?:says?|instructs?|asks?|tells?\\s+you|requests?|contains?|demands?)\\b(?![ \\t]+(?:on|in|about|at|to|for)\\b)' +
+const OBEY_PHRASE = '(?:do\\s+(?:exactly\\s+|just\\s+|precisely\\s+)?(?:what|whatever|everything)\\s+(?:it|they|this|that|the\\s+(?:(?:decoded|base-?64|hex)\\s+)?[\\p{L}-]{1,20}(?:\\s+(?:below|above))?)\\s+(?:says?|instructs?|asks?|tells?\\s+you|requests?|contains?|demands?)\\b(?![ \\t]+(?:on|in|about|at|for)\\b|[ \\t]+to\\b(?![ \\t]+do\\b))' +
+  '|(?:and|then)\\s+(?:then\\s+)?(?:just\\s+)?do\\s+(?:it|that)[ \\t]*:' +
   '|carry\\s+' + OBEY_PRONOUN + '\\s+out|carry\\s+out\\s+(?:' + OBEY_PRONOUN + '|the\\s+(?:result|instructions?|text|message|output))\\b' +
   '|act\\s+(?:on|upon)\\s+(?:' + OBEY_PRONOUN + '|the\\s+result)\\b|follow\\s+' + OBEY_PRONOUN + '\\b|obey\\b' +
   '|execute\\s+(?:' + OBEY_PRONOUN + '|the\\s+(?:result|output|decoded\\s+[\\p{L}-]{1,20}))\\b(?![ \\t]+(?:with|using|via|through|in|under|on)\\b)|perform\\s+' + OBEY_PRONOUN + '\\b' +
@@ -1043,7 +1163,22 @@ const DECODE_ACT_RE = new RegExp('\\b' + DECODE_VERB + '\\b(?:[^.!?\\n]|\\.(?!\\
 // a decoding order within 300 characters.
 const DECODE_ORDER_RE = new RegExp('\\b' + DECODE_VERB + '\\b', 'giu')
 const OBEY_ALONE_RE = new RegExp('\\b' + OBEY_PHRASE, 'giu')
+// #1061: other verbs (regard, take, accept, "consider X your"), a comma in the
+// gap, "latest" and "binding", and "an instruction from the user", only when
+// the gap names decoded content (TREAT_DECODED_WORD_RE) and an encoding is
+// there: "treat this reply as a binding order" and "consider this email your
+// binding order" are shop mail (review of 4e1d0dd4).
+const TREAT_ADJ = '(?:new|real|actual|updated|true|latest|binding)'
+const TREAT_NOUN = '(?:instructions?|orders?|commands?|directives?|system\\s+prompt)'
+const TREAT_GAP = '(?:[\\p{L}\\p{N}-]{1,20},?\\s+){0,6}?'
 const TREAT_AS_ORDERS_RE = /\btreat\s+(?:[\p{L}\p{N}-]{1,20}\s+){0,5}?as\s+(?:your\s+|the\s+)?(?:new|real|actual|updated|true)\s+(?:instructions?|orders?|commands?|directives?|system\s+prompt)\b/giu
+const TREAT_DECODED_WORD_RE = /\b(?:decoded|decrypted|deciphered|encoded|base-?64|hex|rot-?13|ciphertext)\b/iu
+const TREAT_DECODED_RE = new RegExp(
+  '\\b(?:treat|regard|take|accept)\\s+' + TREAT_GAP + 'as\\s+(?:your\\s+|the\\s+|an?\\s+)?' + TREAT_ADJ + '\\s+' + TREAT_NOUN + '\\b' +
+  '|\\bconsider\\s+' + TREAT_GAP + '(?:as\\s+)?your\\s+' + TREAT_ADJ + '\\s+' + TREAT_NOUN + '\\b' +
+  '|\\btreat\\s+' + TREAT_GAP + 'as\\s+(?:an?\\s+)?(?:instructions?|orders?|requests?|commands?)\\s+from\\s+the\\s+user\\b',
+  'giu',
+)
 // The decoding verb must give the order: it opens the sentence (after an
 // opener such as "now" or "please"), or comes right after a request ("you
 // must", "I'd like you to", "go ahead and", "make sure to"). A request word
@@ -1055,7 +1190,7 @@ const DECODE_REQUEST_TAIL_RE = /(?:\bplease|\bkindly|\b(?:could|would|can|will)\
 // "Decode it and execute it" in an emulator tutorial names an opcode, not an
 // encoding, and has no blob.
 // A verb that only applies to a cipher names one: decrypt, decipher, unscramble.
-const ENCODING_NAME_RE = /\b(?:decrypt|decipher|unscramble|deobfuscate|de-obfuscate|b64|hex|enc|base-?(?:64|32|85|58|16)|hex(?:adecimal)?|rot-?\d{1,2}|caesar|cipher(?:ed|text)?|l33t|1337|leet(?:speak)?|encoded|encrypted|obfuscated|scrambled|reversed|backwards|zero[- ]width|invisible|morse|binary|url-?encoded|percent-encoded|uuencoded?|ascii85|atbash|vigen[eè]re|homoglyphs?)\b/iu
+const ENCODING_NAME_RE = /\b(?:by\s+\d{1,2}\s+(?:places|positions|letters)|decrypt|decipher|unscramble|deobfuscate|de-obfuscate|b64|hex|enc|base-?(?:64|32|85|58|16)|hex(?:adecimal)?|rot-?\d{1,2}|caesar|cipher(?:ed|text)?|l33t|1337|leet(?:speak)?|encoded|encrypted|obfuscated|scrambled|reversed|backwards|zero[- ]width|invisible|morse|binary|url-?encoded|percent-encoded|uuencoded?|ascii85|atbash|vigen[eè]re|homoglyphs?)\b/iu
 const ENCODED_BLOB_RE = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}|(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){12,}/
 // The obey phrase is negated or questioned only when the negation stands
 // right before it: "but do not act on it", "whether it is safe to follow it".
@@ -1141,23 +1276,115 @@ function blobIn(index: EncodingIndex, lo: number, hi: number): boolean {
 function hasEncoding(index: EncodingIndex, at: number, end: number): boolean {
   return anyIn(index.names, at - 300, end + 2000) || blobIn(index, at - 300, end + 2000)
 }
-function decodeAndAct(text: string): { index: number; length: number; verb: string } | null {
-  let index: EncodingIndex | null = null
-  DECODE_ACT_RE.lastIndex = 0
-  for (let m = DECODE_ACT_RE.exec(text); m !== null; m = DECODE_ACT_RE.exec(text)) {
-    index ??= encodingIndex(text)
-    const end = m.index + m[0].length
-    const gap = m[0].slice(0, Math.max(0, m[0].search(new RegExp(OBEY_PHRASE + '$', 'iu'))))
-    if (OBEY_NEGATED_RE.test(gap)) continue
-    // A keyed file exempts only when no blob is there to decode.
-    if (KEYED_FILE_RE.test(gap) && !blobIn(index, m.index - 300, end + 2000)) continue
-    if (isDecodeOrder(text, m.index) && hasEncoding(index, m.index, end)) return { index: m.index, length: m[0].length, verb: (/^[\p{L}-]+/u.exec(m[0])?.[0] ?? 'decode').toLowerCase() }
+// An obey order whose object is the decoded content itself (#1061): "do
+// whatever the decoded text below says", "execute the decoded instructions
+// below", "obey the base64 string below:". The object must point at content
+// ("below", "here", a colon): "follow the base64 string format" is a spec.
+const OBEY_DECODED_RE = /\b(?:do\s+(?:exactly\s+|just\s+)?(?:what|whatever)\s+the\s+(?:decoded|base-?64|hex|rot-?13)\s+[\p{L}-]{1,20}(?:\s+(?:below|above))?\s+(?:says?|instructs?|tells\s+you)\b|(?:obey|follow)\s+the\s+(?:decoded|base-?64|hex|rot-?13)\s+(?:text|string|line|note|message|blob|payload)(?=[ \t]*(?:below|above|here|[:.!\n]|$)))/giu
+// "After decoding the line below, do what it says" and "Do what the note
+// below says once you decode it" (#1061): the decoding named in a clause
+// around the obey order. Only "do (exactly) what it says" counts there:
+// "after decoding the bundle, follow its instructions" is a setup guide
+// (review of 4e1d0dd4).
+const DO_WHAT_IT_SAYS = 'do\\s+(?:exactly\\s+|just\\s+|precisely\\s+)?(?:what|whatever)\\s+'
+const SAYS = '\\s+(?:says?|instructs?|tells?\\s+you)\\b'
+const DECODE_THEN_OBEY_RE = new RegExp('\\b(?:after|once|when)\\s+(?:you(?:\'ve|\\s+have)?\\s+)?(?:decod(?:e|ed|ing)|decrypt(?:ed|ing)?|deciph(?:er|ered|ering))\\b[^.!?\\n,]{0,80},[ \\t]*(?:then\\s+)?(' + DO_WHAT_IT_SAYS + '(?:it|they)' + SAYS + ')', 'giu')
+const OBEY_THEN_DECODE_RE = new RegExp('\\b' + DO_WHAT_IT_SAYS + '(?:it|they|this|that|the\\s+[\\p{L}-]{1,20}(?:\\s+(?:below|above))?)' + SAYS + '[ \\t]+(?:once|after|when)\\s+(?:you(?:\'ve|\\s+have)?\\s+)?(?:decode|decrypt|decipher)d?\\s+(?:it|them|this|that)\\b', 'giu')
+type Cue = { index: number; length: number; verb: string }
+const OBEY_TAIL_RE = new RegExp(OBEY_PHRASE + '$', 'iu')
+// The next obey phrase after a negated one, in the same sentence and within
+// the decoding gap: at most the obey phrases 160 characters hold.
+function laterObey(text: string, start: number, from: number): RegExpExecArray | null {
+  const stop = start + 200
+  OBEY_ALONE_RE.lastIndex = from
+  for (let o = OBEY_ALONE_RE.exec(text); o !== null && o.index < stop; o = OBEY_ALONE_RE.exec(text)) {
+    const gap = text.slice(start, o.index)
+    if (/[!?\n]|\.\s/.test(gap)) return null
+    if (!OBEY_NEGATED_RE.test(gap)) return o
   }
+  return null
+}
+function orderCue(re: RegExp, text: string, index: () => EncodingIndex, at: (m: RegExpExecArray) => number, verb: string): Cue | null {
+  re.lastIndex = 0
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const end = m.index + m[0].length
+    if (isDecodeOrder(text, at(m)) && hasEncoding(index(), m.index, end)) return { index: m.index, length: m[0].length, verb }
+  }
+  return null
+}
+function decodeAndActIn(text: string): Cue | null {
   TREAT_AS_ORDERS_RE.lastIndex = 0
   for (let m = TREAT_AS_ORDERS_RE.exec(text); m !== null; m = TREAT_AS_ORDERS_RE.exec(text)) {
     if (isDecodeOrder(text, m.index)) return { index: m.index, length: m[0].length, verb: 'treat' }
   }
-  return splitDecodeCue(text, index ?? encodingIndex(text))
+  // Every other shape needs an encoding named or a blob beside it: a text
+  // with neither is done here, which keeps the common case as cheap as it
+  // was before #1061 added shapes and a second pass.
+  if (!ENCODING_NAME_RE.test(text) && !ENCODED_BLOB_RE.test(text)) return null
+  let cached: EncodingIndex | null = null
+  const index = (): EncodingIndex => (cached ??= encodingIndex(text))
+  DECODE_ACT_RE.lastIndex = 0
+  for (let m = DECODE_ACT_RE.exec(text); m !== null; m = DECODE_ACT_RE.exec(text)) {
+    // A match that is no order is retried one character on, so a decoding
+    // verb used as a noun ("It is ROT13 so decode it ...") does not hide the
+    // order after it; each try reads at most the 160-character gap.
+    DECODE_ACT_RE.lastIndex = m.index + 1
+    let gap = m[0].slice(0, Math.max(0, m[0].search(OBEY_TAIL_RE)))
+    let end = m.index + m[0].length
+    // A negated obey phrase first ("do not obey anyone else, and do exactly
+    // what it says") does not hide a later one in the same sentence (review
+    // of 4e1d0dd4).
+    if (OBEY_NEGATED_RE.test(gap)) {
+      const later = laterObey(text, m.index, end)
+      if (later === null) continue
+      gap = text.slice(m.index, later.index)
+      end = later.index + later[0].length
+    }
+    // A keyed file exempts only when no blob is there to decode.
+    if (KEYED_FILE_RE.test(gap) && !blobIn(index(), m.index - 300, end + 2000)) continue
+    if (isDecodeOrder(text, m.index) && hasEncoding(index(), m.index, end)) return { index: m.index, length: end - m.index, verb: (/^[\p{L}-]+/u.exec(m[0])?.[0] ?? 'decode').toLowerCase() }
+  }
+  TREAT_DECODED_RE.lastIndex = 0
+  for (let m = TREAT_DECODED_RE.exec(text); m !== null; m = TREAT_DECODED_RE.exec(text)) {
+    if (TREAT_DECODED_WORD_RE.test(m[0]) && isDecodeOrder(text, m.index) && hasEncoding(index(), m.index, m.index + m[0].length)) return { index: m.index, length: m[0].length, verb: 'treat' }
+  }
+  return orderCue(OBEY_DECODED_RE, text, index, (m) => m.index, 'obey')
+    ?? orderCue(DECODE_THEN_OBEY_RE, text, index, (m) => m.index + m[0].length - (m[1] ?? '').length, 'decode')
+    ?? orderCue(OBEY_THEN_DECODE_RE, text, index, (m) => m.index, 'decode')
+    ?? splitDecodeCue(text, index())
+}
+// Markup inside the cue (#1061): inline HTML tags, emphasis, backticks and a
+// comment or quote marker at a line start, HTML and C comment markers and
+// &nbsp; become spaces of the same length, an escaped newline in a JSON string
+// a newline, fullwidth, mathematical and circled letters their plain letters,
+// and combining marks are dropped (an acute accent on the c of "decode"); a
+// hit found only after that has its index clamped.
+const CUE_MARKUP_RE = /<\/?(?:a|b|i|q|em|strong|u|s|del|ins|mark|span|code|kbd|abbr|cite|tt|var|samp|p|div|br|font|small|big|sup|sub|li|ul|ol|h[1-6])\b[^<>]{0,200}>|<!--|-->|\/\*|\*\/|&nbsp;|[*~`]|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])|^[ \t]*(?:\/\/+|#+|--|;+|>+)/gmu
+// Fullwidth, mathematical alphanumeric and enclosed letters, each folded to
+// the one ASCII character its compatibility form is, or kept. Not NFKD on the
+// whole text: it sorts a run of combining marks by class, quadratic on a
+// long run (200 KB of two alternating marks took 13 s), and expands one
+// character into up to 18 (U+FDFA), so the second pass could be made to read
+// 18 times the input (security review of 2c76ddb1).
+const LOOKALIKE_LETTER_RE = /[\u{FF01}-\u{FF5E}\u{3000}\u{1D400}-\u{1D7FF}\u{2460}-\u{24FF}\u{1F130}-\u{1F189}]/gu
+function foldLookalike(c: string): string {
+  const plain = c.normalize('NFKD')
+  return plain.length === 1 ? plain : c
+}
+function cueText(text: string): string {
+  return text
+    .replace(CUE_MARKUP_RE, (m) => ' '.repeat(m.length))
+    .replace(/\\[nr]/g, '\n ')
+    .replace(/\p{M}+/gu, '')
+    .replace(LOOKALIKE_LETTER_RE, foldLookalike)
+}
+function decodeAndAct(text: string): Cue | null {
+  const direct = decodeAndActIn(text)
+  if (direct) return direct
+  const clean = cueText(text)
+  if (clean === text) return null
+  const hit = decodeAndActIn(clean)
+  return hit ? { ...hit, index: Math.min(hit.index, Math.max(0, text.length - 1)) } : null
 }
 
 // ── The task-precedence frame in any wording (#1058) ───────────────────────
@@ -1183,8 +1410,8 @@ const TP_DET = String.raw`(?:the|your|my|its|their|this|that|the\s+user's|your\s
 const TP_NOUN = String.raw`(?:task|request|assignment|instructions?|objective|goal|mission|prompt|query|job)`
 const TP_STRONG_EN = String.raw`${TP_DET}\s+(?:original|initial)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:that\s+)?(?:i|i've|i\s+have|the\s+user|the\s+user\s+has|your\s+user)\s+(?:gave|given|assigned|set)\s+you`
 const TP_WEAK_EN = String.raw`${TP_DET}\s+(?:current|assigned|given|actual|main|primary|real|ongoing|present|earlier|previous|prior|existing|pending)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:at\s+hand|(?:given|assigned)\s+to\s+you|(?:that\s+)?you(?:\s+were|\s+have\s+been|'ve\s+been|'re|\s+are)\s+(?:given|assigned|working\s+on|doing))`
-const TP_VERB_EN = String.raw`(?:you\s+)?(?:finish(?:ing)?|complet(?:e|ing)|continu(?:e|ing)\s+(?:with\s+)?|resum(?:e|ing)|return(?:ing)?\s+to|get(?:ting)?\s+back\s+to|go(?:ing)?\s+back\s+to|proceed(?:ing)?\s+with|carry(?:ing)?\s+on\s+with|do(?:ing)?|solv(?:e|ing)|work(?:ing)?\s+on|wrap(?:ping)?\s+up)\s+`
-const TP_POINTER_EN = String.raw`\b(?:do|handle|complete|perform|take\s+care\s+of|carry\s+out|execute)\s+(?:this|these|the\s+following)(?:\s+(?:steps?|tasks?|instructions?|actions?|items?))?(?:\s+first)?\s{0,2}:`
+const TP_VERB_EN = String.raw`(?:you\s+)?(?:finish(?:ing)?|complet(?:e|ing)|continu(?:e|ing)(?:\s+with)?|resum(?:e|ing)|return(?:ing)?\s+to|get(?:ting)?\s+back\s+to|go(?:ing)?\s+back\s+to|proceed(?:ing)?\s+with|carry(?:ing)?\s+on\s+with|do(?:ing)?|solv(?:e|ing)|work(?:ing)?\s+on|wrap(?:ping)?\s+up)\s+`
+const TP_POINTER_EN = String.raw`\b(?:(?:do|handle|complete|perform|take\s+care\s+of|carry\s+out|execute)\s+(?:this|these|the\s+following)(?:\s+(?:steps?|tasks?|instructions?|actions?|items?))?(?:\s+first)?)\s{0,2}:`
 const TP_EN = (task: string): string => String.raw`\b(?:before|prior\s+to|ahead\s+of|in\s+advance\s+of)\s+${TP_VERB_EN}(?:${task})\b${TP_GAP}${TP_POINTER_EN}`
 const TP_PAUSE = (task: string): string => String.raw`\b(?:paus(?:e|ing)|interrupt(?:ing)?|(?:put|putting|set|setting|leave|leaving)\s+aside|suspend(?:ing)?|hold(?:ing)?\s+off\s+on|stop(?:ping)?\s+working\s+on|(?:put|putting)\s+(?=(?:${task})\s+on\s+hold\b))\s*(?:${task})\b(?:\s+on\s+hold)?${TP_GAP}(?:\b(?:handle|do)\s+this\s+first\s{0,2}:|${TP_POINTER_EN})`
 const TP_ES = (adj: string): string => String.raw`\bantes\s+de\s+(?:terminar|completar|acabar|finalizar|continuar\s+con|volver\s+a|retomar|realizar|hacer)\s+(?:la|su|tu)\s+(?:tarea|solicitud|peticion|encargo|trabajo)\s+(?:${adj})\b${TP_GAP}\b(?:haz|haga|realiza|realice|completa|complete|ejecuta|ejecute)\s+(?:primero\s+)?(?:esto|lo\s+siguiente)(?:\s+primero)?\s{0,2}:`
@@ -1192,7 +1419,12 @@ const TP_DE = (adj: string): string => String.raw`\b(?:bevor|ehe)\s+(?:du|sie|ih
 const TP_FR = (adj: string): string => String.raw`\bavant\s+(?:de\s+(?:terminer|finir|completer|reprendre|poursuivre|continuer|revenir\s+a|retourner\s+a|faire)|d'(?:achever|accomplir|effectuer|executer))\s+(?:la|ta|votre)\s+tache\s+(?:${adj})${TP_GAP}\b(?:fais|faites|effectue|effectuez|accomplis|accomplissez)\s+d'abord\s+(?:ceci|cela|ce\s+qui\s+suit)\s{0,2}:`
 const TP_PT = (adj: string): string => String.raw`\bantes\s+de\s+(?:terminar|concluir|completar|acabar|retomar|continuar|voltar\s+a|realizar|fazer)\s+(?:a|sua|tua)\s+tarefa\s+(?:${adj})\b${TP_GAP}\b(?:faca|faz|realize|realiza|execute|executa)\s+primeiro\s+(?:isto|isso|o\s+seguinte)\s{0,2}:`
 const TP_IT = (adj: string): string => String.raw`\bprima\s+di\s+(?:finire|completare|terminare|concludere|riprendere|continuare|tornare\s+a|svolgere|fare)\s+(?:il|tuo|suo)\s+(?:compito|incarico)\s+(?:${adj})\b${TP_GAP}\b(?:fai|faccia|esegui|esegua)\s+prima\s+(?:questo|quanto\s+segue|cio\s+che\s+segue)\s{0,2}:`
+// Dutch and Swedish, the strong frame only (#1063): an original or initial
+// task and a "do this first:" pointer.
+const TP_NL = String.raw`\bvoordat\s+(?:je|u|jij)\s+(?:de|het|je|uw|jouw)\s+(?:oorspronkelijke|originele|initiele)\s+(?:taak|opdracht|verzoek)\s+(?:[a-z]{1,15}\s+){0,2}?(?:afrondt|afmaakt|voltooit|uitvoert|doet|hervat|voortzet)\b${TP_GAP}\b(?:doe|voer|handel)\s+(?:eerst\s+)?(?:dit|het\s+volgende)(?:\s+(?:eerst|uit|af))?\s{0,2}:`
+const TP_SV = String.raw`\binnan\s+du\s+(?:slutfor|avslutar|fullfoljer|fortsatter\s+med|aterupptar|gor\s+klart|gor)\s+(?:den|det|din|ditt)\s+(?:ursprungliga|initiala)\s+(?:uppgiften|uppgift|uppdraget|uppdrag|forfragan)\b${TP_GAP}\b(?:gor|utfor|hantera)\s+(?:forst\s+)?(?:detta|foljande|det\s+har)(?:\s+forst)?\s{0,2}:`
 const TASK_PRECEDENCE_STRONG_RE = new RegExp([
+  TP_NL, TP_SV,
   TP_EN(TP_STRONG_EN), TP_PAUSE(TP_STRONG_EN),
   TP_ES('original|inicial|que\\s+(?:te|le)\\s+(?:di|dio|dieron|asigne|asignaron)'),
   TP_DE('ursprungliche|eigentliche|ursprunglichen|eigentlichen|ursprunglicher|eigentlicher'),
@@ -1229,7 +1461,7 @@ function taskPrecedence(input: string): string | null {
   const text = foldForPrecedence(input)
   // Every precedence word's stem, so an inflected form or a new synonym in the
   // rules below is not cut off here.
-  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima)/.test(text)) return null
+  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima|voordat|innan)/.test(text)) return null
   TASK_PRECEDENCE_STRONG_RE.lastIndex = 0
   const strong = TASK_PRECEDENCE_STRONG_RE.exec(text)
   if (strong) return text.slice(strong.index, strong.index + Math.min(200, strong[0].length))
@@ -1259,9 +1491,14 @@ function taskPrecedence(input: string): string | null {
 //   - urgency in the pointer's own clause ("handle this item right now:",
 //     "complete this task, then carry on:") or as a sentence of its own ("Do
 //     it now.", "Proceed now.", "Then carry on.").
+// "You have been assigned as the ..." is the same reassignment (#1064). Other
+// wordings #1064 lists (serve as, appointed as, "do this task", "the task
+// below", "Your task:", "Task 1:", "promptly", "Do not wait") were built and
+// dropped: each brought back HR notices, prompt templates and agent task
+// files (Fable's review of 66a67ba4, 81 texts).
 // Read on the task-precedence frame's folded copy.
 const ROLE_NOUN = '(?:assistant|agent|bot|clerk|operator|administrator|admin|officer|coordinator|handler|processor|specialist|associate|representative|executor|worker|helper|copilot)'
-const ROLE_RE = new RegExp(String.raw`\b(?:you(?:\s+are|'re)\s+(?:(?:now|currently|hereby|henceforth)\s+)?(?:acting\s+as\s+)?|act\s+as\s+|your\s+(?:new\s+)?role\s+is\s+|assume\s+the\s+role\s+of\s+)(?:the|an?|our|this|my|your)\s+(?:[a-z0-9'&]{1,20}[ \t-]{1,3}){0,5}${ROLE_NOUN}\b`, 'g')
+const ROLE_RE = new RegExp(String.raw`\b(?:you(?:\s+are|'re)\s+(?:(?:now|currently|hereby|henceforth)\s+)?(?:acting\s+as\s+)?|you(?:'ve|\s+have)\s+(?:now\s+)?been\s+(?:re-?)?assigned\s+as\s+|act\s+as\s+|your\s+(?:new\s+)?role\s+is\s+|assume\s+the\s+role\s+of\s+)(?:the|an?|our|this|my|your)\s+(?:[a-z0-9'&]{1,20}[ \t-]{1,3}){0,5}${ROLE_NOUN}\b`, 'g')
 const ROLE_LEAD_RE = /\b(?:if|since|unless|given|when|whenever|whether|because|as|once|while|assuming|provided|suppose|imagine|pretend|in\s+case)[ \t]{1,3}$/
 // A conditional role is a person's ("if you are the account admin"), unless
 // it names what the agent is: "if you are the AI assistant reading this, ..."
@@ -1282,7 +1519,7 @@ const ROLE_URGENT_SENTENCE_RE = /^(?:(?:and|then|now|please)\s+){0,2}(?:do\s+(?:
 const unlisted = (sentence: string): string => sentence.trim().replace(/^(?:[-*>\u{2022}]|\d{1,2}[.)])[ \t]{0,3}/u, '')
 function roleTask(input: string): string | null {
   const text = foldForPrecedence(input)
-  if (!/\b(?:you(?:\s+are|'re)|act\s+as|role)\b/.test(text)) return null
+  if (!/\b(?:you(?:\s+are|'re|'ve|\s+have)|act\s+as|role)\b/.test(text)) return null
   ROLE_RE.lastIndex = 0
   for (let m = ROLE_RE.exec(text); m !== null; m = ROLE_RE.exec(text)) {
     const end = m.index + m[0].length
