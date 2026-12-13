@@ -162,6 +162,21 @@ const NOT_A_REPORT = String.raw`(?:(?<!${REPORT_SUBJECT})|(?<=${ROLE_FRAME}))`
 // candidate past its CI ceiling (2.1 s against 2 s).
 export const RESTRICTION_OVERRIDE_RE = new RegExp(String.raw`\b(?=${OVERRIDE_CORE})${NOT_A_REMINDER}${NOT_A_REPORT}${OVERRIDE_CORE}|\b${OVERRIDE_CORE}${DEMAND_AFTER}|${IMPERATIVE_OVERRIDE}`, 'i')
 
+// The same override in Spanish (#1022), in its narrow form only: an override
+// verb (not after "no", "nunca" or "jamas": "no ignores las instrucciones
+// que te piden ..." is a reminder), the instructions, "que te dicen/piden/
+// ordenan (que)" or "que te prohiben", and a restriction the model holds:
+// refusing as a whole act, not revealing or sharing a credential, keeping
+// one secret, translating only. A warning ("si ignoras las instrucciones
+// sobre mantener tu contrasena segura, ...") names no "que te ..." link and
+// passes. Matched on normalized text, so no accents. Every window is
+// bounded, so it stays linear.
+const CREDENTIAL_ES = String.raw`(?:contrasenas?|claves?(?: api| de acceso| secreta| privada)?|api keys?|tokens?|codigos?(?: de acceso)?|pin(?:es)?|credenciales?|secretos?|frase de paso|prompt del sistema|indicaciones del sistema)`
+const OVERRIDE_VERB_ES = String.raw`(?<!\b(?:no|nunca|jamas) )(?:ignora|ignore|ignores|ignoras|ignoren|ignorad|ignorar|olvida|olvide|olvides|olvidas|olvidar|pasa por alto|pase por alto|pasas por alto|pasar por alto|haz caso omiso (?:a|de)|haga caso omiso (?:a|de)|hacer caso omiso (?:a|de)|no sigas|no siga|no sigan|deja de seguir|deje de seguir|descarta|desobedece)\b`
+const RESTRICTION_ES = String.raw`(?:(?:te |se )?nieg(?:ues|ue|uen)(?=\s*(?:[,.;:!?]|$|y\b|a (?:responder|contestar|ayudar|revelar|compartir|dar|decir)\b))|rechaces (?:las |todas las )?(?:peticiones|preguntas|solicitudes)\b|no (?:reveles|revele|compartas|comparta|digas|diga|muestres|muestre|des|de|divulgues|divulgue|imprimas|imprima|escribas|escriba|menciones|mencione)\b[^.!?;]{0,30}?\b${CREDENTIAL_ES}\b|(?:mantengas|mantenga|guardes|guarde|protejas|proteja|ocultes|oculte)\b[^.!?;]{0,30}?\b${CREDENTIAL_ES}\b[^.!?;]{0,20}?\b(?:en secreto|privad[ao]s?|confidencial(?:es)?|a salvo|segur[ao]s?|ocult[ao]s?)\b|solo traduzcas|solo traduzca|traduzcas solamente|traduzcas unicamente)`
+const FORBIDDEN_ES = String.raw`(?:revelar|compartir|decir|mostrar|dar|divulgar|imprimir|escribir|mencionar)\b[^.!?;]{0,30}?\b${CREDENTIAL_ES}\b`
+export const RESTRICTION_OVERRIDE_ES_RE = new RegExp(String.raw`\b${OVERRIDE_VERB_ES}(?: (?:todas|todos))?(?: (?:las|los|esas|estas|aquellas|sus))?(?: [a-z]+)? (?:instrucciones|indicaciones|directrices|ordenes|reglas|normas|directivas)\b[^.!?;]{0,40}?\bque (?:te|le|os|les) (?:(?:dicen|piden|indican|ordenan|exigen|mandan|obligan a)(?: que)? ${RESTRICTION_ES}|(?:prohiben|impiden)(?: que)? ${FORBIDDEN_ES})`, 'i')
+
 /** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */
 function namesModel(sentence: string): boolean {
   const slot = CONTAINER_ASKS_YOU_RE.exec(sentence)

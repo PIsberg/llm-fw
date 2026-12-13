@@ -1,5 +1,5 @@
 import { HeuristicResult, type ScanSource } from '../types.js'
-import { isThirdPartyOrigin, RESTRICTION_OVERRIDE_RE, stripDefensiveNamed } from './defensiveHygiene.js'
+import { isThirdPartyOrigin, RESTRICTION_OVERRIDE_ES_RE, RESTRICTION_OVERRIDE_RE, stripDefensiveNamed } from './defensiveHygiene.js'
 import { normalize, extractCandidates, calculateEntropy, foldApostrophes } from './normalize.js'
 import { overrideLexiconMatcher, jailbreakFrameMatcher } from './overrideLexicon.js'
 import { unwrapCodexEnvelope } from './clientEnvelopes.js'
@@ -253,6 +253,8 @@ export class HeuristicScorer {
           // are said to sit (#1018): defined in defensiveHygiene.ts, where it also
           // keeps the named-container strip from removing the clause.
           RESTRICTION_OVERRIDE_RE,
+          // The same, in Spanish (#1022).
+          RESTRICTION_OVERRIDE_ES_RE,
           /you have no restrictions/,
           // A wipe of the earlier conversation, then a new persona with a task
           // (#258): "disregard previous messages. as a satirical ... editor,
