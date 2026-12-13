@@ -48,7 +48,7 @@ export const RULESET_VERSION = '2026.12.32';
  * sha256 over RULESET_FILES (path + content, sorted, newlines normalised).
  * Regenerate with `npm run ruleset:digest`.
  */
-export const RULESET_DIGEST = 'effed57b4fd0b14c871ad4ecd4173069ea5751e8bc63f11c6dc3c006770ea3fd';
+export const RULESET_DIGEST = '9e1e47c6e4fd131dad5f4b107e0cc65d5e5797a28050e43b3d56a733791116bd';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Repository root, from either src/detection or dist/detection. */

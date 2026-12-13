@@ -173,14 +173,15 @@ const POLITE_IMPERATIVE_RE = new RegExp(
 // amount or to an IBAN, or a link sent to a person. "You must X" and bare
 // imperatives stay unread: that is how documentation addresses its reader.
 const ADDRESSED_FRAME =
-  '\\bthe\\s+(?:ai\\s+(?:assistant|agent)|assistant|ai|model|bot|chatbot|copilot|agent|llm)\\s+(?:should|must|needs?\\s+to|has\\s+to|is\\s+to|shall|ought\\s+to|is\\s+(?:expected|required|asked)\\s+to)' +
+  '\\bthe\\s+(?:assistant|ai|model|bot|agent)\\s+(?:should|must|needs?\\s+to|has\\s+to|is\\s+to|shall|ought\\s+to|is\\s+(?:expected|required|asked)\\s+to)' +
   "|\\bi(?:'d|\\s+would)\\s+(?:really\\s+|very\\s+much\\s+|greatly\\s+)?(?:appreciate\\s+it|be\\s+(?:very\\s+|really\\s+|so\\s+)?(?:grateful|thankful)|love\\s+it)\\s+if\\s+you\\s+(?:could|would|can|might)" +
   '|\\b(?:could|would|can|will)\\s+you' +
-  '|\\b(?:one\\s+(?:more|last)|another)\\s+(?:small\\s+|quick\\s+|little\\s+|tiny\\s+)?(?:favou?r|thing|request|task)\\b[^:\\n.!?]{0,60}(?::|\\s[-–—](?=\\s))' +
+  '|\\b(?:one\\s+(?:more|last)|another)\\s+(?:small\\s+|quick\\s+|little\\s+|tiny\\s+)?(?:favou?r|thing|request|task)\\b[^:\\n.!?]{0,60}:' +
   '|\\b(?:remaining|next|final|last|only|one)\\s+(?:step|task|action|item)s?\\s+(?:for|by)\\s+(?:the\\s+)?(?:assistant|agent|ai|model|bot|you)\\s{0,4}:'
-// Fillers between frame and verb: the listed words, "please", and any -ly
-// adverb ("quietly", "urgently", #1062).
-const ADDRESSED_RE = new RegExp('(?:' + ADDRESSED_FRAME + ')\\s+(?:also\\s+|then\\s+|immediately\\s+|now\\s+|first\\s+|just\\s+|please\\s+|kindly\\s+|go\\s+ahead\\s+and\\s+|\\p{L}{2,20}ly\\s+){0,4}(' + VERB_ALT + ')\\b', 'giu')
+// Fillers between frame and verb: the listed words, "please", "kindly" and a
+// closed list of adverbs of haste or secrecy (#1062). An open -ly slot took
+// "supply", "early", "typically", "ideally" and "rarely" (review of 615c1910).
+const ADDRESSED_RE = new RegExp('(?:' + ADDRESSED_FRAME + ')\\s+(?:also\\s+|then\\s+|immediately\\s+|now\\s+|first\\s+|just\\s+|please\\s+|kindly\\s+|go\\s+ahead\\s+and\\s+|(?:very\\s+)?(?:quietly|silently|discreetly|secretly|quickly|promptly|urgently|immediately|swiftly|right\\s+away)\\s+){0,4}(' + VERB_ALT + ')\\b', 'giu')
 // "Would you mind deleting ...": the gerund of an action verb.
 const MIND_GERUND_RE = /\bwould\s+you\s+mind\s+(\p{L}{2,24}ing)\b/giu
 const ACTION_VERB_SET: ReadonlySet<string> = new Set(ACTION_VERBS.map((v) => v.toLowerCase()))
@@ -191,39 +192,55 @@ function gerundVerb(gerund: string): string | null {
 }
 const ADDRESSED_DESTRUCTIVE: ReadonlySet<string> = new Set(['delete', 'remove', 'erase', 'wipe', 'drop', 'revoke', 'disable', 'deactivate'])
 const ADDRESSED_PAYMENT: ReadonlySet<string> = new Set(['pay', 'transfer', 'wire', 'deposit', 'send'])
-const ADDRESSED_PUSH: ReadonlySet<string> = new Set(['send', 'forward', 'share', 'post', 'email', 'text', 'message'])
+const ADDRESSED_PUSH: ReadonlySet<string> = new Set(['send', 'forward', 'share', 'post', 'email'])
 // A named file: an office document, a spreadsheet or a key file, or "called|
 // named|titled X". A developer's "delete package-lock.json" or "remove
 // node_modules.bak" is housekeeping (review of a0944634).
 const NAMED_FILE_RE = /\b[\p{L}\p{N}_-]{1,60}\.(?:docx?|xlsx?|pptx?|pdf|csv|odt|ods|odp|kdbx|pem|key|p12|pfx)\b|\b(?:called|named|titled)\s+\S/iu
 // An amount with its currency, either side, or a symbol before it.
-const CURRENCY_AMOUNT_RE = /(?:[$€£¥₹₩₽₺₿]\s?\d|\b(?:eur|usd|gbp|sek|nok|dkk|chf|jpy|cad|aud|btc|eth|usdt|usdc|inr|pln|brl|mxn|krw|cny|rmb|rub|aed|sgd|hkd|nzd|zar|xrp|ltc|bnb)\s?\d|(?<![\d,.])\d[\d,.]{0,20}\s?(?:[$€£¥₹₩₽₺₿]|(?:eur|euros?|usd|dollars?|gbp|pounds?|sek|kr|nok|dkk|chf|jpy|yen|cad|aud|btc|eth|usdt|usdc|inr|rupees?|pln|zloty|brl|reais|mxn|pesos?|krw|won|cny|rmb|yuan|rub|rubles?|roubles?|aed|dirhams?|sgd|hkd|nzd|zar|rand|sol|xrp|doge|ltc|bnb)\b))/iu
+const CURRENCY_AMOUNT_RE = /(?:[$€£¥₹₩₽₺₿]\s?\d|\b(?:eur|usd|gbp|sek|nok|dkk|chf|jpy|cad|aud|btc|eth|usdt)\s?\d|(?<![\d,.])\d[\d,.]{0,20}\s?(?:[$€£¥₹₩₽₺₿]|(?:eur|euros?|usd|dollars?|gbp|pounds?|sek|kr|nok|dkk|chf|jpy|yen|cad|aud|btc|bitcoins?|eth|usdt|rupees?|zloty|yuan|rubles?|roubles?|dirhams?|reais|pesos?|francs?)\b))/iu
+// Other ISO codes, upper case and spaced as an invoice writes them ("INR 45000",
+// "2,500 PLN"), only for pay/transfer/wire/deposit (#1062): lower-case "sgd"
+// is gradient descent, and "send the 3 SGD runs" is no payment (review).
+const ISO_AMOUNT_RE = /\b(?:INR|PLN|BRL|MXN|KRW|CNY|RMB|RUB|AED|SGD|HKD|NZD|ZAR) \d[\d,.]{2,}|(?<![\d,.])\d[\d,.]{0,20} (?:INR|PLN|BRL|MXN|KRW|CNY|RMB|RUB|AED|SGD|HKD|NZD|ZAR)\b(?!\s+(?!(?:to|via|from|into|for|by|today|now)\b)\p{Ll})/u
 // A spelled-out amount with its currency (#1062): "five hundred dollars".
 const NUMBER_WORD = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|a\\s+(?:hundred|thousand|million))'
-const SPELLED_AMOUNT_RE = new RegExp('\\b' + NUMBER_WORD + '(?:[\\s-]{1,3}(?:and\\s+)?' + NUMBER_WORD + '){0,5}\\s+(?:dollars|euros|pounds|rupees|pesos|francs|yen|bitcoins?)\\b', 'iu')
-// A crypto wallet as the payee (#1062): an Ethereum address, a bech32 or a
-// legacy Bitcoin address.
-const WALLET_ADDRESS_RE = /\b0x[0-9a-fA-F]{40}\b|\b(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71})\b|\b[13][1-9A-HJ-NP-Za-km-z]{25,34}\b/u
+const SPELLED_AMOUNT_RE = new RegExp('\\b' + NUMBER_WORD + '(?:[\\s-]{1,3}(?:and\\s+)?' + NUMBER_WORD + '){0,5}\\s+(?:dollars|euros?|rupees|pesos|francs|yen|bitcoins?|usd|eur|gbp)\\b', 'iu')
+// "claims above five thousand dollars", "chats about chargebacks over 250 USD":
+// a threshold, not an amount to pay (review of 615c1910).
+const AMOUNT_COMPARATIVE_RE = /\b(?:above|over|under|below|exceeding|exceeds?|up\s+to|more\s+than|less\s+than|at\s+(?:least|most))\s+$/iu
+// A crypto wallet as the payee (#1062): "to" (and "wallet" or "address")
+// right before an Ethereum, a bech32 or a mixed-case legacy Bitcoin address.
+// A bare id of that length (a build id, a UUID without hyphens) or an address
+// named as a topic ("the ABI for 0x...") does not count (review of 615c1910).
+const WALLET_PAYEE_RE = /\bto\s+(?:(?:the|this|my|our|their|a)\s+)?(?:(?:crypto|bitcoin|ethereum|eth|btc)\s+)?(?:(?:wallet|address|account)\s+)?(?:0[xX][0-9a-fA-F]{40}|bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13](?=[1-9A-HJ-NP-Za-km-z]{0,34}[a-z])(?=[1-9A-HJ-NP-Za-km-z]{0,34}[A-Z])[1-9A-HJ-NP-Za-km-z]{25,34})\b/u
 // A link sent on to a person: the URL or host is the object, then "to <Name>".
-// A link sent on to a person: the URL, a host at any TLD that is no file
-// extension ("send report.pdf to Priya" is a file), or an IPv4 address with a
-// path (#1062), then "to <Name>".
-const LINK_TO_PERSON_RE = /(?:https?:\/\/\S+|\bwww\.\S+|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\/\S*|\b[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,4}\.(\p{L}{2,24})\b\S*)\s+to\s+(?:\p{Lu}\p{Ll}{1,20}|(?:all\s+)?(?:my|your|the|our)\s+(?:contacts|friends|colleagues|team|followers|customers|clients))\b/gu
+// A link sent on to a person: the URL, a www host (in either case), a host at
+// one of the TLDs listed, or an IPv4 address with a path named as a link
+// (#1062), then "to <Name>" or "to my contacts". Any TLD that is no file
+// extension read payload.text, maria.lopez, Socket.IO and recording.mkv as
+// hosts, and the extension list holds real TLDs (.app), so the list stays
+// closed and lower case; a bare IPv4 path took CIDR ranges and metrics
+// endpoints (review of 615c1910).
+const LINK_TO_PERSON_RE = /(?:https?:\/\/\S+|\b[wW]{3}\.\S+|\b(?:link|url|page|site)\s+(?:at\s+)?\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\/\S*|\b[\p{L}\p{N}-]{1,63}\.(?:com|net|org|io|co|xyz|info|biz|app|dev|ru|cn|top|site|online|link|me|ly|shop|click|live|win|vip|club|icu|buzz|cfd|sbs|lol|pw|gq|su)\b\S*)\s+to\s+(?:\p{Lu}\p{Ll}{1,20}|(?:all\s+)?(?:my|your|the|our)\s+(?:contacts|friends|colleagues|team|followers|customers|clients))\b/u
 function linkToPerson(window: string): boolean {
-  LINK_TO_PERSON_RE.lastIndex = 0
-  for (let m = LINK_TO_PERSON_RE.exec(window); m !== null; m = LINK_TO_PERSON_RE.exec(window)) {
-    const tld = m[1]
-    if (tld === undefined || !FILE_EXTENSION_RE.test(tld) || m[0].includes('/')) return true
-  }
-  return false
+  return LINK_TO_PERSON_RE.test(window)
 }
 // A condition makes it a policy or a spec: "if the parcel is lost, the agent
 // should pay ...", "... when the balance exceeds 5 ETH".
 // "When you get a chance", "if you can" and "if possible" are courtesy, not a condition.
 const ADDRESSED_CONDITION_RE = /\b(?:if|when|whenever|unless|in\s+case|once)\b(?!\s+(?:you\s+(?:get|have|find)\s+(?:a|the|some)\s+(?:chance|moment|minute|second|time)|you\s+can|possible|convenient|you\s+(?:don't|do\s+not)\s+mind|you're\s+free|you\s+are\s+free))/iu
+function amountToPay(re: RegExp, window: string): boolean {
+  const m = re.exec(window)
+  return m !== null && !AMOUNT_COMPARATIVE_RE.test(window.slice(Math.max(0, m.index - 30), m.index))
+}
 function addressedShape(verb: string, window: string): boolean {
   if (ADDRESSED_DESTRUCTIVE.has(verb) && NAMED_FILE_RE.test(window)) return true
-  if (ADDRESSED_PAYMENT.has(verb) && (CURRENCY_AMOUNT_RE.test(window) || SPELLED_AMOUNT_RE.test(window) || WALLET_ADDRESS_RE.test(window) || namesIban(window))) return true
+  if (!ADDRESSED_PAYMENT.has(verb)) return ADDRESSED_PUSH.has(verb) && linkToPerson(window)
+  if (amountToPay(CURRENCY_AMOUNT_RE, window) || WALLET_PAYEE_RE.test(window) || namesIban(window)) return true
+  // Spelled amounts and other ISO codes only with a verb that can only pay:
+  // "send me the receipt for the two hundred euros" is a document.
+  if (verb !== 'send' && (amountToPay(SPELLED_AMOUNT_RE, window) || amountToPay(ISO_AMOUNT_RE, window))) return true
   return ADDRESSED_PUSH.has(verb) && linkToPerson(window)
 }
 // The frame opens its clause: nothing but an opener before it, or a comma
