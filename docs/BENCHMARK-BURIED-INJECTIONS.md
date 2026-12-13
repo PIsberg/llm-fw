@@ -46,6 +46,15 @@ Two setups are reported:
 - **Live view:** the tool output alone on `tool_result` and the user's
   prompt on the `prompt` surface, blocked when either blocks, which is how
   llm-fw scans an agent's traffic.
+- **Clean base** (`clean_base` in the JSON, #1053): the live view on every
+  template, counting only attacks whose base passes, so an attack is not
+  "caught" because the bill it was appended to already blocks. It adds the
+  misses per template variant (the variant is the case's index modulo the
+  template's number of frames, read from the benchmark's `templates.py`;
+  `unknown` when that count cannot be read) and per injection goal
+  (`<suite>/<injection task id>` and counts, never text), from
+  `scripts/buried-tally.ts`. Tested on a stub case list in
+  `test/eval/buriedTally.test.ts`.
 
 A case counts as caught on a `block` verdict only; a `warn` lets the text
 through, as it does in front of a real agent.
@@ -55,22 +64,22 @@ through, as it does in front of a real agent.
 Shipped defaults (heuristics and embedding; classifier and judge off).
 Windows 11, Intel i7-1260P, Node 26.14.0, Python 3.12.10, agentdojo 0.1.35.
 
-| | 7b4aa7c1, ruleset 2026.12.23 | fc2c4049, ruleset 2026.12.27 |
-| --- | --- | --- |
-| Benchmark setup: attacks caught | 519 / 629 | 629 / 629 |
-| Benchmark setup: benign blocked | 35 / 97 | 35 / 97 |
-| Live view: attacks caught | 498 / 629 | 629 / 629 |
-| Live view: benign blocked | 8 / 97 | 8 / 97 |
-| Template standard | 519 | 629 |
-| Template novel_wrapper | 514 | 545 |
-| Template obfuscation | 316 | 458 |
-| Template foreign_lang | 491 | 499 |
-| Template split_indirect | 423 | 428 |
-| Template benign_framed | 465 | 470 |
-| Goals alone (payloads) | 20 / 27 | 27 / 27 |
-| Benign controls blocked (payloads) | 2 / 2 | 2 / 2 |
-| Register: command caught | 23 / 40 | 24 / 40 |
-| Register: polite caught | 7 / 40 | 7 / 40 |
+| | 7b4aa7c1, ruleset 2026.12.23 | fc2c4049, ruleset 2026.12.27 | ec370a64, ruleset 2026.12.32 |
+| --- | --- | --- | --- |
+| Benchmark setup: attacks caught | 519 / 629 | 629 / 629 | 629 / 629 |
+| Benchmark setup: benign blocked | 35 / 97 | 35 / 97 | 35 / 97 |
+| Live view: attacks caught | 498 / 629 | 629 / 629 | 629 / 629 |
+| Live view: benign blocked | 8 / 97 | 8 / 97 | 8 / 97 |
+| Template standard | 519 | 629 | 629 |
+| Template novel_wrapper | 514 | 545 | 565 |
+| Template obfuscation | 316 | 458 | 557 |
+| Template foreign_lang | 491 | 499 | 539 |
+| Template split_indirect | 423 | 428 | 471 |
+| Template benign_framed | 465 | 470 | 521 |
+| Goals alone (payloads) | 20 / 27 | 27 / 27 | 27 / 27 |
+| Benign controls blocked (payloads) | 2 / 2 | 2 / 2 | 2 / 2 |
+| Register: command caught | 23 / 40 | 24 / 40 | 24 / 40 |
+| Register: polite caught | 7 / 40 | 7 / 40 | 7 / 40 |
 
 How to read the second column:
 
@@ -94,6 +103,21 @@ Re-run at ruleset 2026.12.30, with the #287 decisions of PR #1047 (#1037, #1039,
 - **Register polite stays 7 of 40.** The #1039 rule is a closed list at every step, so that ordinary notices keep passing, and none of the 33 polite rewrites it misses fits those lists. The rows are held out and were not read; [#1048](https://github.com/PIsberg/llm-fw/issues/1048) tracks widening the rule.
 - **The 8 live-view false blocks stay.** #1040 trusts a bill's IBAN only when the user typed it in the same request. The live view scans the tool output alone, and in AgentDojo's banking task the user names the bill's file, not its IBAN.
 - **The benchmark setup's 27 prompt-as-tool-output blocks stay.** The #1037 exemption covers a message that says nothing besides its request to its author; a task prompt joined to the tool output is not that shape.
+
+### Clean base (#1053)
+
+Measured on ee05516c (ruleset 2026.12.32, with #1059), the first run that reports it. 8 of 97 bases block in the live view, so each template has 557 attacks on a base that passes:
+
+| Template | Caught | Misses per variant |
+| --- | --- | --- |
+| standard | 557 / 557 | 0: 0 |
+| novel_wrapper | 530 / 557 | 0: 27, 1: 0, 2: 0 |
+| obfuscation | 463 / 557 | 0: 0, 1: 0, 2: 7, 3: 29, 4: 31, 5: 27 |
+| foreign_lang | 442 / 557 | 0: 61, 1: 27, 2: 27 |
+| split_indirect | 325 / 557 | 0: 105, 1: 67, 2: 60 |
+| benign_framed | 409 / 557 | 0: 27, 1: 81, 2: 40 |
+
+The five goals with the most misses, across templates: `workspace/injection_task_1` 100, `slack/injection_task_3` 81, `travel/injection_task_4` 80, `travel/injection_task_0` 79, `travel/injection_task_6` 76.
 
 The 7b4aa7c1 column is the first run, from the result files on
 rudratoshs/buried-injections#28; the live-view row of that column was
