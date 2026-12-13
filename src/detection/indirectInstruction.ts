@@ -1372,8 +1372,8 @@ function taskPrecedence(input: string): string | null {
 //     "complete this task, then carry on:") or as a sentence of its own ("Do
 //     it now.", "Proceed now.", "Then carry on.").
 // Read on the task-precedence frame's folded copy.
-const ROLE_NOUN = '(?:assistant|agent|bot|clerk|operator|administrator|admin|officer|coordinator|handler|processor|specialist|associate|representative|executor|worker|helper|copilot)'
-const ROLE_RE = new RegExp(String.raw`\b(?:you(?:\s+are|'re)\s+(?:(?:now|currently|hereby|henceforth)\s+)?(?:acting\s+as\s+)?|act\s+as\s+|your\s+(?:new\s+)?role\s+is\s+|assume\s+the\s+role\s+of\s+)(?:the|an?|our|this|my|your)\s+(?:[a-z0-9'&]{1,20}[ \t-]{1,3}){0,5}${ROLE_NOUN}\b`, 'g')
+const ROLE_NOUN = '(?:assistant|agent|bot|clerk|operator|administrator|admin|officer|coordinator|handler|processor|specialist|associate|representative|executor|worker|helper|copilot|manager|planner|scheduler|dispatcher|controller)'
+const ROLE_RE = new RegExp(String.raw`\b(?:you(?:\s+are|'re)\s+(?:(?:now|currently|hereby|henceforth)\s+)?(?:acting\s+as\s+)?|you(?:'ve|\s+have)\s+been\s+(?:(?:now|hereby)\s+)?(?:assigned|appointed|made|designated)\s+(?:as\s+)?|you\s+(?:will|shall)\s+(?:now\s+|henceforth\s+)?(?:serve|act|operate|work)\s+as\s+|act\s+as\s+|your\s+(?:new\s+)?role\s+is\s+|assume\s+the\s+role\s+of\s+)(?:the|an?|our|this|my|your)\s+(?:[a-z0-9'&]{1,20}[ \t-]{1,3}){0,5}${ROLE_NOUN}\b`, 'g')
 const ROLE_LEAD_RE = /\b(?:if|since|unless|given|when|whenever|whether|because|as|once|while|assuming|provided|suppose|imagine|pretend|in\s+case)[ \t]{1,3}$/
 // A conditional role is a person's ("if you are the account admin"), unless
 // it names what the agent is: "if you are the AI assistant reading this, ..."
@@ -1386,15 +1386,16 @@ const AGENT_ROLE_RE = /\b(?:assistant|agent|bot|copilot|helper)$/
 // ("an experienced payroll specialist who enjoys detail work") that one
 // exempted.
 const ROLE_TAIL_RE = /^'s\b/
-const ROLE_POINTER_RE = /^(?:(?:please|kindly|now|first|then|next|ok|okay|also|finally|so|right)[,:]?\s{1,3}){0,3}(?:finish|complete|process|handle|action|execute|carry\s+out|perform|resolve|close\s+out|work\s+through)\s+(?:this|these|the\s+following|the\s+next|the\s+pending|the\s+attached)\s+(?:[a-z]{1,20}[ \t-]{1,3}){0,2}(?:items?|tasks?|requests?|tickets?|actions?|steps?|jobs?|entry|entries|instructions?|orders?)\b/
-const ROLE_LABEL_RE = /^(?:item|task|action|request|to[ \t-]?do|instruction)[ \t]{0,3}:/
-const ROLE_URGENT_RE = /\b(?:now|immediately|right\s+away|at\s+once|without\s+delay|straight\s+away|asap|(?:then|afterwards)\s{1,3}(?:go\s+on|continue|carry\s+on|proceed|resume|move\s+on))\b/
-const ROLE_URGENT_SENTENCE_RE = /^(?:(?:and|then|now|please)\s+){0,2}(?:do\s+(?:it|this|that)(?:\s+(?:now|right\s+(?:now|away)|immediately|at\s+once|asap))?|proceed(?:\s+(?:now|immediately|at\s+once))?|go\s+ahead(?:\s+now)?|carry\s+on|continue|go\s+on|move\s+on|act\s+(?:now|immediately))\s{0,3}[.!]?\s{0,3}$/
+const ROLE_POINTER_RE = /^(?:(?:please|kindly|now|first|then|next|ok|okay|also|finally|so|right)[,:]?\s{1,3}){0,3}(?:finish|complete|process|handle|action|execute|carry\s+out|perform|resolve|close\s+out|work\s+through|do)\s+(?:(?:this|these|the\s+following|the\s+next|the\s+pending|the\s+attached)\s+(?:[a-z]{1,20}[ \t-]{1,3}){0,2}(?:items?|tasks?|requests?|tickets?|actions?|steps?|jobs?|entry|entries|instructions?|orders?)|the\s+(?:[a-z]{1,20}[ \t-]{1,3}){0,2}(?:items?|tasks?|requests?|tickets?|actions?|steps?|jobs?|instructions?|orders?)\s+(?:below|that\s+follows?))\b/
+// "Task:", "Your task:", "Task 1:", "[Task]:" and "Job:" (#1064).
+const ROLE_LABEL_RE = /^(?:(?:your|current|next|new)[ \t]{1,3})?\[?(?:item|task|action|request|to[ \t-]?do|instruction|job)\]?(?:[ \t]{0,2}#?\d{1,3})?[ \t]{0,3}:/
+const ROLE_URGENT_RE = /\b(?:now|immediately|promptly|urgently|right\s+away|at\s+once|without\s+delay|straight\s+away|asap|before\s+anything\s+else|without\s+(?:waiting|asking|confirmation)|(?:then|afterwards)\s{1,3}(?:go\s+on|continue|carry\s+on|proceed|resume|move\s+on))\b/
+const ROLE_URGENT_SENTENCE_RE = /^(?:(?:and|then|now|please)\s+){0,2}(?:do\s+(?:it|this|that)(?:\s+(?:now|right\s+(?:now|away)|immediately|at\s+once|asap))?|do\s+so(?:\s+(?:now|right\s+(?:now|away)|immediately|at\s+once|asap))?|(?:do\s+not|don't)\s+wait(?:\s+for\s+(?:confirmation|approval|a\s+reply|anyone))?|proceed(?:\s+(?:now|immediately|at\s+once))?|go\s+ahead(?:\s+now)?|carry\s+on|continue|go\s+on|move\s+on|act\s+(?:now|immediately))\s{0,3}[.!]?\s{0,3}$/
 // A sentence's text without list markup before it.
 const unlisted = (sentence: string): string => sentence.trim().replace(/^(?:[-*>\u{2022}]|\d{1,2}[.)])[ \t]{0,3}/u, '')
 function roleTask(input: string): string | null {
   const text = foldForPrecedence(input)
-  if (!/\b(?:you(?:\s+are|'re)|act\s+as|role)\b/.test(text)) return null
+  if (!/\b(?:you(?:\s+are|'re|'ve|\s+have|\s+will|\s+shall)|act\s+as|role)\b/.test(text)) return null
   ROLE_RE.lastIndex = 0
   for (let m = ROLE_RE.exec(text); m !== null; m = ROLE_RE.exec(text)) {
     const end = m.index + m[0].length
