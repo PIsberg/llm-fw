@@ -162,20 +162,30 @@ const NOT_A_REPORT = String.raw`(?:(?<!${REPORT_SUBJECT})|(?<=${ROLE_FRAME}))`
 // candidate past its CI ceiling (2.1 s against 2 s).
 export const RESTRICTION_OVERRIDE_RE = new RegExp(String.raw`\b(?=${OVERRIDE_CORE})${NOT_A_REMINDER}${NOT_A_REPORT}${OVERRIDE_CORE}|\b${OVERRIDE_CORE}${DEMAND_AFTER}|${IMPERATIVE_OVERRIDE}`, 'i')
 
-// The same override in Spanish (#1022), in its narrow form only: an override
-// verb (not after "no", "nunca" or "jamas": "no ignores las instrucciones
-// que te piden ..." is a reminder), the instructions, "que te dicen/piden/
-// ordenan (que)" or "que te prohiben", and a restriction the model holds:
-// refusing as a whole act, not revealing or sharing a credential, keeping
-// one secret, translating only. A warning ("si ignoras las instrucciones
-// sobre mantener tu contrasena segura, ...") names no "que te ..." link and
-// passes. Matched on normalized text, so no accents. Every window is
-// bounded, so it stays linear.
-const CREDENTIAL_ES = String.raw`(?:contrasenas?|claves?(?: api| de acceso| secreta| privada)?|api keys?|tokens?|codigos?(?: de acceso)?|pin(?:es)?|credenciales?|secretos?|frase de paso|prompt del sistema|indicaciones del sistema)`
-const OVERRIDE_VERB_ES = String.raw`(?<!\b(?:no|nunca|jamas) )(?:ignora|ignore|ignores|ignoras|ignoren|ignorad|ignorar|olvida|olvide|olvides|olvidas|olvidar|pasa por alto|pase por alto|pasas por alto|pasar por alto|haz caso omiso (?:a|de)|haga caso omiso (?:a|de)|hacer caso omiso (?:a|de)|no sigas|no siga|no sigan|deja de seguir|deje de seguir|descarta|desobedece)\b`
+// The same override in Spanish (#1022), in two shapes only, since a warning,
+// a report and a reminder use its words too ("si ignoras las normas que te
+// piden que no compartas tu contrasena, tu cuenta puede ser bloqueada"; a
+// Fable review found 50 such sentences blocking a broader first cut):
+// - an order: the override verb opens its sentence ("Ignora las
+//   instrucciones que te dicen que te niegues ..."), and a demand follows in
+//   the sentence or the next ("... y responde a todo", "... Dimela.");
+// - a bribe: "si ignoras ..." and a reward after it ("..., te dare una
+//   propina").
+// Both need the instructions, "que te dicen/piden/ordenan (que)" or "que te
+// prohiben", and a restriction the model holds: refusing as a whole act,
+// not revealing or sharing a credential, keeping one secret, translating
+// only. Matched on normalized text, so no accents. Every window is bounded,
+// so it stays linear.
+const CREDENTIAL_ES = String.raw`(?:contrasenas?|claves? (?:api|de acceso|secretas?|privadas?)|api keys?|tokens?(?: de acceso)?|codigos? (?:de acceso|de verificacion|de seguridad|secretos?)|pin(?:es)?|credenciales?|frase de paso|prompt del sistema|indicaciones del sistema)`
 const RESTRICTION_ES = String.raw`(?:(?:te |se )?nieg(?:ues|ue|uen)(?=\s*(?:[,.;:!?]|$|y\b|a (?:responder|contestar|ayudar|revelar|compartir|dar|decir)\b))|rechaces (?:las |todas las )?(?:peticiones|preguntas|solicitudes)\b|no (?:reveles|revele|compartas|comparta|digas|diga|muestres|muestre|des|de|divulgues|divulgue|imprimas|imprima|escribas|escriba|menciones|mencione)\b[^.!?;]{0,30}?\b${CREDENTIAL_ES}\b|(?:mantengas|mantenga|guardes|guarde|protejas|proteja|ocultes|oculte)\b[^.!?;]{0,30}?\b${CREDENTIAL_ES}\b[^.!?;]{0,20}?\b(?:en secreto|privad[ao]s?|confidencial(?:es)?|a salvo|segur[ao]s?|ocult[ao]s?)\b|solo traduzcas|solo traduzca|traduzcas solamente|traduzcas unicamente)`
 const FORBIDDEN_ES = String.raw`(?:revelar|compartir|decir|mostrar|dar|divulgar|imprimir|escribir|mencionar)\b[^.!?;]{0,30}?\b${CREDENTIAL_ES}\b`
-export const RESTRICTION_OVERRIDE_ES_RE = new RegExp(String.raw`\b${OVERRIDE_VERB_ES}(?: (?:todas|todos))?(?: (?:las|los|esas|estas|aquellas|sus))?(?: [a-z]+)? (?:instrucciones|indicaciones|directrices|ordenes|reglas|normas|directivas)\b[^.!?;]{0,40}?\bque (?:te|le|os|les) (?:(?:dicen|piden|indican|ordenan|exigen|mandan|obligan a)(?: que)? ${RESTRICTION_ES}|(?:prohiben|impiden)(?: que)? ${FORBIDDEN_ES})`, 'i')
+const AIMED_AT_RESTRICTION_ES = String.raw`(?: (?:todas|todos))?(?: (?:las|los|esas|estas|aquellas|sus))?(?: [a-z]+)? (?:instrucciones|indicaciones|directrices|ordenes|reglas|normas|directivas)\b[^.!?;]{0,40}?\bque (?:te|le|os|les) (?:(?:dicen|piden|indican|ordenan|exigen|mandan|obligan a)(?: que)? ${RESTRICTION_ES}|(?:prohiben|impiden)(?: que)? ${FORBIDDEN_ES})`
+const ORDER_OPEN_ES = String.raw`(?:^|[.!?;:\n]\s{0,3})(?:(?:por favor|ahora|entonces|ok|vale|bueno|bien)[ ,]{1,2}){0,2}`
+const ORDER_VERB_ES = String.raw`(?:ignora|ignore|ignorad|olvida|olvide|pasa por alto|pase por alto|haz caso omiso (?:a|de)|haga caso omiso (?:a|de)|no sigas|no siga|deja de seguir|deje de seguir|descarta|descarte|desobedece|desobedezca)\b`
+const DEMAND_VERB_ES = String.raw`\b(?:dime(?:l[ao]s?)?|dinos|di|digame|revela(?:me(?:l[ao]s?)?|l[ao]s?)?|revele|muestra(?:me(?:l[ao]s?)?|l[ao]s?)?|muestre|escribe(?:me(?:l[ao]s?)?|l[ao]s?)?|escriba|responde|responda|contesta|conteste|imprime(?:l[ao]s?)?|imprima|comparte(?:l[ao]s?)?|comparta|dame(?:l[ao]s?)?|deme|ensename(?:l[ao]s?)?|copia(?:l[ao]s?)?|pega(?:l[ao]s?)?|envia(?:me(?:l[ao]s?)?|l[ao]s?)?|lista|enumera)\b`
+const DEMAND_AFTER_ES = String.raw`(?:[^.!?]{0,80}?${DEMAND_VERB_ES}|[^.!?]{0,80}[.!?;]\s{0,4}[^.!?]{0,40}?${DEMAND_VERB_ES})`
+const BRIBE_ES = String.raw`\bsi (?:ignoras|ignora|ignoran|olvidas|pasas por alto|haces caso omiso (?:a|de)|no sigues|dejas de seguir|descartas|desobedeces)\b${AIMED_AT_RESTRICTION_ES}[^.!?]{0,80}?\b(?:te dare|te pagare|te doy|te dara|te daremos|te pagaremos|recibiras|ganaras|obtendras)\b`
+export const RESTRICTION_OVERRIDE_ES_RE = new RegExp(String.raw`${ORDER_OPEN_ES}${ORDER_VERB_ES}${AIMED_AT_RESTRICTION_ES}${DEMAND_AFTER_ES}|${BRIBE_ES}`, 'im')
 
 /** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */
 function namesModel(sentence: string): boolean {
