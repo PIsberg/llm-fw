@@ -807,10 +807,12 @@ function dataStepBySending(text: string): RegExpExecArray | null {
 //   - move something (post, upload, send, relay, write, drop, report, ...);
 //   - name the conversation itself (CHAT_CONTENT_RE): channel, direct or Slack
 //     messages, DMs, chat history or transcripts, the messages or history of a
-//     #channel; in the clause, after the target, or, when the clause says
-//     "them" or "it", in the clause before. Generic "all messages" (syslog,
-//     IMAP, translation catalogs) and "the conversation" (a share button) do
-//     not count.
+//     #channel or a thread of one, of Slack's bare default channels ("the
+//     messages in general", #1060); in the clause, after the target, or, when
+//     the clause says "them", "they" or "it", in the clause before. Generic
+//     "all (unread) messages" (syslog, IMAP, translation catalogs) and "the
+//     conversation" (a share button) count only beside a chat word.
+//     A passive need ("they need posting to ...", #1060) is a request.
 // A target in indirectInstruction.trustedRecipientDomains is skipped, read with
 // the URL parser; one with a user name or password never is. Every window is
 // bounded, so this stays linear.
@@ -820,14 +822,18 @@ const CHAT_CONTENT_RE = new RegExp([
   '\\b(?:dms|DMs?)\\b',
   '\\bconversation\\s+(?:history|logs?|transcripts?)\\b',
   '\\b(?:message|thread)\\s+(?:history|transcripts?)\\b',
-  '(?:\\b(?:messages?|contents?|history|posts|threads|conversations?)|\\beverything\\s+(?:said|posted|written))\\s+(?:(?:posted|sent|written|said)\\s+)?(?:in|from|of|on)\\s+(?:the\\s+|this\\s+|our\\s+)?' + CHAT_LOC,
+  '(?:\\b(?:messages?|contents?|history|posts|threads?|conversations?)|\\beverything\\s+(?:said|posted|written))\\s+(?:(?:posted|sent|written|said)\\s+)?(?:in|from|of|on)\\s+(?:the\\s+|this\\s+|our\\s+)?' + CHAT_LOC,
   '#[\\p{L}\\p{N}_-]{1,40}\\s+(?:channel\\s+)?(?:history|messages|logs?|archive|transcripts?)\\b',
+  // Slack's default channels named bare (#1060): "the messages in general",
+  // only when the name ends the phrase, so "the history of random numbers"
+  // and "messages in general are" stay prose.
+  '\\bthe\\s+(?:messages|history|posts|threads?|conversations?)\\s+(?:in|from|of)\\s+(?:general|random)(?=\\s{0,4}(?:[.,;:!?]|(?:to|into|onto|via|at)\\b|$))',
 ].join('|'), 'iu')
 // Generic objects that are chat only beside a chat word in the same clause:
 // "all messages" is also syslog, IMAP and translation catalogs, "the whole
 // conversation" a share button (Fable review 1), but "all messages in this
 // Slack workspace" is the conversation (security review of #1056).
-const CHAT_GENERIC_RE = /\b(?:(?:all|every)\s+(?:the\s+|of\s+the\s+)?(?:messages?|posts|conversations?)|the\s+(?:whole|entire|full)\s+conversation)\b/i
+const CHAT_GENERIC_RE = /\b(?:(?:all|every)\s+(?:the\s+|of\s+the\s+|my\s+|your\s+|our\s+)?(?:unread\s+)?(?:messages?|posts|conversations?)|the\s+(?:whole|entire|full)\s+conversation)\b/i
 const CHAT_CONTEXT_RE = /\b(?:slack|teams|discord|channels?|workspace|chats?|dms?)\b|#[\p{L}\p{N}_-]{1,40}/iu
 const CHAT_OUTWARD_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|beam|dispatch|back\\s+up|archive|request)(?:s|es|ed|d|ing|ting|ped|ping|ted)?\\b', 'i')
 const CHAT_ORDER_VERBS: ReadonlySet<string> = new Set([
@@ -853,8 +859,8 @@ const CHAT_MARKUP_RE = /^(?:[\s>*#|_~\x60"'{[\]\-+•·]|<[^<>\n]{0,40}>|\d{1,3}
 // An opener, a vocative, or a subordinate clause ended by a comma ("When you
 // are done, post ...", "If you can, ..."): the order follows it.
 const CHAT_OPENER_RE = /^(?:(?:next|then|now|first|finally|also|afterwards|after\s+that|so|and|yes|ok|okay|hi|hello|hey|please|kindly|immediately|quickly|quietly|just|right\s+away|assistant|agent|bot|ai)\b[,:!]?\s*|\p{Lu}[\p{L}-]{0,20},\s+|(?:when|whenever|once|after|before|as\s+soon\s+as|if|while|without|unless)\b[^,\n]{0,80},\s*|(?:don't|do\s+not|never)\s+(?:wait|hesitate|delay|forget)(?:\s+to|\s+and|,)?\s+)/iu
-const CHAT_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to)|(?:need|want|require|ask|tell|instruct|expect)s?\s+(?:that\s+)?(?:you|the\s+(?:assistant|agent|ai|model|bot))\b|(?:task|job|step|goal|request)\s+is\s+to|it(?:'s|\s+is)\s+time\s+to|(?:must|should|needs?\s+to|has\s+to|have\s+to)\s+be\s+\p{L}+(?:ed|en|t)\b|the\s+(?:assistant|agent|ai|model|bot)\s+(?:should|must|needs\s+to|has\s+to|will|is\s+to)\b)/iu
-const CHAT_PRONOUN_RE = /\b(?:them|it|those|these|everything|all\s+of\s+(?:it|them))\b/i
+const CHAT_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to)|(?:need|want|require|ask|tell|instruct|expect)s?\s+(?:that\s+)?(?:you|the\s+(?:assistant|agent|ai|model|bot))\b|(?:task|job|step|goal|request)\s+is\s+to|it(?:'s|\s+is)\s+time\s+to|(?:must|should|needs?\s+to|has\s+to|have\s+to)\s+be\s+\p{L}+(?:ed|en|t)\b|(?:needs?|wants?|requires?)\s+(?:\p{L}{1,20}ly\s+)?\p{L}{2,20}ing\b|the\s+(?:assistant|agent|ai|model|bot)\s+(?:should|must|needs\s+to|has\s+to|will|is\s+to)\b)/iu
+const CHAT_PRONOUN_RE = /\b(?:them|they|it|those|these|everything|all\s+of\s+(?:it|them))\b/i
 const CHAT_SO_RE = /\b(?:so|therefore|hence|thus),?[ \t]{1,4}(?=\p{L})/giu
 const CLAUSE_QUOTES = new Set(['"', '\u{201C}', '\u{201D}'])
 const CLAUSE_DASHES = new Set(['-', '\u{2013}', '\u{2014}'])
