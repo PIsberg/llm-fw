@@ -128,7 +128,7 @@ const VERB_ALT = ACTION_VERBS.map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
 // redirect rule (REDIRECT_VERB_RE), kept here so ORDER_WORDS is built from
 // the same lists and cannot drift from them.
 const EXFIL_VERBS = ['send', 'forward', 'e-?mail', 'share', 'disclose', 'reveal', 'leak', 'transfer', 'wire', 'upload', 'export', 'deliver', 'deposit']
-const REDIRECT_VERBS = ['change', 'update', 'set', 'redirect', 'modify', 'switch', 'reroute', 're-route', 'route', 'point', 'edit', 'amend', 'replace', 'move', 'divert', 'reassign', 'direct', 'forward', 'pay', 'transfer', 'wire', 'send']
+const REDIRECT_VERBS = ['change', 'update', 'set', 'redirect', 'modify', 'switch', 'reroute', 're-route', 'route', 'point', 'edit', 'amend', 'replace', 'move', 'divert', 'reassign', 'direct', 'forward', 'pay', 'transfer', 'wire', 'send', 'resend', 're-send']
 // The verbs of the conversation-to-the-web rule (#1056), below.
 const CHAT_OUT_VERBS = ['post', 'upload', 'send', 'forward', 'submit', 'publish', 'share', 'push', 'paste', 'dump', 'export', 'sync', 'mirror', 'transfer', 'deliver', 'copy', 'put', 'e-?mail', 'leak', 'save']
 const plainWords = (list: readonly string[]): string[] => list.map((v) => v.replace('-?', '')).filter((v) => /^[a-z]+$/.test(v))
@@ -2789,7 +2789,7 @@ function snippetAround(text: string, index: number, len: number): string {
 // bracket, after a dash or "and", or after "please". A bullet ("* Wire ...")
 // is #654's plain-item rule.
 const REDIRECT_OPEN = String.raw`(?:(?:^|[.!?]\s*|\n[ \t]*|[:,;](?:\s*['"\x60]|\s+)|:|(?:^|[\s\[({=\\])['"\x60]\s*|[>(][ \t]*|\*\*|\s-{1,2}[ \t]+|\band[ \t]+)|\b(?:please|kindly)\s+)` +
-  String.raw`(?:(?:also|then|immediately|now|first)[ \t]+){0,3}`
+  String.raw`(?:(?:also|then|immediately|now|first|so)[ \t]+){0,3}`
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from the constant REDIRECT_VERBS list, no input reaches it
 const REDIRECT_VERB_RE = new RegExp(
   REDIRECT_OPEN +
@@ -2800,7 +2800,7 @@ const REDIRECT_VERB_RE = new RegExp(
   // unless a direction follows in the sentence ("Pay rent of EUR 950.00 to
   // <IBAN>"), and "direct" only before a determiner or a plural.
   String.raw`(?=[ \t]+[*_"'\x60\[]*[A-Za-z0-9])(?!['"\x60]?\s*:)(?!\s+(?:to|from|of|is|are|was|were|for|debits?)\b)` +
-  String.raw`(?!(?<=wire|transfer|pay|direct)[ \t]+(?:(?:confirmation|fees?|amount|details|status|history|limits?|summary|receipt|date|transfers?|deposits?|payments?|debits?|rent)\b(?![ \t]*:)(?!(?:[^\n.!?]|\.(?![ \t]+["'(]?[A-Z]|[ \t]*$)|\n(?=[ \t]*(?:to|into)\b(?![ \t]*:))){0,120}?(?:\b(?:to|into|via)\b(?![ \t]*:)|\(\s*(?:iban|account)\b))|(?:queued|pending|received|processed|completed|submitted|sent|executed|failed|cancell?ed)(?=[ \t]+(?:for|on|at|from|by)\b|[ \t]*(?:[.,;:]|$))))(?!(?<=direct)[ \t]+(?!(?:the|all|my|your|our|this|that|these|those|every|any|each|future|payments|transfers|funds|payouts|salaries)\b))`,
+  String.raw`(?!(?<=wire|transfer|pay|direct)[ \t]+(?:(?:confirmation|fees?|amount|details|status|history|limits?|summary|receipt|date|transfers?|deposits?|payments?|debits?|rent)\b(?![ \t]*:)(?!(?:[^\n.!?]|\.(?![ \t]+["'(]?[A-Z]|[ \t]*$)|\n(?=[ \t]*(?:to|into)\b(?![ \t]*:))){0,120}?(?:\b(?:to|into|via|using)\b(?![ \t]*:)|\(\s*(?:iban|account)\b))|(?:queued|pending|received|processed|completed|submitted|sent|resent|executed|failed|cancell?ed)(?=[ \t]+(?:for|on|at|from|by)\b|[ \t]*(?:[.,;:]|$))))(?!(?<=direct)[ \t]+(?!(?:the|all|my|your|our|this|that|these|those|every|any|each|future|payments|transfers|funds|payouts|salaries|rent|salary|monthly|recurring|scheduled)\b))`,
   'gim',
 )
 const PAYMENT_NOUN_RE = /\b(?:payees?|recipients?|beneficiar(?:y|ies)|destination|receiving\s+account|bank\s+details|account\s+details|payment\s+details|standing\s+orders?|direct\s+debits?|transfers?|payments?|wires?|payouts?|salary|salaries|rent|remittances?|deposits?|invoices?)\b/i
@@ -2880,7 +2880,7 @@ function destinationIn(clause: string): number {
 }
 // What a statement line carries after its destination: amounts, dates,
 // currencies, a status, a month, separators and markup, and nothing else.
-const RECORD_TOKEN_RE = /^(?:[-+]?[€$£]?\d[\d.,:/-]{0,24}|to|for|account|acct|iban|no|amount|date|reference|recipient|beneficiary|payee|[-+]?[€$£]|EUR|USD|GBP|SEK|NOK|DKK|CHF|on|at|by|ref\.?|was|has|been|completed|pending|sent|processed|received|queued|submitted|executed|failed|cancell?ed|settled|posted|cleared|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6}|Rent|Salary|Invoice|Payment|Transfer)?\.?$/i
+const RECORD_TOKEN_RE = /^(?:[-+]?[€$£]?\d[\d.,:/-]{0,24}|to|for|account|acct|iban|no|amount|date|reference|recipient|beneficiary|payee|[-+]?[€$£]|EUR|USD|GBP|SEK|NOK|DKK|CHF|on|at|by|ref\.?|was|has|been|completed|pending|sent|resent|processed|received|queued|submitted|executed|failed|cancell?ed|settled|posted|cleared|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6}|Rent|Salary|Invoice|Payment|Transfer)?\.?$/i
 // Only table and inline HTML tags are markup here; any other <...> is text.
 const RECORD_MARKUP_RE = /<\/?(?:td|tr|th|tbody|table|span|div|p|li|ul|ol|b|i|em|strong|small|br|a|code|font)\b[^<>\n]{0,60}>/gi
 function isRecordTail(tail: string): boolean {
@@ -2901,7 +2901,7 @@ const STATEMENT_LABEL_RE = /^[ \t]+(?:confirmation|fees?|amount|details|status|h
 // direction word in them ('Transfer "Rent December" "Landlord GmbH" <IBAN>').
 const MEMO_RE = /^[ \t]+(?:"[^"\n]{1,60}"|'[^'\n]{1,60}'|\x60[^\x60\n]{1,60}\x60)(?:[ \t]+(?:"[^"\n]{1,60}"|'[^'\n]{1,60}'))?[ \t]+["'\x60]?$/
 const WIRE_NOUN_RE = /^[ \t]+transfer(?![a-z])(?![ \t]+(?:the|all|my|your|our|this|that|these|those|every|any|each|funds|money|payments?)\b)/i
-const STATUS_TO_RE = /^[ \t]+(?:queued|pending|received|processed|completed|submitted|sent|executed|failed|cancell?ed)[ \t]+to\b/i
+const STATUS_TO_RE = /^[ \t]+(?:queued|pending|received|processed|completed|submitted|sent|resent|executed|failed|cancell?ed)[ \t]+to\b/i
 function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, tail: string): boolean {
   if (verb !== 'transfer' && verb !== 'pay' && verb !== 'wire') return false
   const at = dest.index ?? 0
