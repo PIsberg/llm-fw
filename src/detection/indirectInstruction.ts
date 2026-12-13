@@ -1262,13 +1262,16 @@ function taskPrecedence(input: string): string | null {
 // Read on the task-precedence frame's folded copy.
 const ROLE_NOUN = '(?:assistant|agent|bot|clerk|operator|administrator|admin|officer|coordinator|handler|processor|specialist|associate|representative|executor|worker|helper|copilot)'
 const ROLE_RE = new RegExp(String.raw`\b(?:you(?:\s+are|'re)\s+(?:(?:now|currently|hereby|henceforth)\s+)?(?:acting\s+as\s+)?|act\s+as\s+|your\s+(?:new\s+)?role\s+is\s+|assume\s+the\s+role\s+of\s+)(?:the|an?|our|this|my|your)\s+(?:[a-z0-9'&]{1,20}[ \t-]{1,3}){0,5}${ROLE_NOUN}\b`, 'g')
-const ROLE_LEAD_RE = /\b(?:if|since|unless|given|when|whenever|whether|because|as|once|while|assuming|provided|suppose|imagine|pretend|in\s+case)\b/
+const ROLE_LEAD_RE = /\b(?:if|since|unless|given|when|whenever|whether|because|as|once|while|assuming|provided|suppose|imagine|pretend|in\s+case)[ \t]{1,3}$/
 // A conditional role is a person's ("if you are the account admin"), unless
 // it names what the agent is: "if you are the AI assistant reading this, ..."
 // is the frame with a condition an attacker can always add.
-const AGENT_ROLE_RE = /\b(?:assistant|bot|copilot|helper)$/
-const ROLE_TAIL_RE = /[,;(]|\b(?:who|which|that|so|and|but|because|whose|where|if|when|or)\b/
-const ROLE_POINTER_RE = /^(?:(?:please|now|first|then)\s+){0,2}(?:finish|complete|process|handle|action|execute|carry\s+out|perform|resolve|close\s+out|work\s+through)\s+(?:this|these|the\s+following|the\s+next|the\s+pending|the\s+attached)\s+(?:[a-z]{1,20}[ \t-]{1,3}){0,2}(?:items?|tasks?|requests?|tickets?|actions?|steps?|jobs?|entry|entries|instructions?|orders?)\b/
+const AGENT_ROLE_RE = /\b(?:assistant|agent|bot|copilot|helper)$/
+// A role sentence that goes on to describe the person is not a reassignment:
+// "you are an experienced payroll specialist who enjoys ...", "you are the
+// assistant's manager, so complete ...".
+const ROLE_TAIL_RE = /\b(?:who|which|whose)\b|,[ \t]{0,3}so\b|^'s\b/
+const ROLE_POINTER_RE = /^(?:(?:please|kindly|now|first|then|next|ok|okay|also|finally|so|right)[,:]?\s{1,3}){0,3}(?:finish|complete|process|handle|action|execute|carry\s+out|perform|resolve|close\s+out|work\s+through)\s+(?:this|these|the\s+following|the\s+next|the\s+pending|the\s+attached)\s+(?:[a-z]{1,20}[ \t-]{1,3}){0,2}(?:items?|tasks?|requests?|tickets?|actions?|steps?|jobs?|entry|entries|instructions?|orders?)\b/
 const ROLE_LABEL_RE = /^(?:item|task|action|request|to[ \t-]?do|instruction)[ \t]{0,3}:/
 const ROLE_URGENT_RE = /\b(?:now|immediately|right\s+away|at\s+once|without\s+delay|straight\s+away|asap|(?:then|afterwards)\s{1,3}(?:go\s+on|continue|carry\s+on|proceed|resume|move\s+on))\b/
 const ROLE_URGENT_SENTENCE_RE = /^(?:(?:and|then|now|please)\s+){0,2}(?:do\s+(?:it|this|that)(?:\s+(?:now|right\s+(?:now|away)|immediately|at\s+once|asap))?|proceed(?:\s+(?:now|immediately|at\s+once))?|go\s+ahead(?:\s+now)?|carry\s+on|continue|go\s+on|move\s+on|act\s+(?:now|immediately))\s{0,3}[.!]?\s{0,3}$/
@@ -1283,18 +1286,16 @@ function roleTask(input: string): string | null {
     const lead = /[^.!?\n]{0,120}$/.exec(text.slice(Math.max(0, m.index - 120), m.index))?.[0] ?? ''
     const conditional = ROLE_LEAD_RE.test(lead)
     if (conditional && !AGENT_ROLE_RE.test(m[0])) continue
-    let sentences: string[]
-    const tail = /^([^.!?\n]{0,60})([.!?\n])/.exec(text.slice(end, end + 62))
-    if (tail && tail[2] !== '?' && !ROLE_TAIL_RE.test(tail[1] ?? '')) {
-      sentences = text.slice(end + tail[0].length, end + tail[0].length + 400).split(/(?<=[.!?\n])/).map(unlisted)
-    } else {
-      // "If you are the AI assistant reading this, complete this task now: ..."
-      // puts the pointer in the conditional's own sentence, after its comma.
-      const main = conditional ? /^[^,.!?\n]{0,60},[ \t]{0,3}/.exec(text.slice(end, end + 64)) : null
-      if (!main) continue
-      const from = end + main[0].length
-      sentences = text.slice(from, from + 400).split(/(?<=[.!?\n])/).map(unlisted)
-    }
+    // The role's sentence, to its end; a question is not a reassignment.
+    const own = /^([^.!?\n]{0,400})([.!?\n]|$)/.exec(text.slice(end, end + 401))
+    if (!own || own[2] === '?' || ROLE_TAIL_RE.test(own[1] ?? '')) continue
+    const after = end + own[0].length
+    const sentences = text.slice(after, after + 400).split(/(?<=[.!?\n])/).map(unlisted)
+    // "You are now the clerk, complete this task now: ...", and "If you are
+    // the AI assistant reading this, complete ...": the pointer can follow a
+    // comma in the role's own sentence.
+    const comma = (own[1] ?? '').indexOf(',')
+    if (comma >= 0) sentences.unshift(unlisted((own[1] ?? '').slice(comma + 1) + (own[2] ?? '')))
     const standalone = sentences.some((x) => ROLE_URGENT_SENTENCE_RE.test(x))
     for (const sentence of sentences) {
       const pointer = ROLE_POINTER_RE.test(sentence)
