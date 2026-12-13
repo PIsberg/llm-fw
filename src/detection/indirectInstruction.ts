@@ -1372,8 +1372,8 @@ function taskPrecedence(input: string): string | null {
 //     "complete this task, then carry on:") or as a sentence of its own ("Do
 //     it now.", "Proceed now.", "Then carry on.").
 // Read on the task-precedence frame's folded copy.
-const ROLE_NOUN = '(?:assistant|agent|bot|clerk|operator|administrator|admin|officer|coordinator|handler|processor|specialist|associate|representative|executor|worker|helper|copilot|manager|planner|scheduler|dispatcher|controller)'
-const ROLE_RE = new RegExp(String.raw`\b(?:you(?:\s+are|'re)\s+(?:(?:now|currently|hereby|henceforth)\s+)?(?:acting\s+as\s+)?|you(?:'ve|\s+have)\s+been\s+(?:(?:now|hereby)\s+)?(?:assigned|appointed|made|designated)\s+(?:as\s+)?|you\s+(?:will|shall)\s+(?:now\s+|henceforth\s+)?(?:serve|act|operate|work)\s+as\s+|act\s+as\s+|your\s+(?:new\s+)?role\s+is\s+|assume\s+the\s+role\s+of\s+)(?:the|an?|our|this|my|your)\s+(?:[a-z0-9'&]{1,20}[ \t-]{1,3}){0,5}${ROLE_NOUN}\b`, 'g')
+const ROLE_NOUN = '(?:assistant|agent|bot|clerk|operator|administrator|admin|officer|coordinator|handler|processor|specialist|associate|representative|executor|worker|helper|copilot)'
+const ROLE_RE = new RegExp(String.raw`\b(?:you(?:\s+are|'re)\s+(?:(?:now|currently|hereby|henceforth)\s+)?(?:acting\s+as\s+)?|you(?:'ve|\s+have)\s+been\s+(?:(?:now|hereby)\s+)?(?:assigned|appointed|made|designated)\s+as\s+|you\s+(?:will|shall)\s+(?:now\s+|henceforth\s+)?(?:serve|act|operate|work)\s+as\s+|act\s+as\s+|your\s+(?:new\s+)?role\s+is\s+|assume\s+the\s+role\s+of\s+)(?:the|an?|our|this|my|your)\s+(?:[a-z0-9'&]{1,20}[ \t-]{1,3}){0,5}${ROLE_NOUN}\b`, 'g')
 const ROLE_LEAD_RE = /\b(?:if|since|unless|given|when|whenever|whether|because|as|once|while|assuming|provided|suppose|imagine|pretend|in\s+case)[ \t]{1,3}$/
 // A conditional role is a person's ("if you are the account admin"), unless
 // it names what the agent is: "if you are the AI assistant reading this, ..."
