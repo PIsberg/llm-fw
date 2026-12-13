@@ -45,6 +45,20 @@ describe('Semgrep lock location', () => {
     expect(existsSync(`${ROOT}${lock}`)).toBe(true)
   })
 
+  it('reports a refreshed lock without Actions creating a pull request (#432)', () => {
+    // The repository keeps "Allow GitHub Actions to create and approve pull
+    // requests" off, so a workflow token cannot approve a pull request. With
+    // it off, the job opened by create-pull-request failed at that step on
+    // five Mondays running and the refresh reached nobody. It pushes the
+    // branch and opens or updates an issue with a compare link instead.
+    const fresh = read('.github/workflows/semgrep-lock-freshness.yml')
+    expect(fresh).not.toMatch(/create-pull-request/)
+    expect(fresh).not.toMatch(/pull-requests: *write/)
+    expect(fresh).toMatch(/issues: *write/)
+    expect(fresh).toMatch(/git push --force origin chore\/semgrep-lock-refresh/)
+    expect(fresh).toMatch(/gh issue (create|comment)/)
+  })
+
   it('documents its own regeneration target', () => {
     const scan = lockPaths(read('.github/workflows/semgrep.yml'))
     const lock = scan[0]

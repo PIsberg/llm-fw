@@ -11,6 +11,7 @@ The [README](../README.md) is the pitch and the quick start; this is the rest.
 | --- | --- |
 | [Client setup](guides/client-setup.md) | Pointing a machine, IDE, agent or SDK at a firewall. Certificate trust per OS and per runtime, per-tool recipes, uninstall. |
 | [Server deployment](guides/deployment-server.md) | Running one firewall for many clients: systemd, Docker, Kubernetes, tokens, hardening, backup, upgrades, troubleshooting. |
+| [Upgrading from 0.8 to 1.0](guides/upgrading-to-1.0.md) | Everything since 0.8.0 that can stop a working setup or refuse traffic that used to pass, defaults that moved, and how to try a new ruleset in observe mode. |
 | [Gateway mode](guides/gateway-mode.md) | The reverse-proxy endpoint: routing, provider key custody, tenants and quotas. |
 | [Configuration reference](guides/configuration.md) | Every config location and key, and what happens when a stage cannot run. |
 | [CLI reference](guides/cli.md) | Every command and flag, `doctor`, and the dashboard. |

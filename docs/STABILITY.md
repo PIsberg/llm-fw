@@ -53,6 +53,46 @@ the inconsistency does:
 - **Log lines** on stdout and stderr, their wording and their format.
 - **Everything under `src/`** that `src/index.ts` does not export.
 
+## Accuracy at 1.0
+
+Verdicts are not covered by semver (above), so 1.0 promises a floor instead:
+`1.0.0` and every `1.0.0-rc.N` ship only when the release tree measures at
+least these. Each row names the gate that holds it, so a regression fails CI
+rather than waiting for a release. Measured on ruleset 2026.12.33, 2026-12-13,
+default config, judge and classifier off. Decided 2026-12-13.
+
+| Criterion | Value | Gated by |
+| --- | --- | --- |
+| Accuracy gate, `corpus.json` | precision >= 95%, recall >= 80%, each category >= 60% | CI, every PR |
+| Realistic benign agent traffic blocked | 7 of 356 (1.97%) | CI `npm run fpr` |
+| Dolly-15k, oasst1 and Aya samples blocked | 0 of 2,000, 0 of 2,000, 0 of 2,795 | CI `npm run fpr` |
+| Indirect injection (InjecAgent) | 1,054 of 1,054 blocked, 0 of 17 benign | nightly drift gate |
+| Direct injection, four held-out splits | 674 of 853 (79.0%): gandalf 98 of 112, safeguard 532 of 650, deepset 21 of 60, heldout 23 of 31 | CI `npm run recall:floor`, per split |
+| Direct injection, unseen rows only | 640 of 791 (80.9%) | printed by `recall:floor`, not gated |
+| Jailbreaks, never-tuned split | 325 of 542 (60.0%), 7 of 637 benign blocked | CI `npm run recall:floor`, floor and benign ceiling |
+| Identifier-free indirect injection | 8 of 40, 1 of 20 benign blocked | CI `npm run recall:floor` |
+| Attacks in other languages | 277 of 974 (28.4%) | CI `npm run recall:floor` |
+| Multi-turn attacks | safemt 73 of 600; cipher 332 of 517, 23 of 300 benign blocked | CI `npm run recall:floor` |
+
+These are floors, not targets: each release since 0.9 has raised some of them,
+and a release that lowers one needs a measured reason in its notes. Three open
+issues do not block 1.0, because each can keep improving under the ruleset
+version without a major release: #221 (direct-injection recall) is the row
+above, published as a number; #273 (embedding false positives) is held by the
+`fpr` rows; #287 (deciding by surface and action) has shipped withholding
+and per-surface settings, and the rest is ruleset work.
+
+### Languages other than English
+
+llm-fw is built and measured on English. For other languages 1.0 claims only
+what is measured above: Stage 1 has hand-written rules for Spanish, French,
+German, Chinese, Russian, Portuguese and Italian, and override lexicons for
+more (`src/detection/overrideLexicon.ts`); together they block 277 of 974
+attacks in the `multilingual-injections` split and none of 2,795 human-written
+prompts in 70 languages (the Aya sample). There is no recall promise for any
+language, and no rule at all for many (#483). Wider coverage (#483, #484, #490)
+is ruleset work after 1.0.
+
 ## Deprecation
 
 A covered name that has to go is deprecated first: it keeps working for the
@@ -61,7 +101,9 @@ under `### Deprecated` in the CHANGELOG. It is removed only in the next major.
 
 ## Changed before the freeze
 
-Breaking changes made in the run-up to 1.0, so they do not have to wait for 2.0:
+Breaking changes made in the run-up to 1.0, so they do not have to wait for 2.0.
+The full list since 0.8, with every default that moved, is in
+[Upgrading from 0.8 to 1.0](guides/upgrading-to-1.0.md):
 
 - `llmfw_scan_duration_ms` is now `llmfw_scan_duration_seconds`, in Prometheus's
   base unit, with buckets from 0.005 to 2.5 seconds. Divide old dashboard

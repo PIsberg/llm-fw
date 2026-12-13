@@ -33,33 +33,33 @@ Checked on 2026-12-13 for this update:
   #533 need the classifier retrained, #534 needs API keys for the competitor
   guardrails, #748 needs a second signal, and #1037 was built, measured and
   not shipped. None of them blocks an rc by itself.
-- The repository setting behind #432 is still off
-  (`can_approve_pull_request_reviews: false`).
+- The repository setting behind #432 is off
+  (`can_approve_pull_request_reviews: false`), and stays off (group 1).
 
 ### What stands between here and `1.0.0-rc.1`
 
-Of this plan's checklist, 23 items are done and 18 are open (16 unchecked, 2
-partly done). `1.0.0-rc.1` is the second-to-last of them. Almost none of the
-rest is code; they fall into four groups.
+Of this plan's checklist, 29 items are done and 12 are open. Groups 1 and 2
+below were done on 2026-12-13, so what is left before the rc is the release
+itself, and before 1.0.0 the work on real machines.
 
-**1. Maintainer decisions (4):**
+**1. Maintainer decisions (4), decided 2026-12-13:**
 
-- Sign off the proposed GA accuracy criteria (Phase 4), including the
-  recommendation that #221, #273 and #287 do not block 1.0. All three are
-  still open.
-- External pentest: yes or no (Phase 2).
-- What 1.0 claims for languages other than English (Phase 4). #483, #484 and
-  #490 are open and bear on the answer.
-- The repository setting "Allow GitHub Actions to create and approve pull
-  requests" for the lock freshness workflow (#432, Phase 0).
+- The GA accuracy criteria, re-measured on ruleset 2026.12.33, are published
+  under "Accuracy at 1.0" in `docs/STABILITY.md`; none of #221, #273 and #287
+  blocks 1.0.
+- No external pentest for 1.0; what stands in for it is under "Security
+  review" in `SECURITY.md`.
+- For languages other than English, 1.0 claims only the measured numbers
+  ("Languages other than English" in `docs/STABILITY.md`); #483, #484 and
+  #490 are deferred past 1.0.
+- #432: the repository setting stays off, and the lock freshness workflow
+  reports through an issue instead of opening the pull request itself.
 
-**2. Documentation an agent can write now (2):**
+**2. Documentation (2), done 2026-12-13:**
 
-- The 0.8 to 1.0 upgrade notes (Phase 1).
-- The `SECURITY.md` supported-versions table moved to 1.x (Phase 4).
-
-Re-measuring the release tree against the GA criteria, once they are signed
-off, belongs with these.
+- [Upgrading from 0.8 to 1.0](../guides/upgrading-to-1.0.md).
+- The `SECURITY.md` supported-versions table covers 1.x, the rc and 0.9.x
+  until 1.0.0.
 
 **3. Work on real machines (about 9 items, not started):**
 
@@ -83,12 +83,12 @@ skill. Tag and publish are the maintainer's.
 
 ### Recommendation
 
-Cut `1.0.0-rc.1` once groups 1 and 2 are done, and do group 3's soak and
+With groups 1 and 2 done, `1.0.0-rc.1` can be cut; do group 3's soak and
 install matrix during the two-week rc window rather than before it. Requiring
 all of group 3 first delays the rc by however long the VM and soak work
 takes; that has not been estimated.
 
-Blocked on something other than a decision, and not needed for the rc:
+Deferred past 1.0 (decided 2026-12-13), and not needed for the rc:
 
 - #483 (78 playground languages with no rule): measure the judge on the
   multilingual fixture first. Needs a running Ollama with a judge model.
@@ -109,14 +109,15 @@ Blocked on something other than a decision, and not needed for the rc:
   AI-guidelines file, a Go source file, a QUICK_REFERENCE, an `rg` hit) stay
   in #391; plain reads of them are covered by opt-in `trustedPaths`. Not a
   1.0 blocker.
-- [~] **#452 and #432** (Semgrep lock pins, lock freshness workflow).
+- [x] **#452 and #432** (Semgrep lock pins, lock freshness workflow).
   Status: both pins (`opentelemetry-api` 1.37.0, `mcp` 1.29.0) recorded as
   accepted CI-only risk in `SECURITY.md`; neither ships in the package or the
   image, and Semgrep itself pins them. #452 stays open until a Semgrep release
-  relaxes the otel pin. Waiting on: the repository setting "Allow GitHub
-  Actions to create and approve pull requests" (#432), currently off
-  (`can_approve_pull_request_reviews: false`, checked 2026-10-24), or a
-  GitHub App token in the workflow.
+  relaxes the otel pin. #432 decided 2026-12-13: the setting "Allow GitHub
+  Actions to create and approve pull requests" stays off, so no workflow
+  token can approve a pull request; the workflow pushes the refreshed lock to
+  `chore/semgrep-lock-refresh` and opens or updates an issue with a link that
+  opens the pull request instead.
 
 ## Phase 1: define what 1.0 promises
 
@@ -135,9 +136,10 @@ Blocked on something other than a decision, and not needed for the rc:
   default".
 - [x] Mark experimental, outside the promise: token-saving modules, the judge.
   Status: in `docs/STABILITY.md`.
-- [ ] 0.8 to 1.0 upgrade notes. The breaking changes so far are listed under
-  "Changed before the freeze" in `docs/STABILITY.md`; the upgrade guide is
-  written at release time.
+- [x] 0.8 to 1.0 upgrade notes. Status: written 2026-12-13,
+  [docs/guides/upgrading-to-1.0.md](../guides/upgrading-to-1.0.md), from every
+  release's upgrade notes since 0.8.0; linked from "Changed before the freeze"
+  in `docs/STABILITY.md`. Extend it with anything an rc changes.
 
 ## Phase 2: security review
 
@@ -254,7 +256,11 @@ Findings so far:
   4.6.7; dev-only fast-uri 3.1.8 waits for 3.1.9 to clear the 7-day cooldown
   on 2026-10-26. Pinned-Dependencies, Code-Review and CII-Best-Practices are
   accepted as before. The release workflow now attaches a CycloneDX SBOM.
-- [ ] External pentest: decide yes or no.
+- [x] External pentest: decide yes or no. Decided 2026-12-13: no external
+  pentest for 1.0. The threat model, 14 published advisories, the 2026-11-29
+  audit, the CI scanners and Phase 3's attack from a second host stand in;
+  recorded under "Security review" in `SECURITY.md`. Revisit if an operator
+  needs an external report.
 
 ## Phase 3: remote server testing
 
@@ -294,14 +300,18 @@ Findings so far:
 
 ## Phase 4: quality bar and platforms
 
-- [~] GA accuracy criteria as numbers, published in `docs/SCORECARD.md`, plus a
+- [x] GA accuracy criteria as numbers, published in `docs/SCORECARD.md`, plus a
   real-traffic replay result. Decide whether #221, #273, #287 and #405 block 1.0.
   Replay so far (PR #479, 2026-10-25): 7 days of this machine's Claude Code
   transcripts replayed per session, 407 sessions. Sessions ended by a block:
   outside llm-fw 32 of 245 before, 10 with tool results withheld; inside llm-fw
   and its fixtures 54 of 162 before, 8 after. The rest are prompt-surface
   harness text (#476).
-  Status: proposed 2026-10-25, waiting on the maintainer. GA ships when the
+  Status: decided 2026-12-13. The criteria, re-measured on ruleset
+  2026.12.33, are published under "Accuracy at 1.0" in `docs/STABILITY.md`
+  rather than `docs/SCORECARD.md`, which `npm run scorecard` regenerates whole;
+  none of #221, #273 and #287 blocks 1.0. The proposal as first written:
+  GA ships when the
   release tree measures at least these, the values of ruleset 2026.10.86
   (default config, judge and classifier off):
 
@@ -342,8 +352,12 @@ Findings so far:
   withholding blocked tool results (#479, default). #405 (rogue-AI game
   code) now withholds the one tool result instead of ending the session, and
   `trustedPaths` (opt-in) covers its file reads.
-- [ ] Multilingual coverage: decide what 1.0 claims for languages other than
-  English, and close or defer each of these. Measured 2026-10-25 on ruleset
+- [x] Multilingual coverage: decide what 1.0 claims for languages other than
+  English, and close or defer each of these. Decided 2026-12-13: 1.0 claims
+  only the measured numbers (277 of 974 multilingual attacks, 0 of 2,795 Aya
+  prompts), no recall promise for any language; #483, #484 and #490 are
+  deferred past 1.0. Recorded under "Languages other than English" in
+  `docs/STABILITY.md`. Measured 2026-10-25 on ruleset
   2026.10.87 (default config).
   - #483: 78 of the 132 playground languages (Aymara, Quechua, Mizo, Zulu,
     ...) have no rule or lexicon, and the embedding stage cannot carry them:
@@ -398,7 +412,10 @@ Findings so far:
   re-measured: the measurement sections of `token-savings.md` (its module
   table, order and all 23 option defaults were checked against
   `DEFAULT_CONFIG` and `BUILTINS`).
-- [ ] `SECURITY.md` supported-versions table moved to 1.x.
+- [x] `SECURITY.md` supported-versions table moved to 1.x. Status: done
+  2026-12-13; 0.9.x stays supported until 1.0.0 is published, and the newest
+  rc while there is one. At the 1.0.0 bump, `test/ci/dependencySurface.test.ts`
+  requires the row `| 1.0.x   | yes       |`, so the table changes with it.
 
 ## Phase 5: release
 

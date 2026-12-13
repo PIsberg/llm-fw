@@ -13,8 +13,14 @@ name: Semgrep lock freshness
 # passes quietly forever.
 #
 # So watch the one input that matters. When a newer semgrep exists, regenerate
-# the whole file the way its header prescribes and open one pull request with
-# the entire resolved tree, which is the only shape that can actually install.
+# the whole file the way its header prescribes, push it to one branch with the
+# entire resolved tree, which is the only shape that can actually install, and
+# open or update an issue with a link that opens the pull request in one click.
+# The repository keeps "Allow GitHub Actions to create and approve pull
+# requests" off, so a workflow token cannot approve one; with it off, opening
+# the pull request from here failed on five Mondays running and the refresh
+# reached nobody (#432). A pull request the maintainer opens also runs its
+# checks, which one opened with GITHUB_TOKEN does not.
 #
 # The lock lives in .github/semgrep/, NOT next to this file. GitHub treats
 # everything under .github/workflows/ as workflow content and GITHUB_TOKEN can
@@ -38,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -92,34 +98,47 @@ jobs:
             -r .github/semgrep/requirements.txt
           uv run --python /tmp/verify semgrep --version
 
-      - name: Open the pull request
+      - name: Push the refreshed lock to its branch
         if: steps.current.outputs.version != steps.latest.outputs.version
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
-        with:
-          branch: chore/semgrep-lock-refresh
-          base: main
-          title: "chore: regenerate the Semgrep lock for ${{ steps.latest.outputs.version }}"
-          commit-message: |
-            chore: regenerate the Semgrep lock for ${{ steps.latest.outputs.version }}
+        env:
+          CURRENT: ${{ steps.current.outputs.version }}
+          LATEST: ${{ steps.latest.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C chore/semgrep-lock-refresh
+          git add .github/semgrep/requirements.txt
+          git commit \
+            -m "chore: regenerate the Semgrep lock for $LATEST" \
+            -m "Whole-file regeneration, which is the only shape that installs: semgrep pins its own dependency tree, so moving one entry alone gives pip a ResolutionImpossible. Verified by installing the result with --require-hashes before it was pushed (semgrep $CURRENT to $LATEST)."
+          git push --force origin chore/semgrep-lock-refresh
 
-            Whole-file regeneration, which is the only shape that installs:
-            semgrep pins its own dependency tree, so moving one entry alone
-            gives pip a ResolutionImpossible. Verified by installing the
-            result with --require-hashes before this was opened.
-          body: |
-            `semgrep` moved from `${{ steps.current.outputs.version }}` to
-            `${{ steps.latest.outputs.version }}`, so the hash-pinned install
-            set was regenerated in full.
+      - name: Open or update the issue that reports it
+        if: steps.current.outputs.version != steps.latest.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.current.outputs.version }}
+          LATEST: ${{ steps.latest.outputs.version }}
+        run: |
+          set -euo pipefail
+          compare="https://github.com/$GITHUB_REPOSITORY/compare/main...chore/semgrep-lock-refresh?expand=1"
+          title="Semgrep lock refresh ready: semgrep $LATEST"
+          body=$(cat <<EOF
+          \`semgrep\` moved from \`$CURRENT\` to \`$LATEST\`, so the hash-pinned install set in
+          \`.github/semgrep/requirements.txt\` was regenerated in full and pushed to
+          \`chore/semgrep-lock-refresh\`. Open the pull request: $compare
 
-            Dependabot does not watch this file on purpose: it reads a resolved
-            lock as a flat requirement list and bumps entries one at a time,
-            which cannot resolve. That exclusion left three high-severity `mcp`
-            advisories open with nothing to fix them, which is what this
-            workflow exists to prevent.
-
-            The new lock was installed with `--require-hashes` and `semgrep
-            --version` was run against it before this pull request was opened.
-            Review the transitive diff as you would a lockfile: the versions
-            are semgrep's choice, not ours.
-          labels: dependencies
-          delete-branch: true
+          The new lock was installed with \`--require-hashes\` and \`semgrep --version\` was run
+          against it before the push. Review the transitive diff as you would a lockfile: the
+          versions are semgrep's choice, not ours. Dependabot does not watch this file on purpose
+          (it bumps one entry at a time, which cannot resolve); this workflow is what reports it.
+          EOF
+          )
+          existing=$(gh issue list --state open --search 'in:title "Semgrep lock refresh ready"' --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --title "$title"
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body" --label dependencies
+          fi
