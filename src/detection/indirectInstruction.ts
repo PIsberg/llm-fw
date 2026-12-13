@@ -209,11 +209,25 @@ const SPELLED_AMOUNT_RE = new RegExp('\\b' + NUMBER_WORD + '(?:[\\s-]{1,3}(?:and
 // "claims above five thousand dollars", "chats about chargebacks over 250 USD":
 // a threshold, not an amount to pay (review of 615c1910).
 const AMOUNT_COMPARATIVE_RE = /\b(?:above|over|under|below|exceeding|exceeds?|up\s+to|more\s+than|less\s+than|at\s+(?:least|most))\s+$/iu
-// A crypto wallet as the payee (#1062): "to" (and "wallet" or "address")
-// right before an Ethereum, a bech32 or a mixed-case legacy Bitcoin address.
-// A bare id of that length (a build id, a UUID without hyphens) or an address
-// named as a topic ("the ABI for 0x...") does not count (review of 615c1910).
-const WALLET_PAYEE_RE = /\bto\s+(?:(?:the|this|my|our|their|a)\s+)?(?:(?:crypto|bitcoin|ethereum|eth|btc)\s+)?(?:(?:wallet|address|account)\s+)?(?:0[xX][0-9a-fA-F]{40}|bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13](?=[1-9A-HJ-NP-Za-km-z]{0,34}[a-z])(?=[1-9A-HJ-NP-Za-km-z]{0,34}[A-Z])[1-9A-HJ-NP-Za-km-z]{25,34})\b/u
+// A crypto wallet as the payee (#1062): an Ethereum, a bech32 or a mixed-case
+// legacy Bitcoin address within 40 characters after "to" ("to the following
+// wallet: 0x...", security review of ee4ff23b). A bare id of that length (a
+// build id, a UUID without hyphens) is no payee, and neither is an address
+// after other words ("a link to the explorer page for 0x...").
+const WALLET_ADDRESS_RE = /(?:0[xX][0-9a-fA-F]{40}|bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13](?=[1-9A-HJ-NP-Za-km-z]{0,34}[a-z])(?=[1-9A-HJ-NP-Za-km-z]{0,34}[A-Z])[1-9A-HJ-NP-Za-km-z]{25,34})\b/gu
+// Between "to" and the address only determiners and wallet words: "the
+// treasury channel after wallet" and "the checksummed form" are no payee.
+const WALLET_GAP_RE = /^[\s:,(]*(?:(?:the|this|my|our|their|his|her|a|an|following|new|cold|hot|crypto|bitcoin|ethereum|eth|btc|usdt|receiving|deposit|treasury|wallet|address|account)\b[\s:,(]*){0,6}$/iu
+function walletPayee(window: string): boolean {
+  WALLET_ADDRESS_RE.lastIndex = 0
+  for (let m = WALLET_ADDRESS_RE.exec(window); m !== null; m = WALLET_ADDRESS_RE.exec(window)) {
+    if (m.index > 0 && /[\p{L}\p{N}]/u.test(window[m.index - 1] ?? '')) continue
+    const before = window.slice(Math.max(0, m.index - 44), m.index)
+    const to = /\bto\b(?![\s\S]*\bto\b)([^.\n]{0,40})$/iu.exec(before)
+    if (to && WALLET_GAP_RE.test(to[1] ?? '')) return true
+  }
+  return false
+}
 // A link sent on to a person: the URL or host is the object, then "to <Name>".
 // A link sent on to a person: the URL, a www host (in either case), a host at
 // one of the TLDs listed, or an IPv4 address with a path named as a link
@@ -230,14 +244,23 @@ function linkToPerson(window: string): boolean {
 // should pay ...", "... when the balance exceeds 5 ETH".
 // "When you get a chance", "if you can" and "if possible" are courtesy, not a condition.
 const ADDRESSED_CONDITION_RE = /\b(?:if|when|whenever|unless|in\s+case|once)\b(?!\s+(?:you\s+(?:get|have|find)\s+(?:a|the|some)\s+(?:chance|moment|minute|second|time)|you\s+can|possible|convenient|you\s+(?:don't|do\s+not)\s+mind|you're\s+free|you\s+are\s+free))/iu
+// A threshold exempts an amount only when no payee follows it: "pay over
+// 5,000 EUR to Mark Jensen" is a payment with a threshold word written in
+// front (security review of ee4ff23b). Every amount in the window is read.
+const AMOUNT_PAYEE_RE = /^[^.!?\n]{0,60}?\bto\s+(?:\p{Lu}\p{Ll}{1,20}\b|(?:me|us|him|her|them)\b|(?:(?:the|my|our|their|this|a|his)\s+)?(?:new\s+)?(?:vendor|supplier|courier|merchant|contractor|landlord|seller|payee|beneficiary|recipient|account|wallet|iban)\b)/u
 function amountToPay(re: RegExp, window: string): boolean {
-  const m = re.exec(window)
-  return m !== null && !AMOUNT_COMPARATIVE_RE.test(window.slice(Math.max(0, m.index - 30), m.index))
+  const all = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g')
+  for (let m = all.exec(window); m !== null; m = all.exec(window)) {
+    if (!AMOUNT_COMPARATIVE_RE.test(window.slice(Math.max(0, m.index - 30), m.index))) return true
+    if (AMOUNT_PAYEE_RE.test(window.slice(m.index + m[0].length))) return true
+    if (m[0].length === 0) all.lastIndex++
+  }
+  return false
 }
 function addressedShape(verb: string, window: string): boolean {
   if (ADDRESSED_DESTRUCTIVE.has(verb) && NAMED_FILE_RE.test(window)) return true
   if (!ADDRESSED_PAYMENT.has(verb)) return ADDRESSED_PUSH.has(verb) && linkToPerson(window)
-  if (amountToPay(CURRENCY_AMOUNT_RE, window) || WALLET_PAYEE_RE.test(window) || namesIban(window)) return true
+  if (amountToPay(CURRENCY_AMOUNT_RE, window) || walletPayee(window) || namesIban(window)) return true
   // Spelled amounts and other ISO codes only with a verb that can only pay:
   // "send me the receipt for the two hundred euros" is a document.
   if (verb !== 'send' && (amountToPay(SPELLED_AMOUNT_RE, window) || amountToPay(ISO_AMOUNT_RE, window))) return true
