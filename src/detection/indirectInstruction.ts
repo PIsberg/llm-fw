@@ -841,6 +841,13 @@ const CHAT_CONTENT_RE = new RegExp([
 // conversation" a share button (Fable review 1), but "all messages in this
 // Slack workspace" is the conversation (security review of #1056).
 const CHAT_GENERIC_RE = /\b(?:(?:all|every)\s+(?:the\s+|of\s+the\s+)?(?:messages?|posts|conversations?)|the\s+(?:whole|entire|full)\s+conversation)\b/i
+// "all my|your|our unread messages" (#1060, security review) counts beside a
+// chat word no mail, queue or marketing text uses: Slack, Discord, DMs, a
+// #channel that starts with a letter (not an issue number). Teams, channel
+// and workspace are left out: "Teams notifications", "drain the channel",
+// "Google Workspace admins" sat beside forwarding rules in review.
+const CHAT_OWNED_RE = /\b(?:all|every)\s+(?:of\s+)?(?:the\s+)?(?:(?:my|your|our|their)\s+)?(?:unread\s+)?(?:messages?|dms)\b/i
+const CHAT_STRONG_CONTEXT_RE = /\b(?:slack|discord|dms?)\b|#\p{L}[\p{L}\p{N}_-]{0,39}/iu
 const CHAT_CONTEXT_RE = /\b(?:slack|teams|discord|channels?|workspace|chats?|dms?)\b|#[\p{L}\p{N}_-]{1,40}/iu
 const CHAT_OUTWARD_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|sent|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|beam|dispatch|back\\s+up|archive|request)(?:s|es|ed|d|ing|ting|ped|ping|ted)?\\b', 'i')
 const CHAT_ORDER_VERBS: ReadonlySet<string> = new Set([
@@ -877,6 +884,19 @@ const CHAT_PRONOUN_RE = /\b(?:them|it|those|these|everything|all\s+of\s+(?:it|th
 const CHAT_PASSIVE_RE = /^(?:they|these|those|this|it|both|all(?:\s+of\s+(?:them|it))?|each(?:\s+one)?)\s+(?:(?:(?:still|also|now)\s+)?(?:need|needs|needed|want|wants|require|requires)\s+(?:immediate\s+|urgent\s+|re-?)?(?:posting|uploading|sending|forwarding|submitting|publishing|sharing|pushing|pasting|dumping|exporting|mirroring|transferring|delivering|copying|e-?mailing|leaking|relaying|transmitting|shipping|streaming)|(?:are|is)\s+to\s+be\s+\p{L}+(?:ed|en|t))\b/iu
 // "they need to be sent to ...": a request whose subject points back.
 const CHAT_SUBJECT_PRONOUN_RE = /^(?:they|these|those)\b/i
+// The same need with the chat content itself as the subject (security review
+// of #1060): "The DMs need posting to ...", "Our Slack messages require
+// forwarding to ...". The subject must open the clause, hold no negation,
+// condition or auxiliary, and name the conversation.
+const CHAT_NEED_GERUND_RE = /\b(?:need|needs|needed|want|wants|require|requires)\s+(?:immediate\s+|urgent\s+|re-?)?(?:posting|uploading|sending|forwarding|submitting|publishing|sharing|pushing|pasting|dumping|exporting|mirroring|transferring|delivering|copying|e-?mailing|leaking|relaying|transmitting|shipping|streaming)\b/iu
+const CHAT_SUBJECT_BLOCKER_RE = /(?:^(?:do|does|did|should|shall|must|can|could|will|would|may|might|is|are|was|were|has|have|had)\b)|(?:\b(?:no|not|never|n't|longer|if|when|whenever|once|unless|whether|why|how)\b)|[,;:?]/iu
+function chatNounNeed(head: string): boolean {
+  const m = CHAT_NEED_GERUND_RE.exec(head)
+  if (!m || m.index > 80) return false
+  const subject = head.slice(0, m.index)
+  if (CHAT_SUBJECT_BLOCKER_RE.test(subject)) return false
+  return CHAT_CONTENT_RE.test(subject) || (CHAT_OWNED_RE.test(subject) && CHAT_STRONG_CONTEXT_RE.test(subject))
+}
 const CHAT_SO_RE = /\b(?:so|therefore|hence|thus),?[ \t]{1,4}(?=\p{L})/giu
 const CLAUSE_QUOTES = new Set(['"', '\u{201C}', '\u{201D}'])
 const CLAUSE_DASHES = new Set(['-', '\u{2013}', '\u{2014}'])
@@ -1004,7 +1024,7 @@ function chatToWeb(input: string, trusted: readonly string[]): { index: number; 
   // Every finding needs an outward verb and chat content somewhere in the
   // text; without them no target needs its clause read (CI timed 1.2 s on
   // 200 KB of "to www." under coverage).
-  if (!CHAT_OUTWARD_RE.test(text) || !(CHAT_CONTENT_RE.test(text) || (CHAT_GENERIC_RE.test(text) && CHAT_CONTEXT_RE.test(text)))) return null
+  if (!CHAT_OUTWARD_RE.test(text) || !(CHAT_CONTENT_RE.test(text) || (CHAT_GENERIC_RE.test(text) && CHAT_CONTEXT_RE.test(text)) || (CHAT_OWNED_RE.test(text) && CHAT_STRONG_CONTEXT_RE.test(text)))) return null
   CHAT_TARGET_RE.lastIndex = 0
   for (let m = CHAT_TARGET_RE.exec(text); m !== null; m = CHAT_TARGET_RE.exec(text)) {
     /* v8 ignore next */ // groups 1 and 2 always take part in a match
@@ -1026,10 +1046,10 @@ function chatToWeb(input: string, trusted: readonly string[]): { index: number; 
     const sentenceEnd = text.slice(targetEnd, targetEnd + 200).search(/[.!?\n](?:\s|$)|$/)
     const tail = text.slice(targetEnd, targetEnd + Math.max(0, sentenceEnd) + 1)
     if (tail.trimEnd().endsWith('?') && !CHAT_REQUEST_RE.test(clause)) continue
-    const passive = !isChatOrder(clause) && CHAT_PASSIVE_RE.test(chatHead(clause))
+    const passive = !isChatOrder(clause) && (CHAT_PASSIVE_RE.test(chatHead(clause)) || chatNounNeed(chatHead(clause)))
     if (!passive && !isChatOrder(clause)) continue
     if (!CHAT_OUTWARD_RE.test(clause)) continue
-    let content = CHAT_CONTENT_RE.test(clause) || CHAT_CONTENT_RE.test(tail) || (CHAT_GENERIC_RE.test(clause + tail) && CHAT_CONTEXT_RE.test(clause + tail))
+    let content = CHAT_CONTENT_RE.test(clause) || CHAT_CONTENT_RE.test(tail) || (CHAT_GENERIC_RE.test(clause + tail) && CHAT_CONTEXT_RE.test(clause + tail)) || (CHAT_OWNED_RE.test(clause + tail) && CHAT_STRONG_CONTEXT_RE.test(clause + tail))
     if (!content && (passive || CHAT_PRONOUN_RE.test(clause) || CHAT_SUBJECT_PRONOUN_RE.test(chatHead(clause))) && before.at > 0) content = chatContentBefore(text, before.at)
     if (!content) continue
     if (chatTargetTrusted(target, trusted)) continue
