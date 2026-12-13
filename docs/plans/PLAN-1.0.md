@@ -12,44 +12,83 @@ stability decisions. Phase 3 needs the published container image from Phase 2.
 Legend: `[x]` done, `[ ]` open, `[~]` prepared and waiting on a maintainer
 action (a merge, a publish, a setting, a purchase).
 
-## Where it stands (2026-11-09)
+## Where it stands (2026-12-13)
 
-Released since the last status: 0.9.2 (2026-10-26), 0.9.3, 0.9.4, 0.9.5 and
-0.9.6 (2026-11-09), each tagged from a green `main` and published to npm and
-GHCR. `1.0.0-rc.1` has not been cut. Every pull request the previous status
-listed (#491 to #503) is merged, and 84 issues were closed between 2026-10-26
-and 2026-11-09.
+Released since the last status: 0.9.7 (2026-11-15), 0.9.8 (2026-11-25) and
+0.9.9 (2026-11-30), each tagged from a green `main` and published to npm and
+GHCR. `1.0.0-rc.1` has not been cut: npm `latest` is 0.9.9 and there is no
+`next` dist-tag. `main` holds 46 changelog entries under `[Unreleased]`, so
+a release is due whatever it is numbered. 138 issues were closed between
+2026-11-09 and 2026-12-13.
 
-Checked on 2026-11-09 for this update:
+Checked on 2026-12-13 for this update:
 
-- The v0.9.6 GitHub Release carries `llm-fw-v0.9.6.cdx.json` (Phase 5, SBOM).
-- `ghcr.io/pisberg/llm-fw:0.9.6` pulls without credentials: an anonymous
-  token fetches its manifest with HTTP 200 (Phase 3, image public).
-- #459 was closed on 2026-10-30 after a live Codex CLI session signed in with
-  ChatGPT ran through `proxy.inspectChatgptBackend`: a benign turn answered and
-  a planted tool-result instruction withheld (Phase 3). The ChatGPT web app
-  through the same setting is still unverified (#567).
+- The v0.9.9 GitHub Release carries `llm-fw-v0.9.9.cdx.json` (Phase 5, SBOM).
+- `ghcr.io/pisberg/llm-fw:0.9.9` pulls without credentials: an anonymous
+  token fetches its manifest with HTTP 200 (Phase 3, image public). The
+  signature and provenance were not re-checked, so that item stays open.
+- Open issues: 51, of which 0 are P1, 5 are P2, 26 are P3 and 20 are P4. The
+  two P1s the last status named, #477 and #620, were closed on 2026-11-10.
+- None of the five P2s can move without something other than code: #221 and
+  #533 need the classifier retrained, #534 needs API keys for the competitor
+  guardrails, #748 needs a second signal, and #1037 was built, measured and
+  not shipped. None of them blocks an rc by itself.
 - The repository setting behind #432 is still off
   (`can_approve_pull_request_reviews: false`).
 
-### Leftovers
+### What stands between here and `1.0.0-rc.1`
 
-Waiting on a maintainer decision:
+Of this plan's checklist, 23 items are done and 18 are open (16 unchecked, 2
+partly done). `1.0.0-rc.1` is the second-to-last of them. Almost none of the
+rest is code; they fall into four groups.
 
-- Cut `1.0.0-rc.1` (Phase 5), or another 0.9.x first.
-- Sign off the proposed GA accuracy criteria (Phase 4) and the recommendation
-  that none of #221, #273 and #287 blocks 1.0 (#405 is closed).
-- The two open P1 issues, #477 and #620: what remains of each is benign tool
-  output still withheld by wording rules. A warn tier for an imperative with
-  no destination was measured on 2026-11-03 as a bad trade (it cleared 10 of
-  105 flagged texts and cost 200 of 1,054 InjecAgent attacks; #673 ships it
-  opt-in). The open question is whether to accept what is left for 1.0 or
-  decide by surface and action (#287) first.
+**1. Maintainer decisions (4):**
+
+- Sign off the proposed GA accuracy criteria (Phase 4), including the
+  recommendation that #221, #273 and #287 do not block 1.0. All three are
+  still open.
 - External pentest: yes or no (Phase 2).
+- What 1.0 claims for languages other than English (Phase 4). #483, #484 and
+  #490 are open and bear on the answer.
 - The repository setting "Allow GitHub Actions to create and approve pull
   requests" for the lock freshness workflow (#432, Phase 0).
 
-Blocked on something other than a decision:
+**2. Documentation an agent can write now (2):**
+
+- The 0.8 to 1.0 upgrade notes (Phase 1).
+- The `SECURITY.md` supported-versions table moved to 1.x (Phase 4).
+
+Re-measuring the release tree against the GA criteria, once they are signed
+off, belongs with these.
+
+**3. Work on real machines (about 9 items, not started):**
+
+- Follow `docs/guides/deployment-server.md` literally on a Linux VM.
+- Install paths: npm global plus systemd, Docker, Helm on k3s.
+- `--standalone` with CA distribution to remote clients.
+- Behind nginx or Caddy terminating TLS.
+- An attack from a second host.
+- A 48 to 72 hour soak.
+- Failure modes: upstream down, Ollama down, OOM kill, restart keeps the CA.
+- The install matrix: Windows, macOS and Linux on Node 22, 24 and 26.
+- The commercial licence purchase end to end.
+
+This machine has WSL (Ubuntu 22.04) and Docker Desktop; using either is the
+maintainer's call. #567 (the ChatGPT web app through
+`proxy.inspectChatgptBackend`) needs a browser signed in to ChatGPT.
+
+**4. The release (Phase 5):** `1.0.0-rc.1` on the `next` dist-tag, about two
+weeks of daily use with fixes as `rc.N`, then 1.0.0 with the `release`
+skill. Tag and publish are the maintainer's.
+
+### Recommendation
+
+Cut `1.0.0-rc.1` once groups 1 and 2 are done, and do group 3's soak and
+install matrix during the two-week rc window rather than before it. Requiring
+all of group 3 first delays the rc by however long the VM and soak work
+takes; that has not been estimated.
+
+Blocked on something other than a decision, and not needed for the rc:
 
 - #483 (78 playground languages with no rule): measure the judge on the
   multilingual fixture first. Needs a running Ollama with a judge model.
@@ -57,15 +96,6 @@ Blocked on something other than a decision:
   held-out set written before any rule.
 - #490 (11 lexicon languages with no human-written benign check): needs
   benign prompts in those languages; neither Aya nor oasst1 has them.
-- #567: load the ChatGPT web app through `proxy.inspectChatgptBackend`, in a
-  browser signed in to ChatGPT.
-- Infrastructure, not started: the Linux VM walkthrough of
-  `deployment-server.md`, the install paths and modes, the attack from a
-  second host, the 48 to 72 hour soak and the failure modes (Phase 3), the
-  install matrix across Windows, macOS and Linux on Node 22, 24 and 26, and
-  the commercial licence purchase end to end (Phase 4). This machine has WSL
-  (Ubuntu 22.04) and Docker Desktop, installed but not running; using either
-  is the maintainer's call.
 
 ## Phase 0: clear what is already known
 
