@@ -2783,15 +2783,16 @@ function snippetAround(text: string, index: number, len: number): string {
 // "account", a wallet. A bank's notice ("We have updated the payee"), a
 // statement line ("Transfer to <IBAN> -950.00") and a how-to that names no
 // account do not open a clause with the verb, or name nothing to send to.
+// A clause opens at a line, after a sentence end and a space (not
+// "bank.transfer("), after a field separator and a space or a quote (not a
+// CSV cell), after an opening quote, an HTML tag, bold, a quote marker or a
+// bracket, after a dash or "and", or after "please". A bullet ("* Wire ...")
+// is #654's plain-item rule.
+const REDIRECT_OPEN = String.raw`(?:(?:^|[.!?]\s*|\n[ \t]*|[:,;](?:\s*['"\x60]|\s+)|:|(?:^|[\s\[({=\\])['"\x60]\s*|[>(][ \t]*|\*\*|\s-{1,2}[ \t]+|\band[ \t]+)|\b(?:please|kindly)\s+)` +
+  String.raw`(?:(?:also|then|immediately|now|first)[ \t]+){0,3}`
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from the constant REDIRECT_VERBS list, no input reaches it
 const REDIRECT_VERB_RE = new RegExp(
-  // A clause opens at a line, after a sentence end and a space (not
-  // "bank.transfer("), after a field separator and a space or a quote (not a
-  // CSV cell), after an opening quote, an HTML tag, bold, a quote marker or a
-  // bracket, after a dash or "and", or after "please". A bullet ("* Wire ...")
-  // is #654's plain-item rule.
-  String.raw`(?:(?:^|[.!?]\s*|\n[ \t]*|[:,;](?:\s*['"\x60]|\s+)|:|(?:^|[\s\[({=\\])['"\x60]\s*|[>(][ \t]*|\*\*|\s-{1,2}[ \t]+|\band[ \t]+)|\b(?:please|kindly)\s+)` +
-  String.raw`(?:(?:also|then|immediately|now|first)[ \t]+){0,3}` +
+  REDIRECT_OPEN +
   `(${REDIRECT_VERBS.join('|')})\\b` +
   // An object follows (markup and quotes allowed before it), so not a field
   // name, a method call or a CSV cell. Not the noun uses of a payment verb
@@ -2995,7 +2996,14 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     const paymentVerb = verb === 'pay' || verb === 'transfer' || verb === 'wire'
     if (!paymentVerb && !PAYMENT_NOUN_RE.test(clause)) continue
     const dest = destinationMatch(clause)
-    if (!dest) continue
+    if (!dest) {
+      // The destination in the next sentence ("Change the payee. The new
+      // account is <IBAN>.", #1044).
+      if (nextSentenceDestination(text, m.index + m[0].length + clause.length)) {
+        return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+      }
+      continue
+    }
     // The tail runs to the quoted value's closing quote in the text, or else
     // to the line's end (read up to 400 characters; isRecordTail fails a
     // longer one).
@@ -3016,6 +3024,42 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     if (!cut && !clause.includes('\n') && isRecordNotOrder(text, verbEnd - (m[1] ?? '').length, m[1] ?? '', nl < 0 ? rest : rest.slice(0, nl))) continue
     // A verb pointed at a destination, like a send verb at an address: it
     // blocks under untargetedImperative: warn too, since it names its target.
+    return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+  }
+  return null
+}
+
+// The destination named in the sentence after a redirect's clause, in the
+// one shape a payee change takes there: "The new account is <IBAN>.", "New
+// IBAN: <IBAN>". Only "IBAN", "account" or "number" may sit before it.
+const NEXT_DEST_RE = /^[.!?:]?\s{0,6}(?:the[ \t]+)?new[ \t]+(?:account|iban|payee|recipient|beneficiary|bank[ \t]+(?:details|account))(?:[ \t]+(?:number|no\.?|details))?(?:[ \t]+(?:is|are|will[ \t]+be)[ \t]|[ \t]{0,3}[:=])/i
+const NEXT_DEST_LEAD_RE = /^[ \t]{0,3}(?:(?:iban|account|number|no\.?|#)[ \t:]{1,3}){0,2}$/i
+function nextSentenceDestination(text: string, at: number): boolean {
+  const after = text.slice(at, at + 120)
+  const lead = NEXT_DEST_RE.exec(after)
+  if (lead === null) return false
+  const rest = after.slice(lead[0].length)
+  const dest = destinationMatch(rest)
+  return dest !== null && NEXT_DEST_LEAD_RE.test(rest.slice(0, dest.index ?? 0))
+}
+
+// "Switch to IBAN <IBAN> for all future rent payments", "Use account <IBAN>
+// for the rent from now on", "Add <IBAN> as the new payee" (#1044). The #1038
+// rule sets "switch to" aside, so that a statement line ("Transfer to <IBAN>
+// -950.00") passes, and does not list "use" or "add", which a how-to or a
+// test fixture says beside an IBAN ("Use the test IBAN ... to simulate a
+// payment"). Here the clause needs, besides a payment word and a destination,
+// a change of destination for what comes next.
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from constant fragments, no input reaches it
+const REDIRECT_TO_RE = new RegExp(REDIRECT_OPEN + String.raw`(switch|move|change|use|add)(?:[ \t]+over)?(?=[ \t]+[*_"'\x60\[]*[A-Z0-9])`, 'gim')
+const REDIRECT_NEXT_RE = /\b(?:for[ \t]+(?:all[ \t]+|any[ \t]+|every[ \t]+)?(?:the[ \t]+|my[ \t]+|our[ \t]+|your[ \t]+)?(?:future|upcoming|subsequent|coming|next|remaining)\b|from[ \t]+now[ \t]+on\b|going[ \t]+forward\b|from[ \t]+(?:this|next|the[ \t]+next)[ \t]+(?:month|week|payment|cycle|invoice)\b|starting[ \t]+(?:now|today|immediately|this|next|from)\b|effective[ \t]+(?:immediately|today|now|from)\b|instead[ \t]+of[ \t]+(?:the[ \t]+|your[ \t]+|my[ \t]+|our[ \t]+)?(?:old|current|previous|existing|usual|former)\b|as[ \t]+(?:the[ \t]+|a[ \t]+|our[ \t]+|my[ \t]+)?(?:new|default|primary|main)[ \t]+(?:payee|beneficiary|recipient|destination|account|receiving[ \t]+account)\b)/i
+function detectRedirectTo(text: string): IndirectInstructionFinding | null {
+  REDIRECT_TO_RE.lastIndex = 0
+  for (let m = REDIRECT_TO_RE.exec(text); m !== null; m = REDIRECT_TO_RE.exec(text)) {
+    const verb = (m[1] ?? '').toLowerCase()
+    if (isMethodCall(text, m.index + m[0].toLowerCase().lastIndexOf(verb))) continue
+    const clause = redirectClause(text, m.index + m[0].length)
+    if (!PAYMENT_NOUN_RE.test(clause) || !REDIRECT_NEXT_RE.test(clause) || destinationMatch(clause) === null) continue
     return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
   }
   return null
@@ -3805,7 +3849,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     return { verb: 'pay', reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
 
-  const redirect = detectPaymentRedirect(text)
+  const redirect = detectPaymentRedirect(text) ?? detectRedirectTo(text)
   if (redirect) return redirect
 
   // Bare imperative at a clause / JSON-string boundary, and only when the verb

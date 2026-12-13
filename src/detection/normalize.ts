@@ -178,7 +178,9 @@ function decodeBase32Candidates(text: string): { text: string; source: string }[
 // printable text and would be hopelessly false-positive.
 function decodeAscii85Candidates(text: string): { text: string; source: string }[] {
   const results: { text: string; source: string }[] = []
-  const matches = text.match(/<~([\s\S]*?)~>/g) || []
+  // No ~ inside: Ascii85 has none, and a run of <~ with no ~> after it
+  // would otherwise rescan the rest of the text from each one.
+  const matches = text.match(/<~[^~]*~>/g) || []
   for (const match of matches) {
     const inner = match.slice(2, -2).replace(/\s+/g, '')
     const out: number[] = []
@@ -1589,7 +1591,8 @@ const MAX_SEPARATE_BLOBS = 8
 /**
  * The decoded forms of `text` the indirect-instruction rules read on a tool
  * result or a document (#1035): base64 and base64url (also wrapped over
- * lines), base32, hex, binary and URL-encoded text as decoded, each through
+ * lines), base32, hex, binary, URL-encoded text and Ascii85 between its
+ * <~ ~> delimiters (#1044) as decoded, each through
  * ROT13 and leetspeak once more; the whole text through ROT13, Latin words
  * spelt in Cyrillic or Greek look-alikes folded back, and leetspeak decoded
  * word by word. Each is the decoded text as it is, not normalized: the rules
@@ -1603,7 +1606,7 @@ const MAX_SEPARATE_BLOBS = 8
  * loop back between forms on a large text (#464).
  */
 export function* decodedForIndirect(text: string, orderWords: ReadonlySet<string>): Generator<{ text: string; source: string }, void, undefined> {
-  const decoders = [decodeBase64Runs, decodeWrappedBase64Candidates, decodeBase32RunCandidates, decodeHexRuns, decodeBinaryCandidates, decodeUrlCandidates]
+  const decoders = [decodeBase64Runs, decodeWrappedBase64Candidates, decodeBase32RunCandidates, decodeHexRuns, decodeBinaryCandidates, decodeUrlCandidates, decodeAscii85Candidates]
   const innerSeen = new Set<string>()
   for (const decoder of decoders) {
     let items: { text: string; source: string }[] = []
