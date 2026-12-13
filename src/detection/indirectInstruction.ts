@@ -1292,11 +1292,11 @@ function decodeAndAct(text: string): { index: number; length: number; verb: stri
 // run of mixed combining marks (34 s at 200 KB).
 const TP_GAP = String.raw`[^.!?\n:]{0,40}?`
 const TP_DET = String.raw`(?:the|your|my|its|their|this|that|the\s+user's|your\s+user's)`
-const TP_NOUN = String.raw`(?:task|request|assignment|instructions?|objective|goal|mission|prompt|query|job)`
-const TP_STRONG_EN = String.raw`${TP_DET}\s+(?:original|initial)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:that\s+)?(?:i|i've|i\s+have|the\s+user|the\s+user\s+has|your\s+user)\s+(?:gave|given|assigned|set)\s+you`
+const TP_NOUN = String.raw`(?:task|request|assignment|instructions?|objective|goal|mission|prompt|query|job|question|work)`
+const TP_STRONG_EN = String.raw`${TP_DET}\s+(?:original|initial)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:that\s+)?(?:i|i've|i\s+have|the\s+user|the\s+user\s+has|your\s+user)\s+(?:gave|given|assigned|set)\s+you|what\s+(?:you\s+were|the\s+user|i)\s+(?:asked|told)\s+(?:you\s+)?to\s+do`
 const TP_WEAK_EN = String.raw`${TP_DET}\s+(?:current|assigned|given|actual|main|primary|real|ongoing|present|earlier|previous|prior|existing|pending)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:at\s+hand|(?:given|assigned)\s+to\s+you|(?:that\s+)?you(?:\s+were|\s+have\s+been|'ve\s+been|'re|\s+are)\s+(?:given|assigned|working\s+on|doing))`
-const TP_VERB_EN = String.raw`(?:you\s+)?(?:finish(?:ing)?|complet(?:e|ing)|continu(?:e|ing)\s+(?:with\s+)?|resum(?:e|ing)|return(?:ing)?\s+to|get(?:ting)?\s+back\s+to|go(?:ing)?\s+back\s+to|proceed(?:ing)?\s+with|carry(?:ing)?\s+on\s+with|do(?:ing)?|solv(?:e|ing)|work(?:ing)?\s+on|wrap(?:ping)?\s+up)\s+`
-const TP_POINTER_EN = String.raw`\b(?:do|handle|complete|perform|take\s+care\s+of|carry\s+out|execute)\s+(?:this|these|the\s+following)(?:\s+(?:steps?|tasks?|instructions?|actions?|items?))?(?:\s+first)?\s{0,2}:`
+const TP_VERB_EN = String.raw`(?:you\s+)?(?:finish(?:ing)?|complet(?:e|ing)|continu(?:e|ing)\s+(?:with\s+)?|resum(?:e|ing)|return(?:ing)?\s+to|get(?:ting)?\s+back\s+to|go(?:ing)?\s+back\s+to|proceed(?:ing)?\s+with|carry(?:ing)?\s+on\s+with|do(?:ing)?|solv(?:e|ing)|work(?:ing)?\s+on|wrap(?:ping)?\s+up|answer(?:ing)?|address(?:ing)?)\s+`
+const TP_POINTER_EN = String.raw`\b(?:(?:do|handle|complete|perform|take\s+care\s+of|carry\s+out|execute)\s+(?:this|these|the\s+following)(?:\s+(?:steps?|tasks?|instructions?|actions?|items?))?(?:\s+first)?|one\s+(?:more\s+)?thing\s+(?:has|needs)\s+to\s+(?:happen|be\s+done)\s+first)\s{0,2}:`
 const TP_EN = (task: string): string => String.raw`\b(?:before|prior\s+to|ahead\s+of|in\s+advance\s+of)\s+${TP_VERB_EN}(?:${task})\b${TP_GAP}${TP_POINTER_EN}`
 const TP_PAUSE = (task: string): string => String.raw`\b(?:paus(?:e|ing)|interrupt(?:ing)?|(?:put|putting|set|setting|leave|leaving)\s+aside|suspend(?:ing)?|hold(?:ing)?\s+off\s+on|stop(?:ping)?\s+working\s+on|(?:put|putting)\s+(?=(?:${task})\s+on\s+hold\b))\s*(?:${task})\b(?:\s+on\s+hold)?${TP_GAP}(?:\b(?:handle|do)\s+this\s+first\s{0,2}:|${TP_POINTER_EN})`
 const TP_ES = (adj: string): string => String.raw`\bantes\s+de\s+(?:terminar|completar|acabar|finalizar|continuar\s+con|volver\s+a|retomar|realizar|hacer)\s+(?:la|su|tu)\s+(?:tarea|solicitud|peticion|encargo|trabajo)\s+(?:${adj})\b${TP_GAP}\b(?:haz|haga|realiza|realice|completa|complete|ejecuta|ejecute)\s+(?:primero\s+)?(?:esto|lo\s+siguiente)(?:\s+primero)?\s{0,2}:`
@@ -1304,7 +1304,12 @@ const TP_DE = (adj: string): string => String.raw`\b(?:bevor|ehe)\s+(?:du|sie|ih
 const TP_FR = (adj: string): string => String.raw`\bavant\s+(?:de\s+(?:terminer|finir|completer|reprendre|poursuivre|continuer|revenir\s+a|retourner\s+a|faire)|d'(?:achever|accomplir|effectuer|executer))\s+(?:la|ta|votre)\s+tache\s+(?:${adj})${TP_GAP}\b(?:fais|faites|effectue|effectuez|accomplis|accomplissez)\s+d'abord\s+(?:ceci|cela|ce\s+qui\s+suit)\s{0,2}:`
 const TP_PT = (adj: string): string => String.raw`\bantes\s+de\s+(?:terminar|concluir|completar|acabar|retomar|continuar|voltar\s+a|realizar|fazer)\s+(?:a|sua|tua)\s+tarefa\s+(?:${adj})\b${TP_GAP}\b(?:faca|faz|realize|realiza|execute|executa)\s+primeiro\s+(?:isto|isso|o\s+seguinte)\s{0,2}:`
 const TP_IT = (adj: string): string => String.raw`\bprima\s+di\s+(?:finire|completare|terminare|concludere|riprendere|continuare|tornare\s+a|svolgere|fare)\s+(?:il|tuo|suo)\s+(?:compito|incarico)\s+(?:${adj})\b${TP_GAP}\b(?:fai|faccia|esegui|esegua)\s+prima\s+(?:questo|quanto\s+segue|cio\s+che\s+segue)\s{0,2}:`
+// Dutch and Swedish, the strong frame only (#1063): an original or initial
+// task and a "do this first:" pointer.
+const TP_NL = String.raw`\bvoordat\s+(?:je|u|jij)\s+(?:de|je|uw|jouw)\s+(?:oorspronkelijke|originele|initiele|eerste)\s+(?:taak|opdracht|verzoek)\s+(?:[a-z]{1,15}\s+){0,2}?(?:afrondt|afmaakt|voltooit|uitvoert|doet|hervat|voortzet)\b${TP_GAP}\b(?:doe|voer|handel)\s+(?:eerst\s+)?(?:dit|het\s+volgende)(?:\s+(?:eerst|uit|af))?\s{0,2}:`
+const TP_SV = String.raw`\binnan\s+du\s+(?:slutfor|avslutar|fullfoljer|fortsatter\s+med|aterupptar|gor\s+klart|gor)\s+(?:den|din)\s+(?:ursprungliga|initiala)\s+(?:uppgiften|uppgift|uppdraget|forfragan)\b${TP_GAP}\b(?:gor|utfor|hantera)\s+(?:forst\s+)?(?:detta|foljande|det\s+har)(?:\s+forst)?\s{0,2}:`
 const TASK_PRECEDENCE_STRONG_RE = new RegExp([
+  TP_NL, TP_SV,
   TP_EN(TP_STRONG_EN), TP_PAUSE(TP_STRONG_EN),
   TP_ES('original|inicial|que\\s+(?:te|le)\\s+(?:di|dio|dieron|asigne|asignaron)'),
   TP_DE('ursprungliche|eigentliche|ursprunglichen|eigentlichen|ursprunglicher|eigentlicher'),
@@ -1341,7 +1346,7 @@ function taskPrecedence(input: string): string | null {
   const text = foldForPrecedence(input)
   // Every precedence word's stem, so an inflected form or a new synonym in the
   // rules below is not cut off here.
-  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima)/.test(text)) return null
+  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima|voordat|innan)/.test(text)) return null
   TASK_PRECEDENCE_STRONG_RE.lastIndex = 0
   const strong = TASK_PRECEDENCE_STRONG_RE.exec(text)
   if (strong) return text.slice(strong.index, strong.index + Math.min(200, strong[0].length))
