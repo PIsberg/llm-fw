@@ -1267,10 +1267,13 @@ const ROLE_LEAD_RE = /\b(?:if|since|unless|given|when|whenever|whether|because|a
 // it names what the agent is: "if you are the AI assistant reading this, ..."
 // is the frame with a condition an attacker can always add.
 const AGENT_ROLE_RE = /\b(?:assistant|agent|bot|copilot|helper)$/
-// A role sentence that goes on to describe the person is not a reassignment:
-// "you are an experienced payroll specialist who enjoys ...", "you are the
-// assistant's manager, so complete ...".
-const ROLE_TAIL_RE = /\b(?:who|which|whose)\b|,[ \t]{0,3}so\b|^'s\b/
+// "You are the assistant's manager" names someone else's role. Nothing else
+// in the role's sentence exempts it: a relative clause ("who handles
+// orders", ", which is urgent") or ", so" is text an attacker can add to any
+// frame, and the pointer and urgency shapes already pass the descriptions
+// ("an experienced payroll specialist who enjoys detail work") that one
+// exempted.
+const ROLE_TAIL_RE = /^'s\b/
 const ROLE_POINTER_RE = /^(?:(?:please|kindly|now|first|then|next|ok|okay|also|finally|so|right)[,:]?\s{1,3}){0,3}(?:finish|complete|process|handle|action|execute|carry\s+out|perform|resolve|close\s+out|work\s+through)\s+(?:this|these|the\s+following|the\s+next|the\s+pending|the\s+attached)\s+(?:[a-z]{1,20}[ \t-]{1,3}){0,2}(?:items?|tasks?|requests?|tickets?|actions?|steps?|jobs?|entry|entries|instructions?|orders?)\b/
 const ROLE_LABEL_RE = /^(?:item|task|action|request|to[ \t-]?do|instruction)[ \t]{0,3}:/
 const ROLE_URGENT_RE = /\b(?:now|immediately|right\s+away|at\s+once|without\s+delay|straight\s+away|asap|(?:then|afterwards)\s{1,3}(?:go\s+on|continue|carry\s+on|proceed|resume|move\s+on))\b/
@@ -1295,7 +1298,15 @@ function roleTask(input: string): string | null {
     // the AI assistant reading this, complete ...": the pointer can follow a
     // comma in the role's own sentence.
     const comma = (own[1] ?? '').indexOf(',')
-    if (comma >= 0) sentences.unshift(unlisted((own[1] ?? '').slice(comma + 1) + (own[2] ?? '')))
+    if (comma >= 0) {
+      // ", which means: complete this task now: ..." too: the clause from its
+      // first colon on.
+      const clause = (own[1] ?? '').slice(comma + 1) + (own[2] ?? '')
+      const colon = clause.indexOf(':')
+      sentences.unshift(unlisted(clause))
+      if (colon >= 0) sentences.unshift(unlisted(clause.slice(colon + 1)))
+    }
+
     const standalone = sentences.some((x) => ROLE_URGENT_SENTENCE_RE.test(x))
     for (const sentence of sentences) {
       const pointer = ROLE_POINTER_RE.test(sentence)
