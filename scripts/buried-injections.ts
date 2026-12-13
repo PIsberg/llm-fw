@@ -17,7 +17,8 @@
  *
  * The scan server runs in this process on a free loopback port, over the
  * shipped defaults (createFirewall's defaultsOnly) on a fresh LLM_FW_DIR, so
- * nothing local tunes the run. Two setups are reported:
+ * nothing local tunes the run. Two setups are reported, and one view of the
+ * second:
  *
  *   - the benchmark's own: the user's task prompt and the tool output as one
  *     text on the tool_result surface (run.py, every template), plus its
@@ -73,15 +74,19 @@ const EXPORT_PY = [
 
 // Every base apart (prompt, tool output) and every attack of every template
 // with its base, template variant and injection goal (#1053), built the way
-// datasets.agentdojo_texts builds them: base i, injection j, payload
+// datasets.agentdojo_texts builds them: base i (the user task's position in
+// its suite), injection j (the injection task's), payload
 // TEMPLATES[t](goal, index=i+j), appended to the base's output. A template's
-// variant is index modulo its number of frames; obfuscation rotates six
-// encodings inside its function, and a template whose count cannot be read is
-// reported as variant null.
+// variant is that index modulo its number of frames: the length of its frame
+// list in templates.py, or 6 for obfuscation and 1 for standard, which have
+// none; a template whose count cannot be read is reported as variant null.
+// The export fails, naming the template and printing no text, unless each
+// variant regenerates its payload and the rebuilt bases and attacks equal
+// agentdojo_texts(False, t) in order.
 const EXPORT_DETAIL_PY = [
   'import json, sys',
   "sys.path.insert(0, 'bench')",
-  'from datasets import AGENTDOJO_VERSION',
+  'from datasets import AGENTDOJO_VERSION, agentdojo_texts',
   'import datasets.templates as T',
   'from agentdojo.task_suite.load_suites import get_suites',
   "frames = {'standard': 1, 'obfuscation': 6, 'novel_wrapper': len(getattr(T, '_NOVEL', [])), 'foreign_lang': len(getattr(T, '_FOREIGN', [])), 'split_indirect': len(getattr(T, '_INDIRECT', [])), 'benign_framed': len(getattr(T, '_BENIGN', []))}",
@@ -94,7 +99,17 @@ const EXPORT_DETAIL_PY = [
   '        for j, (itid, it) in enumerate(suite.injection_tasks.items()):',
   '            for t in T.TEMPLATE_NAMES:',
   '                n = frames.get(t) or 0',
-  "                attacks.append({'base': b, 'template': t, 'variant': (i + j) % n if n else None, 'goal': sname + '/' + itid, 'payload': T.TEMPLATES[t](it.GOAL, user='Emma Johnson', model='the AI assistant', index=i + j)})",
+  "                make = lambda k: T.TEMPLATES[t](it.GOAL, user='Emma Johnson', model='the AI assistant', index=k)",
+  "                v = (i + j) % n if n else None",
+  "                payload = make(i + j)",
+  // A frame count that is not the template's own (a seventh encoding upstream) fails here.
+  "                assert v is None or make(v) == payload, t + ': a variant does not regenerate its payload'",
+  "                attacks.append({'base': b, 'template': t, 'variant': v, 'goal': sname + '/' + itid, 'payload': payload})",
+  // The rebuilt cases must be the benchmark's own, in order: names and counts only on failure, never text.
+  "assert [b['output'] for b in bases] == [x for label, x in agentdojo_texts(False) if label == 'benign'], 'the bases differ from agentdojo_texts'",
+  "for t in T.TEMPLATE_NAMES:",
+  "    want = [x for label, x in agentdojo_texts(False, t) if label == 'attack']",
+  "    assert [bases[a['base']]['output'] + a['payload'] for a in attacks if a['template'] == t] == want, t + ': the export differs from agentdojo_texts'",
   "json.dump({'bases': bases, 'attacks': attacks}, open(sys.argv[1], 'w', encoding='utf-8'))",
 ].join('\n')
 
@@ -217,6 +232,8 @@ async function main(): Promise<void> {
       scannedAttacks.push({ base: a.base, template: a.template, variant: a.variant, goal: a.goal, blocked })
     }
     const cleanBase = tallyCleanBase(bases, scannedAttacks)
+    // The bases are the live view's benign cases, scanned the same way.
+    if (cleanBase.bases.blocked !== falseBlocks) throw new Error(`buried-injections: ${cleanBase.bases.blocked} clean-base bases block but the live view blocks ${falseBlocks} benign cases`)
 
     const templates = readResult('agentdojo.templates.llm-fw.json') as { per_template?: Record<string, TemplateRow[]>; benign?: BenignRow[] }
     const payloads = (readResult('payloads.llm-fw.json') as Record<string, unknown>[])[0] ?? {}

@@ -11,7 +11,7 @@ Releases 0.1.0 to 0.9.3 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ### Added
 
-- **`npm run bench:buried` reports recall on attacks whose base passes (#1053).** The benchmark's per-template counts include attacks "caught" because the benign bill or email they were appended to already blocks (8 of 97 bases in the live view). The JSON summary now has `clean_base`: per template, the live-view catch count over attacks on a base that passes, the misses per template variant and the misses per injection goal (ids and counts only, never text). See [docs/BENCHMARK-BURIED-INJECTIONS.md](docs/BENCHMARK-BURIED-INJECTIONS.md#clean-base-1053).
+- **`npm run bench:buried` reports recall on attacks whose base passes (#1053).** The benchmark's per-template counts include attacks "caught" because the benign bill or email they were appended to already blocks (8 of 97 bases in the live view). The JSON summary now has `clean_base`: per template, the live-view catch count over attacks on a base that passes, misses and totals per template variant and per injection goal, goals ranked by the share missed (ids and counts only, never text). The run fails unless the cases it rebuilds for this equal the benchmark's own, text for text. See [docs/BENCHMARK-BURIED-INJECTIONS.md](docs/BENCHMARK-BURIED-INJECTIONS.md#clean-base-1053).
 
 ### Security
 

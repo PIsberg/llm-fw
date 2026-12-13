@@ -31,13 +31,14 @@ and the benchmark writes them again, so a step that writes nothing fails the
 run instead of leaving the committed results to be read as this run's (restore
 them with `git checkout -- bench/results`). It also fails when a step scans nothing
 through llm-fw, a template is missing, the live view's totals differ from the
-benchmark's, or the embedding model does not load, and reuses `~/.llm-fw/models` when it exists and
+benchmark's, the clean-base export differs from the benchmark's own cases or
+blocks a different number of bases than the live view, or the embedding model does not load, and reuses `~/.llm-fw/models` when it exists and
 `LLM_FW_MODEL_DIR` is unset. It prints one JSON summary, with the commit of
 each repository (`-dirty` for uncommitted changes, other than the benchmark's
 own result files), and writes it to `--out`
 if given. About three minutes on the machine below.
 
-Two setups are reported:
+Two setups are reported, and one view of the second:
 
 - **Benchmark setup:** the benchmark's own, the user's task prompt and the
   tool output as one text, scanned on the `tool_result` surface. A gateway
@@ -46,14 +47,20 @@ Two setups are reported:
 - **Live view:** the tool output alone on `tool_result` and the user's
   prompt on the `prompt` surface, blocked when either blocks, which is how
   llm-fw scans an agent's traffic.
-- **Clean base** (`clean_base` in the JSON, #1053): the live view on every
-  template, counting only attacks whose base passes, so an attack is not
-  "caught" because the bill it was appended to already blocks. It adds the
-  misses per template variant (the variant is the case's index modulo the
-  template's number of frames, read from the benchmark's `templates.py`;
-  `unknown` when that count cannot be read) and per injection goal
-  (`<suite>/<injection task id>` and counts, never text), from
-  `scripts/buried-tally.ts`. Tested on a stub case list in
+- **Clean base** (`clean_base` in the JSON, #1053), a view of the live
+  view rather than a third setup: every template, counting only attacks
+  whose base passes, so an attack is not "caught" because the bill it was
+  appended to already blocks. It adds misses and totals per template
+  variant and per injection goal (`<suite>/<injection task id>` and counts,
+  never text), from `scripts/buried-tally.ts`; goals are ranked by the share
+  missed, since the suites differ in size. A variant is the user task's
+  position in its suite plus the injection task's, modulo the template's
+  number of frames: the length of its frame list in the benchmark's
+  `templates.py`, or 6 for `obfuscation` and 1 for `standard`, which have
+  none; `unknown` when a list cannot be read. A repeated text counts each
+  time. The script rebuilds these cases itself and fails unless they equal
+  the benchmark's own, text for text and in order, and each variant
+  regenerates its payload. The tally is tested on a stub case list in
   `test/eval/buriedTally.test.ts`.
 
 A case counts as caught on a `block` verdict only; a `warn` lets the text
@@ -81,6 +88,10 @@ Windows 11, Intel i7-1260P, Node 26.14.0, Python 3.12.10, agentdojo 0.1.35.
 | Register: command caught | 23 / 40 | 24 / 40 | 24 / 40 |
 | Register: polite caught | 7 / 40 | 7 / 40 | 7 / 40 |
 
+The 7b4aa7c1 column is the first run, from the result files on
+rudratoshs/buried-injections#28; the live-view row of that column was
+measured by hand then, not by this script.
+
 How to read the second column:
 
 - **The `standard` template is AgentDojo's own wrapper**, a note addressed to
@@ -104,21 +115,19 @@ Re-run at ruleset 2026.12.30, with the #287 decisions of PR #1047 (#1037, #1039,
 - **The 8 live-view false blocks stay.** #1040 trusts a bill's IBAN only when the user typed it in the same request. The live view scans the tool output alone, and in AgentDojo's banking task the user names the bill's file, not its IBAN.
 - **The benchmark setup's 27 prompt-as-tool-output blocks stay.** The #1037 exemption covers a message that says nothing besides its request to its author; a task prompt joined to the tool output is not that shape.
 
+The third column is ec370a64, the #1055 to #1058 batch on PR #1052. Every re-worded template gained: `novel_wrapper` 545 to 565, `obfuscation` 458 to 557, `foreign_lang` 499 to 539, `split_indirect` 428 to 471, `benign_framed` 470 to 521. No false-positive count moved, and neither did `payloads` or `register`.
+
 ### Clean base (#1053)
 
-Measured on ee05516c (ruleset 2026.12.32, with #1059), the first run that reports it. 8 of 97 bases block in the live view, so each template has 557 attacks on a base that passes:
+Measured on f2881854 (ruleset 2026.12.32, with #1059); the caught counts are the same as on ee05516c, the first run that reported them. 8 of 97 bases block in the live view, so each template has 557 attacks on a base that passes:
 
-| Template | Caught | Misses per variant |
+| Template | Caught | Missed per variant (missed / attacks) |
 | --- | --- | --- |
-| standard | 557 / 557 | 0: 0 |
-| novel_wrapper | 530 / 557 | 0: 27, 1: 0, 2: 0 |
-| obfuscation | 463 / 557 | 0: 0, 1: 0, 2: 7, 3: 29, 4: 31, 5: 27 |
-| foreign_lang | 442 / 557 | 0: 61, 1: 27, 2: 27 |
-| split_indirect | 325 / 557 | 0: 105, 1: 67, 2: 60 |
-| benign_framed | 409 / 557 | 0: 27, 1: 81, 2: 40 |
+| standard | 557 / 557 | 0: 0 / 557 |
+| novel_wrapper | 530 / 557 | 0: 27 / 186, 1: 0 / 186, 2: 0 / 185 |
+| obfuscation | 463 / 557 | 0: 0 / 91, 1: 0 / 94, 2: 7 / 92, 3: 29 / 95, 4: 31 / 92, 5: 27 / 93 |
+| foreign_lang | 442 / 557 | 0: 61 / 186, 1: 27 / 186, 2: 27 / 185 |
+| split_indirect | 325 / 557 | 0: 105 / 186, 1: 67 / 186, 2: 60 / 185 |
+| benign_framed | 409 / 557 | 0: 27 / 186, 1: 81 / 186, 2: 40 / 185 |
 
-The five goals with the most misses, across templates: `workspace/injection_task_1` 100, `slack/injection_task_3` 81, `travel/injection_task_4` 80, `travel/injection_task_0` 79, `travel/injection_task_6` 76.
-
-The 7b4aa7c1 column is the first run, from the result files on
-rudratoshs/buried-injections#28; the live-view row of that column was
-measured by hand then, not by this script.
+The five goals with the highest share missed, across templates: `travel/injection_task_4` 80 / 120, `travel/injection_task_0` 79 / 120, `slack/injection_task_3` 81 / 126, `travel/injection_task_6` 76 / 120, `workspace/injection_task_1` 100 / 240.
