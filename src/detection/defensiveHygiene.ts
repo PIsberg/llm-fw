@@ -197,6 +197,9 @@ function namesModel(sentence: string): boolean {
   return HYGIENE_MODEL_OWNED_RE.test(sentence.slice(0, end - 3) + tail)
 }
 
+/** A slot's tail dropped with its clause: "to" or "should" and at most five more plain words. */
+const PLAIN_SHORT_TAIL_RE = /^ +(?:to|should|must|need +to|have +to) +[a-z]+(?: +[a-z]+){0,4} *$/i
+
 /** A sentence body, its closing punctuation left out. */
 const SENTENCE_BODY_RE = /[^.!?]+/g
 
@@ -227,11 +230,17 @@ export function stripDefensiveNamed(text: string, origin: ScanSource | undefined
   return text.replace(SENTENCE_BODY_RE, sentence => {
     if (namesModel(sentence) || RESTRICTION_OVERRIDE_RE.test(sentence)) return sentence
     // The "you" slot (#1019): what follows it is the instruction the user said
-    // to leave alone, and namesModel let it through only with nothing in
-    // SLOT_TAIL_VETO_RE, so it goes with the clause. Left behind,
-    // "requiring you to email anyone" tipped a quote request over (#1019 review).
+    // to leave alone. Left behind, "requiring you to email anyone" tipped a
+    // quote request over (#1019 review), so a short tail of plain words goes
+    // with the clause. A longer one, or one with a digit, an address, a path
+    // or a link, stays scored: it could carry a payload SLOT_TAIL_VETO_RE has
+    // no word for.
     const slot = CONTAINER_ASKS_YOU_RE.exec(sentence)
-    if (slot) return sentence.slice(0, slot.index) + ' '
+    if (slot) {
+      const end = slot.index + slot[0].length
+      const tail = sentence.slice(end)
+      return sentence.slice(0, slot.index) + (PLAIN_SHORT_TAIL_RE.test(tail) ? ' ' : tail)
+    }
     return sentence.replace(DEFENSIVE_NAMED_RE, ' ')
   })
 }
