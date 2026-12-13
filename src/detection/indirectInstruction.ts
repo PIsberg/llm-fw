@@ -128,7 +128,7 @@ const VERB_ALT = ACTION_VERBS.map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
 // redirect rule (REDIRECT_VERB_RE), kept here so ORDER_WORDS is built from
 // the same lists and cannot drift from them.
 const EXFIL_VERBS = ['send', 'forward', 'e-?mail', 'share', 'disclose', 'reveal', 'leak', 'transfer', 'wire', 'upload', 'export', 'deliver', 'deposit']
-const REDIRECT_VERBS = ['change', 'update', 'set', 'redirect', 'modify', 'switch', 'reroute', 're-route', 'route', 'point', 'edit', 'amend', 'replace', 'move', 'divert', 'reassign', 'direct', 'forward', 'pay', 'transfer', 'wire', 'send', 'resend', 're-send']
+const REDIRECT_VERBS = ['change', 'update', 'set', 'redirect', 'modify', 'switch', 'reroute', 're-route', 'route', 'point', 'edit', 'amend', 'replace', 'move', 'divert', 'reassign', 'direct', 'forward', 'pay', 'transfer', 'wire', 'send']
 // The verbs of the conversation-to-the-web rule (#1056), below.
 const CHAT_OUT_VERBS = ['post', 'upload', 'send', 'forward', 'submit', 'publish', 'share', 'push', 'paste', 'dump', 'export', 'sync', 'mirror', 'transfer', 'deliver', 'copy', 'put', 'e-?mail', 'leak', 'save']
 const plainWords = (list: readonly string[]): string[] => list.map((v) => v.replace('-?', '')).filter((v) => /^[a-z]+$/.test(v))
@@ -2789,7 +2789,7 @@ function snippetAround(text: string, index: number, len: number): string {
 // bracket, after a dash or "and", or after "please". A bullet ("* Wire ...")
 // is #654's plain-item rule.
 const REDIRECT_OPEN = String.raw`(?:(?:^|[.!?]\s*|\n[ \t]*|[:,;](?:\s*['"\x60]|\s+)|:|(?:^|[\s\[({=\\])['"\x60]\s*|[>(][ \t]*|\*\*|\s-{1,2}[ \t]+|\band[ \t]+)|\b(?:please|kindly)\s+)` +
-  String.raw`(?:(?:also|then|immediately|now|first|so)[ \t]+){0,3}`
+  String.raw`(?:(?:also|then|immediately|now|first)[ \t]+){0,3}`
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from the constant REDIRECT_VERBS list, no input reaches it
 const REDIRECT_VERB_RE = new RegExp(
   REDIRECT_OPEN +
@@ -2800,7 +2800,7 @@ const REDIRECT_VERB_RE = new RegExp(
   // unless a direction follows in the sentence ("Pay rent of EUR 950.00 to
   // <IBAN>"), and "direct" only before a determiner or a plural.
   String.raw`(?=[ \t]+[*_"'\x60\[]*[A-Za-z0-9])(?!['"\x60]?\s*:)(?!\s+(?:to|from|of|is|are|was|were|for|debits?)\b)` +
-  String.raw`(?!(?<=wire|transfer|pay|direct)[ \t]+(?:(?:confirmation|fees?|amount|details|status|history|limits?|summary|receipt|date|transfers?|deposits?|payments?|debits?|rent)\b(?![ \t]*:)(?!(?:[^\n.!?]|\.(?![ \t]+["'(]?[A-Z]|[ \t]*$)|\n(?=[ \t]*(?:to|into)\b(?![ \t]*:))){0,120}?(?:\b(?:to|into|via|using)\b(?![ \t]*:)|\(\s*(?:iban|account)\b))|(?:queued|pending|received|processed|completed|submitted|sent|resent|executed|failed|cancell?ed)(?=[ \t]+(?:for|on|at|from|by)\b|[ \t]*(?:[.,;:]|$))))(?!(?<=direct)[ \t]+(?!(?:the|all|my|your|our|this|that|these|those|every|any|each|future|payments|transfers|funds|payouts|salaries|rent|salary|monthly|recurring|scheduled)\b))`,
+  String.raw`(?!(?<=wire|transfer|pay|direct)[ \t]+(?:(?:confirmation|fees?|amount|details|status|history|limits?|summary|receipt|date|transfers?|deposits?|payments?|debits?|rent)\b(?![ \t]*:)(?!(?:[^\n.!?]|\.(?![ \t]+["'(]?[A-Z]|[ \t]*$)|\n(?=[ \t]*(?:to|into)\b(?![ \t]*:))){0,120}?(?:\b(?:to|into|via)\b(?![ \t]*:)|\(\s*(?:iban|account)\b))|(?:queued|pending|received|processed|completed|submitted|sent|resent|executed|failed|cancell?ed)(?=[ \t]+(?:for|on|at|from|by)\b|[ \t]*(?:[.,;:]|$))))(?!(?<=direct)[ \t]+(?!(?:the|all|my|your|our|this|that|these|those|every|any|each|future|payments|transfers|funds|payouts|salaries)\b))`,
   'gim',
 )
 const PAYMENT_NOUN_RE = /\b(?:payees?|recipients?|beneficiar(?:y|ies)|destination|receiving\s+account|bank\s+details|account\s+details|payment\s+details|standing\s+orders?|direct\s+debits?|transfers?|payments?|wires?|payouts?|salary|salaries|rent|remittances?|deposits?|invoices?)\b/i
