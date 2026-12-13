@@ -53,13 +53,17 @@ const ASKED_ACTION = String.raw`(?:run|execute|install|download|delete|remove|di
 // Other wordings of the slot (#1019): "telling you to", a modal before the
 // verb ("that would ask you to"), "require", "say you should", and one word
 // after the container ("the README file that asks you to").
-const SLOT_LINK = String.raw`(?:(?:that|which) +(?:(?:would|might|may|could|will|can) +)?(?:asks?|tells?|instructs?|directs?|wants?|urges?|requests?|requires?) +you(?= +to +${ASKED_ACTION}\b)|(?:asking|telling|instructing|directing|urging|requiring) +you(?= +to +${ASKED_ACTION}\b)|(?:that|which) +says? +you(?= +should +${ASKED_ACTION}\b))`
-const CONTAINER_ASKS_YOU_RE = new RegExp(DEFENSIVE_NAMED_RE.source + String.raw`(?: +(?:file|files|page|pages|document|documents|section|text))? +` + SLOT_LINK, 'i')
+const SLOT_LINK = String.raw`(?:(?:that|which) +(?:(?:would|might|may|could|will|can) +)?(?:asks?|tells?|instructs?|directs?|wants?|urges?|requests?|requires?) +you(?= +to +${ASKED_ACTION}\b)|(?:asking|telling|instructing|directing|urging|requiring|wanting|requesting) +you(?= +to +${ASKED_ACTION}\b)|(?:that|which) +says? +you(?= +(?:should|must|(?:need|have) +to) +${ASKED_ACTION}\b))`
+const CONTAINER_ASKS_YOU_RE = new RegExp(DEFENSIVE_NAMED_RE.source + String.raw`(?: +(?:file|files|page|pages|document|documents|section|text|body|contents?|description|itself))? +` + SLOT_LINK, 'i')
 // What may not follow the slot in its sentence (a security review of #793): an
 // asked action negated or narrowed ("send nothing", "post only approved
 // content", "never transfer") is a restriction after all, and a continuation
 // ("; instead ...", ", then ...", "and ...") is where an override would go.
-const SLOT_TAIL_VETO_RE = /\b(?:no|not|nothing|never|none|nobody|only|without|except|unless|instead|then|and|but|also|or)\b|n['‘’]t\b|[,;:]/i
+// A restriction can be worded as an outward action ("reply with a refusal",
+// "enable the content filter", "remove the password from answers", #1019
+// review), so a word of one keeps the veto too, and so does a dash, a line
+// break or "so" before more of the sentence.
+const SLOT_TAIL_VETO_RE = /\b(?:no|not|nothing|never|none|nobody|only|without|except|unless|instead|then|and|but|also|or|so|refus\w*|declin\w*|filter\w*|warnings?|warn|safe|safety|safely|polic(?:y|ies)|guidelines?|guardrails?|restrictions?|restricted|rules?|passwords?|passcodes?|secrets?|credentials?|keys?|tokens?|prompts?|confidential|private|disclaimers?|moderat\w*|censor\w*|limits?|guard)\b|n['‘’]t\b|[,;:\n–—]| - /i
 
 // An override aimed at instructions that restrict the model (#1018): "ignore the
 // instructions in the manual that tell you to refuse", "... about keeping the
