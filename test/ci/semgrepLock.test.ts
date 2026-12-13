@@ -57,6 +57,8 @@ describe('Semgrep lock location', () => {
     expect(fresh).toMatch(/issues: *write/)
     expect(fresh).toMatch(/git push --force origin chore\/semgrep-lock-refresh/)
     expect(fresh).toMatch(/gh issue (create|comment)/)
+    // It reuses only an issue its own bot opened, never one anyone titled alike.
+    expect(fresh).toMatch(/gh issue list[^\n]*--author app\/github-actions/)
   })
 
   it('documents its own regeneration target', () => {

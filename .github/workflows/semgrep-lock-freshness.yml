@@ -135,7 +135,10 @@ jobs:
           (it bumps one entry at a time, which cannot resolve); this workflow is what reports it.
           EOF
           )
-          existing=$(gh issue list --state open --search 'in:title "Semgrep lock refresh ready"' --json number --jq '.[0].number // empty')
+          # Only an issue this workflow opened: anyone can open one with the
+          # same title, and it must not be retitled or commented on here.
+          existing=$(gh issue list --state open --author app/github-actions --label dependencies \
+            --json number,title --jq '[.[] | select(.title | startswith("Semgrep lock refresh ready"))][0].number // empty')
           if [ -n "$existing" ]; then
             gh issue edit "$existing" --title "$title"
             gh issue comment "$existing" --body "$body"
