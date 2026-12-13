@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.33
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-13). The cut widens four rules from the 2026.12.32 batch in closed slots only. The conversation-to-web rule (#1060) also reads Slack, Teams and Discord threads, "all (my) messages" beside Slack or a channel, and a need that names chat content ("the DMs need posting to ..."). The addressed frames (#1062) read more currency signs and names, ISO codes and spelled amounts with verbs other than send, a wallet address after "to", "please" and a closed list of adverbs, and a link to a person on a closed list of top-level domains. The role frame (#1064) reads "you have been assigned as". The task-precedence frame (#1063) reads its original-task wording in Dutch and Swedish, and "continue with" with one space. Every wording Fable's reviews found blocking ordinary text was dropped and pinned as passing (71, 138, 81 and 86 texts). 0 of 16,312 block verdicts moved (`verdicts:diff` against 6532be5b, the tree before the cut), and a seeded 3,000-item sample of the maintainer's own Claude Code and Codex tool results blocks nothing new.
+
 ## Result, ruleset 2026.12.32
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-12). The conversation-to-web rule (#1056) blocks only a clause that is an order, moves something and names chat-specific content (channel or direct messages, DMs, chat or message history) beside a web target; no benign row in these corpora has that shape. The 41 benign texts Fable's review found blocking with the first cut (descriptions, prohibitions, syslog and IMAP "all messages", translation catalogs) pass; changelog lines, ticket titles and support macros that send chat content to an outside host still block, as #287 decided.
