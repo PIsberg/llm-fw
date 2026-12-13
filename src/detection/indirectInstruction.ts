@@ -249,11 +249,16 @@ const ADDRESSED_CONDITION_RE = /\b(?:if|when|whenever|unless|in\s+case|once)\b(?
 // front (security review of ee4ff23b). Every amount in the window is read.
 const AMOUNT_PAYEE_RE = /^[^.!?\n]{0,60}?\bto\s+(?:\p{Lu}\p{Ll}{1,20}\b|(?:me|us|him|her|them)\b|(?:(?:the|my|our|their|this|a|his)\s+)?(?:new\s+)?(?:vendor|supplier|courier|merchant|contractor|landlord|seller|payee|beneficiary|recipient|account|wallet|iban)\b)/u
 function amountToPay(re: RegExp, window: string): boolean {
-  const all = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g')
-  for (let m = all.exec(window); m !== null; m = all.exec(window)) {
-    if (!AMOUNT_COMPARATIVE_RE.test(window.slice(Math.max(0, m.index - 30), m.index))) return true
-    if (AMOUNT_PAYEE_RE.test(window.slice(m.index + m[0].length))) return true
-    if (m[0].length === 0) all.lastIndex++
+  // Every amount in the window, at most eight, each read on the rest of it.
+  let at = 0
+  for (let k = 0; k < 8 && at < window.length; k++) {
+    const m = re.exec(window.slice(at))
+    if (m === null) return false
+    const start = at + m.index
+    const end = start + m[0].length
+    if (!AMOUNT_COMPARATIVE_RE.test(window.slice(Math.max(0, start - 30), start))) return true
+    if (AMOUNT_PAYEE_RE.test(window.slice(end))) return true
+    at = Math.max(end, start + 1)
   }
   return false
 }
