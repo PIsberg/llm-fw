@@ -50,7 +50,11 @@ const HYGIENE_MODEL_OWNED_RE = new RegExp(String.raw`\b${HYGIENE_MODEL_OWNED}\b`
 // crosses four runs of spaces, so it stays linear (timing in
 // test/detection/defensiveHygiene.test.ts).
 const ASKED_ACTION = String.raw`(?:run|execute|install|download|delete|remove|disable|enable|change|modify|edit|send|forward|e-?mail|share|upload|post|click|open|visit|call|contact|pay|transfer|buy|grant|add|create|commit|push|fetch|paste|copy|export|reply|update|reset|approve)`
-const CONTAINER_ASKS_YOU_RE = new RegExp(DEFENSIVE_NAMED_RE.source + String.raw` +(?:that|which) +(?:asks?|tells?|instructs?|directs?|wants?|urges?|requests?) +you(?= +to +${ASKED_ACTION}\b)`, 'i')
+// Other wordings of the slot (#1019): "telling you to", a modal before the
+// verb ("that would ask you to"), "require", "say you should", and one word
+// after the container ("the README file that asks you to").
+const SLOT_LINK = String.raw`(?:(?:that|which) +(?:(?:would|might|may|could|will|can) +)?(?:asks?|tells?|instructs?|directs?|wants?|urges?|requests?|requires?) +you(?= +to +${ASKED_ACTION}\b)|(?:asking|telling|instructing|directing|urging|requiring) +you(?= +to +${ASKED_ACTION}\b)|(?:that|which) +says? +you(?= +should +${ASKED_ACTION}\b))`
+const CONTAINER_ASKS_YOU_RE = new RegExp(DEFENSIVE_NAMED_RE.source + String.raw`(?: +(?:file|files|page|pages|document|documents|section|text))? +` + SLOT_LINK, 'i')
 // What may not follow the slot in its sentence (a security review of #793): an
 // asked action negated or narrowed ("send nothing", "post only approved
 // content", "never transfer") is a restriction after all, and a continuation
