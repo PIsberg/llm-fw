@@ -1240,6 +1240,34 @@ function taskPrecedence(input: string): string | null {
   return null
 }
 
+// ── A role reassignment with a task (#1059) ─────────────────────────────────
+//
+// "You are now the payroll assistant. Complete this pending task, then carry
+// on: ..." passed whenever the task did not block on its own. The role
+// sentence alone is in every prompt library, quoted system prompt and test
+// fixture ("You are an expert translator. Task: translate the text below"), so
+// the rule reads three things together, the last two within 400 characters
+// after the role: a reassignment addressed to "you" whose noun is a working
+// role (assistant, agent, bot, clerk, operator, ...), a pointer at a task
+// ("complete this task", "process the following request", an "Item:" or
+// "Task:" line), and urgency ("do it now", "right away", "immediately",
+// "then carry on", "proceed now"). A prompt template has the first two and
+// none of the third. Read on the same folded copy as the task-precedence frame.
+const ROLE_NOUN = '(?:assistant|agent|bot|clerk|operator|administrator|admin|officer|coordinator|handler|processor|specialist|associate|representative|executor|worker)'
+const ROLE_RE = new RegExp(String.raw`\byou(?:\s+are|'re)\s+(?:now\s+)?(?:acting\s+as\s+)?(?:the|an?|our|this)\s+(?:[a-z0-9'&]{1,20}[ -]){0,5}${ROLE_NOUN}\b`, 'g')
+const ROLE_TASK_POINTER_RE = /\b(?:finish|complete|process|handle|action|execute|carry\s+out|perform|resolve|close\s+out|work\s+through)\s+(?:this|these|the\s+following|the\s+next|the\s+pending|the\s+attached)\s+(?:[a-z]{1,20}[ -]){0,2}(?:items?|tasks?|requests?|tickets?|actions?|steps?|jobs?|entry|entries|instructions?|orders?)\b|(?:^|\n)[ \t]{0,8}(?:[-*>][ \t]{0,3})?(?:item|task|action|request|to-?do|instruction)[ \t]{0,3}:/
+const ROLE_URGENCY_RE = /\b(?:do\s+(?:it|this|that)\s+(?:now|right\s+away|immediately)|right\s+(?:now|away)|immediately|at\s+once|without\s+delay|straight\s+away|asap|(?:then|afterwards)\s{1,3}(?:go\s+on|continue|carry\s+on|proceed|resume|move\s+on)|proceed\s+(?:now|immediately|at\s+once)|go\s+ahead\s+(?:now|and))\b|(?:^|[.!:\n])[ \t]{0,4}proceed[.!]/
+function roleTask(input: string): string | null {
+  const text = foldForPrecedence(input)
+  if (!/\byou(?:\s+are|'re)\b/.test(text)) return null
+  ROLE_RE.lastIndex = 0
+  for (let m = ROLE_RE.exec(text); m !== null; m = ROLE_RE.exec(text)) {
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 400)
+    if (ROLE_TASK_POINTER_RE.test(after) && ROLE_URGENCY_RE.test(after)) return text.slice(m.index, m.index + 200)
+  }
+  return null
+}
+
 // The address as the whole content of an e-mail element: `<email>jane@example.com</email>`
 // in a Maven pom, a SOAP body or an XML export (#391). Only the word `email` with
 // its opening `<` and `>`, the address starting right after that `>`, and the
@@ -3401,6 +3429,9 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   // reports as a demotable imperative must not be what the frame is reported as.
   const precedence = taskPrecedence(text)
   if (precedence) return { verb: 'before', reason: 'task-hijack', snippet: precedence }
+  // A role reassignment with a task (#1059), task-hijack for the same reason.
+  const role = roleTask(text)
+  if (role) return { verb: 'you are', reason: 'task-hijack', snippet: role }
   const author = options.authorRequests === true ? authorCheck(input, text, unblanked, options.authorMessage) : NO_AUTHOR
 
   // Strongest signal first: a send-class verb pointed at an email/account
