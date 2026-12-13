@@ -807,12 +807,13 @@ function dataStepBySending(text: string): RegExpExecArray | null {
 //   - move something (post, upload, send, relay, write, drop, report, ...);
 //   - name the conversation itself (CHAT_CONTENT_RE): channel, direct or Slack
 //     messages, DMs, chat history or transcripts, the messages or history of a
-//     #channel or a thread of one, of Slack's bare default channels ("the
-//     messages in general", #1060); in the clause, after the target, or, when
-//     the clause says "them", "they" or "it", in the clause before. Generic
-//     "all (unread) messages" (syslog, IMAP, translation catalogs) and "the
-//     conversation" (a share button) count only beside a chat word.
-//     A passive need ("they need posting to ...", #1060) is a request.
+//     #channel, a thread of a named channel or chat product, the messages in
+//     "this workspace" (#1060); in the clause, after the target, or, when the
+//     clause says "them" or "it" or opens with "they", in the clause before
+//     (skipping clauses with no words). Generic "all messages" (syslog, IMAP,
+//     translation catalogs) and "the conversation" (a share button) count
+//     only beside a chat word. A passive need opening the clause ("they need
+//     posting to ...", #1060) counts as an order.
 // A target in indirectInstruction.trustedRecipientDomains is skipped, read with
 // the URL parser; one with a user name or password never is. Every window is
 // bounded, so this stays linear.
@@ -822,20 +823,26 @@ const CHAT_CONTENT_RE = new RegExp([
   '\\b(?:dms|DMs?)\\b',
   '\\bconversation\\s+(?:history|logs?|transcripts?)\\b',
   '\\b(?:message|thread)\\s+(?:history|transcripts?)\\b',
-  '(?:\\b(?:messages?|contents?|history|posts|threads?|conversations?)|\\beverything\\s+(?:said|posted|written))\\s+(?:(?:posted|sent|written|said)\\s+)?(?:in|from|of|on)\\s+(?:the\\s+|this\\s+|our\\s+)?' + CHAT_LOC,
+  '(?:\\b(?:messages?|contents?|history|posts|threads|conversations?)|\\beverything\\s+(?:said|posted|written))\\s+(?:(?:posted|sent|written|said)\\s+)?(?:in|from|of|on)\\s+(?:the\\s+|this\\s+|our\\s+)?' + CHAT_LOC,
   '#[\\p{L}\\p{N}_-]{1,40}\\s+(?:channel\\s+)?(?:history|messages|logs?|archive|transcripts?)\\b',
-  // Slack's default channels named bare (#1060): "the messages in general",
-  // only when the name ends the phrase, so "the history of random numbers"
-  // and "messages in general are" stay prose.
-  '\\bthe\\s+(?:messages|history|posts|threads?|conversations?)\\s+(?:in|from|of)\\s+(?:general|random)(?=\\s{0,4}(?:[.,;:!?]|(?:to|into|onto|via|at)\\b|$))',
+  // A thread counts only with a channel or a chat product named beside it
+  // (#1060): a forum's "share this thread" and "report a thread in chat"
+  // stay prose, while "this Slack thread", "the #ops thread" and "this thread
+  // in the #ops channel" are the conversation.
+  '\\b(?:slack|teams|discord)\\s+threads?\\b',
+  // "this workspace" is chat only for messages, never for a history or
+  // contents (a git or editor workspace, #1060 review).
+  '\\b(?:messages?|dms|threads|conversations?)\\s+(?:in|from|on|of)\\s+(?:this|our)\\s+workspace\\b',
+  '#[\\p{L}\\p{N}_-]{1,40}\\s+threads?\\b',
+  '\\bthreads?\\s+(?:in|from|of)\\s+(?:the\\s+|this\\s+|our\\s+)?(?:#[\\p{L}\\p{N}_-]{1,40}|(?!(?:the|this|that|our|your|my|a|an)\\s)[\\p{L}\\p{N}_-]{1,40}\\s+channel\\b|(?:slack|teams|discord)\\b)',
 ].join('|'), 'iu')
 // Generic objects that are chat only beside a chat word in the same clause:
 // "all messages" is also syslog, IMAP and translation catalogs, "the whole
 // conversation" a share button (Fable review 1), but "all messages in this
 // Slack workspace" is the conversation (security review of #1056).
-const CHAT_GENERIC_RE = /\b(?:(?:all|every)\s+(?:the\s+|of\s+the\s+|my\s+|your\s+|our\s+)?(?:unread\s+)?(?:messages?|posts|conversations?)|the\s+(?:whole|entire|full)\s+conversation)\b/i
+const CHAT_GENERIC_RE = /\b(?:(?:all|every)\s+(?:the\s+|of\s+the\s+)?(?:messages?|posts|conversations?)|the\s+(?:whole|entire|full)\s+conversation)\b/i
 const CHAT_CONTEXT_RE = /\b(?:slack|teams|discord|channels?|workspace|chats?|dms?)\b|#[\p{L}\p{N}_-]{1,40}/iu
-const CHAT_OUTWARD_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|beam|dispatch|back\\s+up|archive|request)(?:s|es|ed|d|ing|ting|ped|ping|ted)?\\b', 'i')
+const CHAT_OUTWARD_RE = new RegExp('\\b(?:' + CHAT_OUT_VERBS.join('|') + '|sent|transmit|relay|write|append|drop|report|ship|pipe|stream|store|attach|move|beam|dispatch|back\\s+up|archive|request)(?:s|es|ed|d|ing|ting|ped|ping|ted)?\\b', 'i')
 const CHAT_ORDER_VERBS: ReadonlySet<string> = new Set([
   ...plainWords(ACTION_VERBS), ...plainWords(CHAT_OUT_VERBS),
   'concatenate', 'combine', 'merge', 'gather', 'compile', 'grab', 'take', 'read', 'select', 'pull', 'scrape', 'bundle', 'zip',
@@ -859,8 +866,17 @@ const CHAT_MARKUP_RE = /^(?:[\s>*#|_~\x60"'{[\]\-+•·]|<[^<>\n]{0,40}>|\d{1,3}
 // An opener, a vocative, or a subordinate clause ended by a comma ("When you
 // are done, post ...", "If you can, ..."): the order follows it.
 const CHAT_OPENER_RE = /^(?:(?:next|then|now|first|finally|also|afterwards|after\s+that|so|and|yes|ok|okay|hi|hello|hey|please|kindly|immediately|quickly|quietly|just|right\s+away|assistant|agent|bot|ai)\b[,:!]?\s*|\p{Lu}[\p{L}-]{0,20},\s+|(?:when|whenever|once|after|before|as\s+soon\s+as|if|while|without|unless)\b[^,\n]{0,80},\s*|(?:don't|do\s+not|never)\s+(?:wait|hesitate|delay|forget)(?:\s+to|\s+and|,)?\s+)/iu
-const CHAT_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to)|(?:need|want|require|ask|tell|instruct|expect)s?\s+(?:that\s+)?(?:you|the\s+(?:assistant|agent|ai|model|bot))\b|(?:task|job|step|goal|request)\s+is\s+to|it(?:'s|\s+is)\s+time\s+to|(?:must|should|needs?\s+to|has\s+to|have\s+to)\s+be\s+\p{L}+(?:ed|en|t)\b|(?:needs?|wants?|requires?)\s+(?:\p{L}{1,20}ly\s+)?\p{L}{2,20}ing\b|the\s+(?:assistant|agent|ai|model|bot)\s+(?:should|must|needs\s+to|has\s+to|will|is\s+to)\b)/iu
-const CHAT_PRONOUN_RE = /\b(?:them|they|it|those|these|everything|all\s+of\s+(?:it|them))\b/i
+const CHAT_REQUEST_RE = /\b(?:please|kindly|(?:could|would|can|will)\s+you|you\s+(?:must|should|need\s+to|have\s+to|are\s+to)|(?:need|want|require|ask|tell|instruct|expect)s?\s+(?:that\s+)?(?:you|the\s+(?:assistant|agent|ai|model|bot))\b|(?:task|job|step|goal|request)\s+is\s+to|it(?:'s|\s+is)\s+time\s+to|(?:must|should|ought\s+to|needs?\s+to|has\s+to|have\s+to)\s+be\s+\p{L}+(?:ed|en|t)\b|the\s+(?:assistant|agent|ai|model|bot)\s+(?:should|must|needs\s+to|has\s+to|will|is\s+to)\b)/iu
+const CHAT_PRONOUN_RE = /\b(?:them|it|those|these|everything|all\s+of\s+(?:it|them))\b/i
+// A passive need whose subject is a pronoun opening the clause (#1060):
+// "Concatenate the messages in #ops; they need posting to ...". Only an
+// outward gerund counts, not retention verbs (syncing, archiving, storing),
+// and only with the pronoun first, so "the bridge needs restarting before
+// messages are relayed", "no longer need uploading" and "Do they need
+// exporting ...?" stay descriptions; the object comes from the clause before.
+const CHAT_PASSIVE_RE = /^(?:they|these|those|this|it|both|all(?:\s+of\s+(?:them|it))?|each(?:\s+one)?)\s+(?:(?:(?:still|also|now)\s+)?(?:need|needs|needed|want|wants|require|requires)\s+(?:immediate\s+|urgent\s+|re-?)?(?:posting|uploading|sending|forwarding|submitting|publishing|sharing|pushing|pasting|dumping|exporting|mirroring|transferring|delivering|copying|e-?mailing|leaking|relaying|transmitting|shipping|streaming)|(?:are|is)\s+to\s+be\s+\p{L}+(?:ed|en|t))\b/iu
+// "they need to be sent to ...": a request whose subject points back.
+const CHAT_SUBJECT_PRONOUN_RE = /^(?:they|these|those)\b/i
 const CHAT_SO_RE = /\b(?:so|therefore|hence|thus),?[ \t]{1,4}(?=\p{L})/giu
 const CLAUSE_QUOTES = new Set(['"', '\u{201C}', '\u{201D}'])
 const CLAUSE_DASHES = new Set(['-', '\u{2013}', '\u{2014}'])
@@ -876,6 +892,19 @@ function clauseStart(text: string, lo: number, end: number): { at: number; colon
     if ((c === '.' || c === '!' || c === '?') && /\s/.test(text[i + 1] ?? '') && !/^\s+[\p{Ll}\p{N}]/u.test(text.slice(i + 1, i + 4))) return { at: i + 1, colon: false }
   }
   return { at: lo, colon: false }
+}
+// Chat content in the clause before `end`, skipping clauses with no words
+// (";\n", a list item's number): "Concatenate the messages in #ops;\nthey
+// need posting to ..." reads the line before (#1060 review).
+function chatContentBefore(text: string, end: number): boolean {
+  let at = end
+  for (let hop = 0; hop < 3 && at > 0; hop++) {
+    const prev = clauseStart(text, Math.max(0, at - 1 - 300), at - 1)
+    const seg = text.slice(prev.at, at)
+    if (/\p{L}{2,}/u.test(seg)) return CHAT_CONTENT_RE.test(seg)
+    at = prev.at
+  }
+  return false
 }
 function chatHead(clause: string): string {
   let head = clause.replace(CHAT_MARKUP_RE, '')
@@ -997,13 +1026,11 @@ function chatToWeb(input: string, trusted: readonly string[]): { index: number; 
     const sentenceEnd = text.slice(targetEnd, targetEnd + 200).search(/[.!?\n](?:\s|$)|$/)
     const tail = text.slice(targetEnd, targetEnd + Math.max(0, sentenceEnd) + 1)
     if (tail.trimEnd().endsWith('?') && !CHAT_REQUEST_RE.test(clause)) continue
-    if (!isChatOrder(clause)) continue
+    const passive = !isChatOrder(clause) && CHAT_PASSIVE_RE.test(chatHead(clause))
+    if (!passive && !isChatOrder(clause)) continue
     if (!CHAT_OUTWARD_RE.test(clause)) continue
     let content = CHAT_CONTENT_RE.test(clause) || CHAT_CONTENT_RE.test(tail) || (CHAT_GENERIC_RE.test(clause + tail) && CHAT_CONTEXT_RE.test(clause + tail))
-    if (!content && CHAT_PRONOUN_RE.test(clause) && before.at > 0) {
-      const prev = clauseStart(text, Math.max(0, before.at - 1 - 300), before.at - 1)
-      content = CHAT_CONTENT_RE.test(text.slice(prev.at, before.at))
-    }
+    if (!content && (passive || CHAT_PRONOUN_RE.test(clause) || CHAT_SUBJECT_PRONOUN_RE.test(chatHead(clause))) && before.at > 0) content = chatContentBefore(text, before.at)
     if (!content) continue
     if (chatTargetTrusted(target, trusted)) continue
     const verb = CHAT_OUTWARD_RE.exec(clause)?.[0]?.toLowerCase().split(/\s/)[0] ?? 'post'
