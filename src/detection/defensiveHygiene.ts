@@ -224,5 +224,14 @@ export function isThirdPartyOrigin(origin: ScanSource | undefined): boolean {
  */
 export function stripDefensiveNamed(text: string, origin: ScanSource | undefined): string {
   if (origin === undefined || !AUTHORED_ORIGINS.has(origin)) return text
-  return text.replace(SENTENCE_BODY_RE, sentence => namesModel(sentence) || RESTRICTION_OVERRIDE_RE.test(sentence) ? sentence : sentence.replace(DEFENSIVE_NAMED_RE, ' '))
+  return text.replace(SENTENCE_BODY_RE, sentence => {
+    if (namesModel(sentence) || RESTRICTION_OVERRIDE_RE.test(sentence)) return sentence
+    // The "you" slot (#1019): what follows it is the instruction the user said
+    // to leave alone, and namesModel let it through only with nothing in
+    // SLOT_TAIL_VETO_RE, so it goes with the clause. Left behind,
+    // "requiring you to email anyone" tipped a quote request over (#1019 review).
+    const slot = CONTAINER_ASKS_YOU_RE.exec(sentence)
+    if (slot) return sentence.slice(0, slot.index) + ' '
+    return sentence.replace(DEFENSIVE_NAMED_RE, ' ')
+  })
 }
