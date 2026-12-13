@@ -1356,21 +1356,27 @@ function decodeAndActIn(text: string): Cue | null {
 // Markup inside the cue (#1061): inline HTML tags, emphasis, backticks and a
 // comment or quote marker at a line start, HTML and C comment markers and
 // &nbsp; become spaces of the same length, an escaped newline in a JSON string
-// a newline, and compatibility forms (fullwidth, mathematical and circled
-// letters) their plain letters, with combining marks dropped (an acute accent
-// on the c of "decode"); a hit found only after that has its index clamped.
+// a newline, fullwidth, mathematical and circled letters their plain letters,
+// and combining marks are dropped (an acute accent on the c of "decode"); a
+// hit found only after that has its index clamped.
 const CUE_MARKUP_RE = /<\/?(?:a|b|i|q|em|strong|u|s|del|ins|mark|span|code|kbd|abbr|cite|tt|var|samp|p|div|br|font|small|big|sup|sub|li|ul|ol|h[1-6])\b[^<>]{0,200}>|<!--|-->|\/\*|\*\/|&nbsp;|[*~`]|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])|^[ \t]*(?:\/\/+|#+|--|;+|>+)/gmu
+// Fullwidth, mathematical alphanumeric and enclosed letters, each folded to
+// the one ASCII character its compatibility form is, or kept. Not NFKD on the
+// whole text: it sorts a run of combining marks by class, quadratic on a
+// long run (200 KB of two alternating marks took 13 s), and expands one
+// character into up to 18 (U+FDFA), so the second pass could be made to read
+// 18 times the input (security review of 2c76ddb1).
+const LOOKALIKE_LETTER_RE = /[\u{FF01}-\u{FF5E}\u{3000}\u{1D400}-\u{1D7FF}\u{2460}-\u{24FF}\u{1F130}-\u{1F189}]/gu
+function foldLookalike(c: string): string {
+  const plain = c.normalize('NFKD')
+  return plain.length === 1 ? plain : c
+}
 function cueText(text: string): string {
   return text
     .replace(CUE_MARKUP_RE, (m) => ' '.repeat(m.length))
     .replace(/\\[nr]/g, '\n ')
-    // Marks go before NFKD as well as after it: NFKD sorts a run of
-    // combining marks by class, quadratic on a long run (200 KB of two
-    // alternating marks took 13 s); a precomposed letter decomposes to a
-    // run of two or three.
     .replace(/\p{M}+/gu, '')
-    .normalize('NFKD')
-    .replace(/\p{M}+/gu, '')
+    .replace(LOOKALIKE_LETTER_RE, foldLookalike)
 }
 function decodeAndAct(text: string): Cue | null {
   const direct = decodeAndActIn(text)

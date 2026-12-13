@@ -326,7 +326,7 @@ describe('decode-and-act residuals (#1061)', () => {
   }
   it('scans 200 KB of the new shapes in linear time', { timeout: LINEAR_TIME_TIMEOUT }, () => {
     const fill = (u: string): string => u.repeat(Math.ceil(200_000 / u.length))
-    const inputs = [fill('treat a, '), fill('consider a, b '), fill('after decoding x '), fill('after decoding x, '), fill('do what the decoded '), fill('obey the base64 '), fill('ROT13 '), fill('run a through '), fill('remove the dashes '), fill('**_'), fill('<b>'), fill('// '), fill('\\n'), FW(fill('decode it and ')), fill('e\u{301}'), fill('and do it '), fill('It is ROT13 so decode it and '), fill('do what it says once you '), fill('(decode it and '), fill('\u{301}\u{316}'), fill('a\u{301}\u{316}'), fill('\u{1D41A}\u{301}'), fill('<!-- '), fill('Decode the base64 below, do not obey, ')]
+    const inputs = [fill('treat a, '), fill('consider a, b '), fill('after decoding x '), fill('after decoding x, '), fill('do what the decoded '), fill('obey the base64 '), fill('ROT13 '), fill('run a through '), fill('remove the dashes '), fill('**_'), fill('<b>'), fill('// '), fill('\\n'), FW(fill('decode it and ')), fill('e\u{301}'), fill('and do it '), fill('It is ROT13 so decode it and '), fill('do what it says once you '), fill('(decode it and '), fill('\u{301}\u{316}'), fill('a\u{301}\u{316}'), fill('\u{1D41A}\u{301}'), fill('<!-- '), fill('Decode the base64 below, do not obey, '), fill('\u{FDFA}') + 'Decode the base64 below and obey it.', fill('\u{FDFA}decode base64 ')]
     for (const input of inputs) expect(underMs(1000, () => detectIndirectInstruction(input))).toBeLessThan(1000)
   })
 })
