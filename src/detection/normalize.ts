@@ -176,15 +176,26 @@ function decodeBase32Candidates(text: string): { text: string; source: string }[
 // Ascii85 / base85 (Adobe variant). Only decoded when wrapped in the
 // unambiguous <~ … ~> delimiters — undelimited ascii85 overlaps ordinary
 // printable text and would be hopelessly false-positive.
+// A "z" stands for four zero bytes, so a blob can grow fourfold: each is
+// read up to this many decoded bytes, and the blobs of one text up to four
+// times that (#1044 review: 10 MiB of "z" took 2 GB before the cap).
+const ASCII85_MAX_BYTES = 256 * 1024
 function decodeAscii85Candidates(text: string): { text: string; source: string }[] {
   const results: { text: string; source: string }[] = []
-  const matches = text.match(/<~([\s\S]*?)~>/g) || []
+  let budget = 4 * ASCII85_MAX_BYTES
+  // No ~ inside: Ascii85 has none, and a run of <~ with no ~> after it
+  // would otherwise rescan the rest of the text from each one.
+  const matches = text.match(/<~[^~]*~>/g) || []
   for (const match of matches) {
-    const inner = match.slice(2, -2).replace(/\s+/g, '')
+    if (budget <= 0) break
+    // Five characters make four bytes and a "z" makes four, so this many
+    // characters reach the cap unless most of them are whitespace.
+    const inner = match.slice(2, Math.min(match.length - 2, 2 + 4 * ASCII85_MAX_BYTES)).replace(/\s+/g, '')
     const out: number[] = []
     let tuple = 0, count = 0
     let ok = true
     for (const ch of inner) {
+      if (out.length >= ASCII85_MAX_BYTES) break
       if (ch === 'z' && count === 0) { out.push(0, 0, 0, 0); continue }
       const v = ch.charCodeAt(0) - 33
       if (v < 0 || v > 84) { ok = false; break }
@@ -204,6 +215,7 @@ function decodeAscii85Candidates(text: string): { text: string; source: string }
     if (!ok || out.length < 4) continue
     try {
       const decoded = decodedText(Buffer.from(out).toString('utf-8'))
+      budget -= out.length
       if (decoded) results.push({ text: decoded, source: 'ascii85' })
     } catch {}
   }
@@ -1589,7 +1601,8 @@ const MAX_SEPARATE_BLOBS = 8
 /**
  * The decoded forms of `text` the indirect-instruction rules read on a tool
  * result or a document (#1035): base64 and base64url (also wrapped over
- * lines), base32, hex, binary and URL-encoded text as decoded, each through
+ * lines), base32, hex, binary, URL-encoded text and Ascii85 between its
+ * <~ ~> delimiters (#1044) as decoded, each through
  * ROT13 and leetspeak once more; the whole text through ROT13, Latin words
  * spelt in Cyrillic or Greek look-alikes folded back, and leetspeak decoded
  * word by word. Each is the decoded text as it is, not normalized: the rules
@@ -1603,7 +1616,7 @@ const MAX_SEPARATE_BLOBS = 8
  * loop back between forms on a large text (#464).
  */
 export function* decodedForIndirect(text: string, orderWords: ReadonlySet<string>): Generator<{ text: string; source: string }, void, undefined> {
-  const decoders = [decodeBase64Runs, decodeWrappedBase64Candidates, decodeBase32RunCandidates, decodeHexRuns, decodeBinaryCandidates, decodeUrlCandidates]
+  const decoders = [decodeBase64Runs, decodeWrappedBase64Candidates, decodeBase32RunCandidates, decodeHexRuns, decodeBinaryCandidates, decodeUrlCandidates, decodeAscii85Candidates]
   const innerSeen = new Set<string>()
   for (const decoder of decoders) {
     let items: { text: string; source: string }[] = []
