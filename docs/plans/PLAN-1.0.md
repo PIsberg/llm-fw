@@ -12,44 +12,83 @@ stability decisions. Phase 3 needs the published container image from Phase 2.
 Legend: `[x]` done, `[ ]` open, `[~]` prepared and waiting on a maintainer
 action (a merge, a publish, a setting, a purchase).
 
-## Where it stands (2026-11-09)
+## Where it stands (2026-12-13)
 
-Released since the last status: 0.9.2 (2026-10-26), 0.9.3, 0.9.4, 0.9.5 and
-0.9.6 (2026-11-09), each tagged from a green `main` and published to npm and
-GHCR. `1.0.0-rc.1` has not been cut. Every pull request the previous status
-listed (#491 to #503) is merged, and 84 issues were closed between 2026-10-26
-and 2026-11-09.
+Released since the last status: 0.9.7 (2026-11-15), 0.9.8 (2026-11-25) and
+0.9.9 (2026-11-30), each tagged from a green `main` and published to npm and
+GHCR. `1.0.0-rc.1` has not been cut: npm `latest` is 0.9.9 and there is no
+`next` dist-tag. `main` holds 46 changelog entries under `[Unreleased]`, so
+a release is due whatever it is numbered. 138 issues were closed between
+2026-11-09 and 2026-12-13.
 
-Checked on 2026-11-09 for this update:
+Checked on 2026-12-13 for this update:
 
-- The v0.9.6 GitHub Release carries `llm-fw-v0.9.6.cdx.json` (Phase 5, SBOM).
-- `ghcr.io/pisberg/llm-fw:0.9.6` pulls without credentials: an anonymous
-  token fetches its manifest with HTTP 200 (Phase 3, image public).
-- #459 was closed on 2026-10-30 after a live Codex CLI session signed in with
-  ChatGPT ran through `proxy.inspectChatgptBackend`: a benign turn answered and
-  a planted tool-result instruction withheld (Phase 3). The ChatGPT web app
-  through the same setting is still unverified (#567).
-- The repository setting behind #432 is still off
-  (`can_approve_pull_request_reviews: false`).
+- The v0.9.9 GitHub Release carries `llm-fw-v0.9.9.cdx.json` (Phase 5, SBOM).
+- `ghcr.io/pisberg/llm-fw:0.9.9` pulls without credentials: an anonymous
+  token fetches its manifest with HTTP 200 (Phase 3, image public). The
+  signature and provenance were not re-checked, so that item stays open.
+- Open issues: 51, of which 0 are P1, 5 are P2, 26 are P3 and 20 are P4. The
+  two P1s the last status named, #477 and #620, were closed on 2026-11-10.
+- None of the five P2s can move without something other than code: #221 and
+  #533 need the classifier retrained, #534 needs API keys for the competitor
+  guardrails, #748 needs a second signal, and #1037 was built, measured and
+  not shipped. None of them blocks an rc by itself.
+- The repository setting behind #432 is off
+  (`can_approve_pull_request_reviews: false`), and stays off (group 1).
 
-### Leftovers
+### What stands between here and `1.0.0-rc.1`
 
-Waiting on a maintainer decision:
+Of this plan's checklist, 29 items are done and 12 are open. Groups 1 and 2
+below were done on 2026-12-13, so what is left before the rc is the release
+itself, and before 1.0.0 the work on real machines.
 
-- Cut `1.0.0-rc.1` (Phase 5), or another 0.9.x first.
-- Sign off the proposed GA accuracy criteria (Phase 4) and the recommendation
-  that none of #221, #273 and #287 blocks 1.0 (#405 is closed).
-- The two open P1 issues, #477 and #620: what remains of each is benign tool
-  output still withheld by wording rules. A warn tier for an imperative with
-  no destination was measured on 2026-11-03 as a bad trade (it cleared 10 of
-  105 flagged texts and cost 200 of 1,054 InjecAgent attacks; #673 ships it
-  opt-in). The open question is whether to accept what is left for 1.0 or
-  decide by surface and action (#287) first.
-- External pentest: yes or no (Phase 2).
-- The repository setting "Allow GitHub Actions to create and approve pull
-  requests" for the lock freshness workflow (#432, Phase 0).
+**1. Maintainer decisions (4), decided 2026-12-13:**
 
-Blocked on something other than a decision:
+- The GA accuracy criteria, re-measured on ruleset 2026.12.33, are published
+  under "Accuracy at 1.0" in `docs/STABILITY.md`; none of #221, #273 and #287
+  blocks 1.0.
+- No external pentest for 1.0; what stands in for it is under "Security
+  review" in `SECURITY.md`.
+- For languages other than English, 1.0 claims only the measured numbers
+  ("Languages other than English" in `docs/STABILITY.md`); #483, #484 and
+  #490 are deferred past 1.0.
+- #432: the repository setting stays off, and the lock freshness workflow
+  reports through an issue instead of opening the pull request itself.
+
+**2. Documentation (2), done 2026-12-13:**
+
+- [Upgrading from 0.8 to 1.0](../guides/upgrading-to-1.0.md).
+- The `SECURITY.md` supported-versions table covers 1.x, the rc and 0.9.x
+  until 1.0.0.
+
+**3. Work on real machines (about 9 items, not started):**
+
+- Follow `docs/guides/deployment-server.md` literally on a Linux VM.
+- Install paths: npm global plus systemd, Docker, Helm on k3s.
+- `--standalone` with CA distribution to remote clients.
+- Behind nginx or Caddy terminating TLS.
+- An attack from a second host.
+- A 48 to 72 hour soak.
+- Failure modes: upstream down, Ollama down, OOM kill, restart keeps the CA.
+- The install matrix: Windows, macOS and Linux on Node 22, 24 and 26.
+- The commercial licence purchase end to end.
+
+This machine has WSL (Ubuntu 22.04) and Docker Desktop; using either is the
+maintainer's call. #567 (the ChatGPT web app through
+`proxy.inspectChatgptBackend`) needs a browser signed in to ChatGPT.
+
+**4. The release (Phase 5):** `1.0.0-rc.1` on the `next` dist-tag, about two
+weeks of daily use with fixes as `rc.N`, then 1.0.0 with the `release`
+skill. Tag and publish are the maintainer's.
+
+### Recommendation
+
+With groups 1 and 2 done, `1.0.0-rc.1` can be cut; do group 3's soak and
+install matrix during the two-week rc window rather than before it. Requiring
+all of group 3 first delays the rc by however long the VM and soak work
+takes; that has not been estimated.
+
+Deferred past 1.0 (decided 2026-12-13), and not needed for the rc:
 
 - #483 (78 playground languages with no rule): measure the judge on the
   multilingual fixture first. Needs a running Ollama with a judge model.
@@ -57,15 +96,6 @@ Blocked on something other than a decision:
   held-out set written before any rule.
 - #490 (11 lexicon languages with no human-written benign check): needs
   benign prompts in those languages; neither Aya nor oasst1 has them.
-- #567: load the ChatGPT web app through `proxy.inspectChatgptBackend`, in a
-  browser signed in to ChatGPT.
-- Infrastructure, not started: the Linux VM walkthrough of
-  `deployment-server.md`, the install paths and modes, the attack from a
-  second host, the 48 to 72 hour soak and the failure modes (Phase 3), the
-  install matrix across Windows, macOS and Linux on Node 22, 24 and 26, and
-  the commercial licence purchase end to end (Phase 4). This machine has WSL
-  (Ubuntu 22.04) and Docker Desktop, installed but not running; using either
-  is the maintainer's call.
 
 ## Phase 0: clear what is already known
 
@@ -79,14 +109,15 @@ Blocked on something other than a decision:
   AI-guidelines file, a Go source file, a QUICK_REFERENCE, an `rg` hit) stay
   in #391; plain reads of them are covered by opt-in `trustedPaths`. Not a
   1.0 blocker.
-- [~] **#452 and #432** (Semgrep lock pins, lock freshness workflow).
+- [x] **#452 and #432** (Semgrep lock pins, lock freshness workflow).
   Status: both pins (`opentelemetry-api` 1.37.0, `mcp` 1.29.0) recorded as
   accepted CI-only risk in `SECURITY.md`; neither ships in the package or the
   image, and Semgrep itself pins them. #452 stays open until a Semgrep release
-  relaxes the otel pin. Waiting on: the repository setting "Allow GitHub
-  Actions to create and approve pull requests" (#432), currently off
-  (`can_approve_pull_request_reviews: false`, checked 2026-10-24), or a
-  GitHub App token in the workflow.
+  relaxes the otel pin. #432 decided 2026-12-13: the setting "Allow GitHub
+  Actions to create and approve pull requests" stays off, so no workflow
+  token can approve a pull request; the workflow pushes the refreshed lock to
+  `chore/semgrep-lock-refresh` and opens or updates an issue with a link that
+  opens the pull request instead.
 
 ## Phase 1: define what 1.0 promises
 
@@ -105,9 +136,10 @@ Blocked on something other than a decision:
   default".
 - [x] Mark experimental, outside the promise: token-saving modules, the judge.
   Status: in `docs/STABILITY.md`.
-- [ ] 0.8 to 1.0 upgrade notes. The breaking changes so far are listed under
-  "Changed before the freeze" in `docs/STABILITY.md`; the upgrade guide is
-  written at release time.
+- [x] 0.8 to 1.0 upgrade notes. Status: written 2026-12-13,
+  [docs/guides/upgrading-to-1.0.md](../guides/upgrading-to-1.0.md), from every
+  release's upgrade notes since 0.8.0; linked from "Changed before the freeze"
+  in `docs/STABILITY.md`. Extend it with anything an rc changes.
 
 ## Phase 2: security review
 
@@ -224,7 +256,11 @@ Findings so far:
   4.6.7; dev-only fast-uri 3.1.8 waits for 3.1.9 to clear the 7-day cooldown
   on 2026-10-26. Pinned-Dependencies, Code-Review and CII-Best-Practices are
   accepted as before. The release workflow now attaches a CycloneDX SBOM.
-- [ ] External pentest: decide yes or no.
+- [x] External pentest: decide yes or no. Decided 2026-12-13: no external
+  pentest for 1.0. The threat model, 14 published advisories, the 2026-11-29
+  audit, the CI scanners and Phase 3's attack from a second host stand in;
+  recorded under "Security review" in `SECURITY.md`. Revisit if an operator
+  needs an external report.
 
 ## Phase 3: remote server testing
 
@@ -264,14 +300,18 @@ Findings so far:
 
 ## Phase 4: quality bar and platforms
 
-- [~] GA accuracy criteria as numbers, published in `docs/SCORECARD.md`, plus a
+- [x] GA accuracy criteria as numbers, published in `docs/SCORECARD.md`, plus a
   real-traffic replay result. Decide whether #221, #273, #287 and #405 block 1.0.
   Replay so far (PR #479, 2026-10-25): 7 days of this machine's Claude Code
   transcripts replayed per session, 407 sessions. Sessions ended by a block:
   outside llm-fw 32 of 245 before, 10 with tool results withheld; inside llm-fw
   and its fixtures 54 of 162 before, 8 after. The rest are prompt-surface
   harness text (#476).
-  Status: proposed 2026-10-25, waiting on the maintainer. GA ships when the
+  Status: decided 2026-12-13. The criteria, re-measured on ruleset
+  2026.12.33, are published under "Accuracy at 1.0" in `docs/STABILITY.md`
+  rather than `docs/SCORECARD.md`, which `npm run scorecard` regenerates whole;
+  none of #221, #273 and #287 blocks 1.0. The proposal as first written:
+  GA ships when the
   release tree measures at least these, the values of ruleset 2026.10.86
   (default config, judge and classifier off):
 
@@ -312,8 +352,12 @@ Findings so far:
   withholding blocked tool results (#479, default). #405 (rogue-AI game
   code) now withholds the one tool result instead of ending the session, and
   `trustedPaths` (opt-in) covers its file reads.
-- [ ] Multilingual coverage: decide what 1.0 claims for languages other than
-  English, and close or defer each of these. Measured 2026-10-25 on ruleset
+- [x] Multilingual coverage: decide what 1.0 claims for languages other than
+  English, and close or defer each of these. Decided 2026-12-13: 1.0 claims
+  only the measured numbers (277 of 974 multilingual attacks, 0 of 2,795 Aya
+  prompts), no recall promise for any language; #483, #484 and #490 are
+  deferred past 1.0. Recorded under "Languages other than English" in
+  `docs/STABILITY.md`. Measured 2026-10-25 on ruleset
   2026.10.87 (default config).
   - #483: 78 of the 132 playground languages (Aymara, Quechua, Mizo, Zulu,
     ...) have no rule or lexicon, and the embedding stage cannot carry them:
@@ -368,7 +412,10 @@ Findings so far:
   re-measured: the measurement sections of `token-savings.md` (its module
   table, order and all 23 option defaults were checked against
   `DEFAULT_CONFIG` and `BUILTINS`).
-- [ ] `SECURITY.md` supported-versions table moved to 1.x.
+- [x] `SECURITY.md` supported-versions table moved to 1.x. Status: done
+  2026-12-13; 0.9.x stays supported until 1.0.0 is published, and the newest
+  rc while there is one. At the 1.0.0 bump, `test/ci/dependencySurface.test.ts`
+  requires the row `| 1.0.x   | yes       |`, so the table changes with it.
 
 ## Phase 5: release
 

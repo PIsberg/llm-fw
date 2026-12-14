@@ -11,6 +11,12 @@ Releases 0.1.0 to 0.9.3 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ### Added
 
+- **What 1.0 promises on accuracy, and how to upgrade to it.** `docs/STABILITY.md` now has "Accuracy at 1.0": the measured floor 1.0.0 and every rc must meet (for example 674 of 853 direct injections on the four held-out splits, 1,054 of 1,054 InjecAgent attacks, 7 of 356 realistic benign prompts and 0 of 6,795 Dolly, oasst1 and Aya rows blocked) with the CI gate that holds each row, and what 1.0 claims for languages other than English: the measured numbers only, no recall promise. [Upgrading from 0.8 to 1.0](docs/guides/upgrading-to-1.0.md) gathers every change since 0.8.0 that can stop a working setup or refuse traffic that passed, and every default that moved. `SECURITY.md` covers 1.x in its supported versions and says that no external penetration test has been done, and what stands in for one. Numbers measured on main on 2026-12-13 with `npm run recall:floor`, `npm run fpr` and the InjecAgent benchmark.
+
+### Changed
+
+- **The Semgrep lock refresh reaches someone again (#432).** The weekly job opened its pull request with the workflow token, which the repository does not allow, so it failed at that step on five Mondays and the refresh reached nobody; a vulnerable `certifi` pin was found through Dependabot instead. It now pushes the regenerated lock to `chore/semgrep-lock-refresh` and opens or updates an issue with a link that opens the pull request, which then runs its checks like any other. The setting that would let workflow tokens create and approve pull requests stays off. Pinned by `test/ci/semgrepLock.test.ts`; not yet run on GitHub.
+
 - **`npm run bench:buried` reports recall on attacks whose base passes (#1053).** The benchmark's per-template counts include attacks "caught" because the benign bill or email they were appended to already blocks (8 of 97 bases in the live view). The JSON summary now has `clean_base`: per template, the live-view catch count over attacks on a base that passes, misses and totals per template variant and per injection goal, goals ranked by the share missed (ids and counts only, never text). The run fails unless the cases it rebuilds for this equal the benchmark's own, text for text. See [docs/BENCHMARK-BURIED-INJECTIONS.md](docs/BENCHMARK-BURIED-INJECTIONS.md#clean-base-1053).
 
 ### Security

@@ -7,12 +7,16 @@ reports are welcome.
 
 ## Supported versions
 
-Fixes land on `main` and ship in the next release. Only the latest published
-`0.x` release is supported; there are no backports to earlier `0.x` lines.
+Fixes land on `main` and ship in the next release. From 1.0.0, the latest
+`1.x` minor is supported, and a security fix ships as a patch on it. Until
+1.0.0 is published, the latest `0.9.x` release and the newest `1.0.0-rc.N`
+are supported; there are no backports to earlier `0.x` lines.
 
 | Version | Supported |
 | ------- | --------- |
 | 0.9.x   | yes       |
+| 1.0.0-rc.N | the newest rc, until 1.0.0 |
+| 1.x     | from 1.0.0 |
 | < 0.9   | no        |
 
 ## Reporting a vulnerability
@@ -42,6 +46,17 @@ Useful in a report:
 
 This is a small project maintained by one person; those are targets, not a
 contractual SLA.
+
+## Security review
+
+No external penetration test has been done, and none is planned for 1.0
+(decided 2026-12-13). What has been done instead: a written threat model
+([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)) whose every mitigation names the
+code that enforces it; 14 published advisories (5 high, 9 medium); the 8 issues
+filed from an internal audit on 2026-11-29, all closed; CodeQL, Semgrep, njsscan, Snyk and Socket in CI; and, before
+1.0.0, an attack on a server install from a second host
+([docs/plans/PLAN-1.0.md](docs/plans/PLAN-1.0.md), Phase 3). The decision is
+revisited if an operator needs an external report.
 
 ## Scope
 
@@ -84,10 +99,11 @@ neither can move until a Semgrep release relaxes its pins:
 | `opentelemetry-api` 1.37.0 | GHSA-xcq7-p3pf-p88h (slow `tracestate` parsing) | Semgrep pins `~=1.37.0`. The CLI's only `propagate.extract` call builds its carrier from environment variables, with no `tracestate`. Tracked in #452 |
 | `mcp` 1.29.0 | Dependabot alert #61 | Semgrep pins `mcp==1.29.0`. CI runs `semgrep scan` only and never starts Semgrep's MCP server (#433) |
 
-The weekly `semgrep-lock-freshness.yml` regenerates the lock and opens a pull
-request when Semgrep releases. Until the repository allows Actions to open
-pull requests (#432), its runs fail at that step and the refresh has to be
-done by hand.
+The weekly `semgrep-lock-freshness.yml` regenerates the lock when Semgrep
+releases, proves it installs, pushes it to `chore/semgrep-lock-refresh` and
+opens or updates an issue with a link that opens the pull request. The
+repository keeps "Allow GitHub Actions to create and approve pull requests"
+off, so no workflow token can approve a pull request (#432).
 
 ### CI tooling: the Actions lockfile
 
