@@ -125,7 +125,7 @@ Each gate covers something the others do not:
 | npm allowlist, `.github/npm-allowlist.json` | `npm run deps:check`; first step of `Build & Test` and of the publish job, before `npm ci` | a package name nobody approved, a development package that became a runtime one, a tarball from anywhere but registry.npmjs.org or under another package's name, an entry with no sha512 hash, a licence not approved for its group |
 | `--ignore-scripts` | every `npm ci` in the workflows and the Dockerfile | dependency install scripts, also on npm 10, which does not read `allowScripts` |
 | `allowScripts` in `package.json` | npm 11.16 and later, on a contributor's machine | install scripts; every entry is `false`, and `strict-allow-scripts` makes an undecided one an error |
-| `.npmrc` | `npm install` and `npm update` in this repository | a release younger than 7 days (`min-release-age`), git and URL dependencies |
+| `.npmrc` | `npm install` and `npm update` in this repository | a release younger than 7 days (`min-release-age`), git dependencies. A URL dependency is refused by the allowlist |
 | `npm audit signatures` | `Build & Test (Node 26)` and the publish job | a tarball the registry did not sign, or an attestation that does not verify |
 | `npm audit`, dependency review | `Build & Test (Node 22)`, every pull request | known advisories, in development packages too |
 

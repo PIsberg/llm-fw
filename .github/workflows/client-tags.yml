@@ -61,9 +61,12 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Download the newest Claude Code build
+        # Outside the checkout: its .npmrc holds releases back 7 days, and this
+        # check is about the one published today. The file is read, never run.
         run: |
-          npm pack @anthropic-ai/claude-code-linux-x64@latest --pack-destination "$RUNNER_TEMP"
-          tar -xzf "$RUNNER_TEMP"/anthropic-ai-claude-code-linux-x64-*.tgz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          npm pack @anthropic-ai/claude-code-linux-x64@latest
+          tar -xzf anthropic-ai-claude-code-linux-x64-*.tgz
 
       - name: Compare its tags with the committed list
         run: npm run client-tags -- --from "$RUNNER_TEMP/package/claude" --check

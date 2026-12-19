@@ -86,6 +86,15 @@ describe('npm allowlist', () => {
   })
 })
 
+describe('the Client Tags check and the release delay', () => {
+  it('downloads the newest Claude Code build from outside the repository, where .npmrc does not apply', () => {
+    // Inside it, min-release-age picks a build a week old and the check stays
+    // green on tags the newest release no longer has.
+    const step = read('.github/workflows/client-tags.yml').split(/\n(?=\s*- name:)/).find((s) => s.includes('npm pack @anthropic-ai/'))
+    expect(step).toMatch(/cd "\$RUNNER_TEMP"\n\s+npm pack @anthropic-ai\/claude-code-linux-x64@latest/)
+  })
+})
+
 describe('npm supply-chain settings', () => {
   const workflows = readdirSync(join(ROOT, '.github/workflows')).filter((f) => f.endsWith('.yml'))
   const commands = (text: string): string[] =>
@@ -114,11 +123,15 @@ describe('npm supply-chain settings', () => {
     expect(read('.github/workflows/dependency-review.yml')).toMatch(/fail-on-scopes: runtime, development, unknown/)
   })
 
-  it('holds back fresh releases and refuses git, URL and unreviewed-script installs', () => {
+  it('holds back fresh releases and refuses git and unreviewed-script installs', () => {
     const npmrc = read('.npmrc').split('\n')
-    for (const line of ['min-release-age=7', 'allow-git=none', 'allow-remote=none', 'strict-allow-scripts=true']) {
+    for (const line of ['min-release-age=7', 'allow-git=none', 'strict-allow-scripts=true']) {
       expect(npmrc).toContain(line)
     }
+    // npm 11.21.3, which Node 26 bundles, then refuses registry tarballs too in
+    // `npm pack <name>` (EALLOWREMOTE, PR #1072). The allowlist refuses a URL
+    // dependency, and npm 12 does by default.
+    expect(npmrc.some((l) => l.startsWith('allow-remote'))).toBe(false)
     // The same delay Dependabot applies.
     expect(read('.github/dependabot.yml')).toMatch(/default-days: 7/)
   })
