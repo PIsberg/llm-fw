@@ -83,9 +83,10 @@ async function main(): Promise<void> {
   const page = await browser.newPage({ viewport: { width: 1360, height: 760 }, deviceScaleFactor: 2 })
   await page.goto(`http://127.0.0.1:${PORT}/?token=${LOCAL_TOKEN}`, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.event-row', { timeout: 10_000 })
-  // Let the stat counters and chips settle.
+  // Let the stat counters and chips settle: every row in, and no finite animation still running.
   await page.waitForFunction(() => document.querySelectorAll('.event-row').length >= 6, { timeout: 10_000 })
-  await page.waitForTimeout(400)
+  await page.waitForFunction(() => document.getAnimations().every((a) =>
+    a.playState !== 'running' || a.effect?.getComputedTiming().endTime === Infinity), { timeout: 10_000 })
 
   await page.locator('.container').screenshot({ path: outPath })
   await browser.close()
