@@ -75,6 +75,10 @@ Each can be put back with the setting named.
   scan and refused when it cannot be.
 - **The gateway runs the response-side gates** on JSON and SSE answers, and
   reads Bedrock event streams and Cohere v1 streams (0.9.9).
+- **More planted instructions in tool results and documents are blocked**
+  (0.9.10): instructions hidden by encoding, payments redirected to a named
+  account, a conversation or sensitive data sent to an outside address, and
+  text that gives the agent a new role or claims to come from its user.
 - **False-positive marks for ASCII smuggling** made before 0.9.5 no longer
   apply; mark the block again.
 

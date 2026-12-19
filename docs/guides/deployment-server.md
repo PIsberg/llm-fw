@@ -442,8 +442,7 @@ Four things to set deliberately:
    startup and every rollout invalidates your clients' token.
 2. **`image.tag`.** `Chart.yaml`'s `appVersion` tracks the released package, so
    a default install pulls the matching image from `ghcr.io/pisberg/llm-fw`
-   (`image.repository`; published from the next release on, so until then
-   build the image and point `image.repository` at your own registry). Pin it anyway if you want a
+   (`image.repository`, published since 0.9.4). Pin it anyway if you want a
    rollout to be reproducible rather than following the chart.
 3. **Keep `gateway.enabled: true`** unless you are replacing the probes.
    `/healthz`, `/livez` and `/readyz` exist **only** on the gateway listener.
