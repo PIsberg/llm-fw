@@ -17,16 +17,16 @@
 # digest bumps; keep all three FROM lines identical
 # (test/ci/dockerPinning.test.ts).
 #
-# The Node major is an LTS line the CI matrix runs (22 or 24), and only a
+# The Node major is an LTS line the CI matrix runs (22, 24 or 26), and only a
 # human moves it: Dependabot once moved this image to node:23, a non-LTS line
 # already past end-of-life that no CI job had ever run.
 
 # ---------- build ----------
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS build
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 
 COPY tsconfig.json ./
 COPY src ./src
@@ -35,12 +35,12 @@ RUN npm run build
 # ---------- model warm ----------
 # Separate stage so the (large) model cache is copied into the runtime image
 # without dragging in dev dependencies or the TypeScript sources.
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS models
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS models
 WORKDIR /app
 ENV LLM_FW_MODEL_DIR=/models
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --ignore-scripts
 COPY --from=build /app/dist ./dist
 COPY data ./data
 COPY docker/warm-models.mjs ./docker/warm-models.mjs
@@ -71,7 +71,7 @@ RUN node docker/warm-models.mjs
 # ca-certificates is not installed; with Debian's bundle file in place lean-ctx
 # starts, as root and as the node user). So the stage also takes that bundle
 # along, and only then.
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS leanctx
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS leanctx
 ARG LEAN_CTX_VERSION=
 ARG LEAN_CTX_SHA256=
 # The image's own architecture unless set (#921): an arm64 build fetched the
@@ -100,7 +100,7 @@ RUN mkdir -p /opt/lean-ctx/bin /opt/lean-ctx/certs \
     fi
 
 # ---------- runtime ----------
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS runtime
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -149,7 +149,7 @@ COPY package.json package-lock.json ./
 # Verified rather than assumed: with all three removed the same scan returns an
 # identical embedding similarity (0.8380 on Windows and inside this image),
 # which only happens if the ONNX model still loaded and ran.
-RUN npm ci --omit=dev \
+RUN npm ci --omit=dev --ignore-scripts \
  && npm cache clean --force \
  && rm -rf node_modules/onnxruntime-web \
       node_modules/onnxruntime-node/bin/napi-v6/win32 \
