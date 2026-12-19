@@ -294,9 +294,13 @@ Load Tests — Performance & Accuracy (Node 22)         dependency-review
 accuracy-under-load gate, the deterministic scorecard sweep and the
 false-positive SLO.
 
-`Build & Test (Node 26)` also runs on every PR, on the current (not yet LTS)
-Node line, so a runtime change lands here before it reaches an LTS release. It
-is not in the required list above until branch protection adds it.
+`Build & Test (Node 26)` also runs on every PR, on the newest LTS line, which
+is the one the container image and the publish workflow run. It is not in the
+required list above until branch protection adds it.
+
+`Build & Test` starts with the npm allowlist: a lockfile that holds a package
+nobody approved fails before anything is installed. See
+[Adding or changing one](docs/DEPENDENCIES.md#adding-or-changing-one).
 
 `AgentDojo integration (Python)` also runs on every PR: the tests in
 `integrations/agentdojo/` against the pinned AgentDojo, with no agent LLM and

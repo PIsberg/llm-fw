@@ -90,20 +90,29 @@ subtree (`sharp`), which llm-fw never imports or executes.
 ### CI tooling: the Semgrep lock
 
 `.github/semgrep/requirements.txt` pins the Python environment the Semgrep CI
-job installs. It is not part of the npm package or the container image. Two
-advisories sit in it because Semgrep itself pins the vulnerable versions, so
-neither can move until a Semgrep release relaxes its pins:
+job installs. It is not part of the npm package or the container image. The
+advisories below sit in it because Semgrep itself pins the vulnerable versions, so
+neither can move until a Semgrep release relaxes its pins (#995):
 
 | Package | Advisory | Why it is accepted |
 | --- | --- | --- |
-| `opentelemetry-api` 1.37.0 | GHSA-xcq7-p3pf-p88h (slow `tracestate` parsing) | Semgrep pins `~=1.37.0`. The CLI's only `propagate.extract` call builds its carrier from environment variables, with no `tracestate`. Tracked in #452 |
-| `mcp` 1.29.0 | Dependabot alert #61 | Semgrep pins `mcp==1.29.0`. CI runs `semgrep scan` only and never starts Semgrep's MCP server (#433) |
+| `mcp` 1.29.0 | GHSA-qx49-fqc8-xw99 (OAuth client can send credentials to a server-chosen host), GHSA-84m7-p3x7-pcfv | Semgrep pins `mcp==1.29.0`. CI runs `semgrep scan` only and never starts Semgrep's MCP server or acts as an MCP client (#433) |
+| `wcmatch` 8.5.2 | GHSA-53pm-wgxf-c6qf (slow multi-star patterns) | Semgrep pins `wcmatch~=8.3`. The job matches this repository's own file names only |
 
 The weekly `semgrep-lock-freshness.yml` regenerates the lock when Semgrep
 releases, proves it installs, pushes it to `chore/semgrep-lock-refresh` and
 opens or updates an issue with a link that opens the pull request. The
 repository keeps "Allow GitHub Actions to create and approve pull requests"
 off, so no workflow token can approve a pull request (#432).
+
+### npm dependencies
+
+Every package in `package-lock.json` has to be named in
+`.github/npm-allowlist.json`, or `Build & Test` and the publish job stop before
+they install anything. No dependency install script runs in CI or in the image
+build, and registry signatures are verified before a publish.
+[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#what-stops-a-bad-package) lists each
+gate and what it does not cover.
 
 ### CI tooling: the Actions lockfile
 

@@ -40,15 +40,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 26
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           registry-url: https://registry.npmjs.org
 
+      # Before npm ci, so a package nobody approved is not even downloaded.
+      - name: Check the npm allowlist
+        run: node scripts/npm-allowlist.mjs
+
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify registry signatures and provenance attestations
+        run: npm audit signatures
 
       - name: Lint
         run: npm run lint
@@ -81,11 +88,12 @@ jobs:
             exit 1
           fi
 
-      # Trusted Publishing needs npm >= 11.5.1; Node 22 bundles npm 10, which has no
-      # OIDC support and would fall back to token auth. No NODE_AUTH_TOKEN is passed:
-      # npm exchanges the job's OIDC token for a short-lived publish credential.
-      - name: Upgrade npm for Trusted Publishing
-        run: npm install -g npm@11.20.0
+      # Trusted Publishing needs npm >= 11.5.1. Node 26 bundles one that does it, but
+      # which one moves with the Node patch, so the publishing npm is pinned. No
+      # NODE_AUTH_TOKEN is passed: npm exchanges the job's OIDC token for a
+      # short-lived publish credential.
+      - name: Pin npm for Trusted Publishing
+        run: npm install -g npm@11.21.3 --ignore-scripts
 
       # The tests and build have run; the published manifest does not need the
       # tooling that ran them. npmjs.org lists devDependencies, so drop them from
@@ -121,10 +129,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 26
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Generate the CycloneDX SBOM
         run: npm sbom --sbom-format cyclonedx --omit dev --package-lock-only > "llm-fw-${GITHUB_REF_NAME}.cdx.json"

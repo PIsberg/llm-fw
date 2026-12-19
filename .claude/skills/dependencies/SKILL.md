@@ -69,6 +69,14 @@ npm ci                               # prove the lockfile resolves cleanly
 
 Never hand-edit `package-lock.json`.
 
+Then `npm run deps:check`. It lists every package name the update brought in
+that nobody has approved. Vet each one before approving: `npm ls <name>` for
+what pulls it in, `npm view <name> repository.url maintainers time.created` for
+who publishes it and since when. `npm run deps:approve` rewrites
+`.github/npm-allowlist.json`; name the added packages in the PR body. A
+Dependabot PR with a new transitive package is red for this reason alone, and
+needs the same on its branch.
+
 ## Verifying it
 
 Run the whole gate. Not a subset, because the point is to detect the thing you
