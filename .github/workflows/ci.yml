@@ -52,8 +52,12 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
+      # Before npm ci, so a package nobody approved is not even downloaded.
+      - name: Check the npm allowlist
+        run: node scripts/npm-allowlist.mjs
+
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Type-check
         run: npx tsc --noEmit
@@ -73,6 +77,13 @@ jobs:
       - name: Audit dependencies (npm audit)
         if: matrix.node-version == 22
         run: npm run audit
+
+      # Every installed tarball carries a valid registry signature, and the
+      # provenance attestations that exist check out. On the newest Node of the
+      # matrix: npm 10 (Node 22) is the oldest verifier here.
+      - name: Verify registry signatures (npm audit signatures)
+        if: matrix.node-version == 26
+        run: npm audit signatures
 
       - name: Cache embedding model
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -155,7 +166,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
@@ -196,7 +207,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build
         run: npm run build
@@ -275,7 +286,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build
         run: npm run build
@@ -323,7 +334,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Cache embedding model
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

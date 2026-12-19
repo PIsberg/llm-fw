@@ -11,8 +11,6 @@
   ],
   "ignoreExportsUsedInFile": true,
   "ignoreBinaries": [
-    "pfctl",
-    "iptables",
     "snyk",
     "socket",
     "njsscan"

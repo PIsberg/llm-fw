@@ -92,6 +92,8 @@
     "fixture:multilingual": "node --import tsx/esm scripts/multilingual-fixture.ts",
     "config:reference": "node --import tsx/esm scripts/gen-config-reference.ts",
     "audit": "npm audit --audit-level=moderate",
+    "deps:check": "node scripts/npm-allowlist.mjs",
+    "deps:approve": "node scripts/npm-allowlist.mjs --write",
     "perf:clinic": "npx --yes clinic@13.0.0 doctor --open=false --dest=.clinic/ -- node --import tsx/esm test/load/performance.ts",
     "scan:njsscan": "njsscan -c .njsscan .",
     "scan:snyk": "snyk test",

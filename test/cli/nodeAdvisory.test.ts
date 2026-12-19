@@ -2,12 +2,11 @@ import { describe, it, expect } from 'vitest'
 import { nodeRuntimeAdvisory, PATCHED_NODE } from '../../src/cli/nodeAdvisory.js'
 
 /**
- * The proxy brotli-decompresses every upstream response it inspects
- * (`decompressBody` in src/proxy/proxy.ts), so the October 2026 Node.js
- * security release (CVE-2026-111497, an out-of-bounds write in the Brotli
- * decoder reachable from malformed input) is reachable from a provider
- * response. `engines.node >=22` cannot say "22, but at least 22.23.4", and
- * npm only warns about engines anyway, so the process says it at startup and
+ * llm-fw runs JSON.parse on every request body, terminates TLS for its clients
+ * and verifies and decompresses every provider response, all on Node's own
+ * code, so a Node.js security release is usually reachable through it.
+ * `engines.node >=22` cannot say "26, but at least 26.15.1", and npm only
+ * warns about engines anyway, so the process says it at startup and
  * `llm-fw doctor` repeats it.
  */
 describe('nodeRuntimeAdvisory', () => {
@@ -19,18 +18,27 @@ describe('nodeRuntimeAdvisory', () => {
   })
 
   it('is silent on later patches and later lines', () => {
-    expect(nodeRuntimeAdvisory('v24.22.2')).toBeNull()
-    expect(nodeRuntimeAdvisory('v24.23.0')).toBeNull()
+    expect(nodeRuntimeAdvisory('v24.24.1')).toBeNull()
+    expect(nodeRuntimeAdvisory('v24.25.0')).toBeNull()
     expect(nodeRuntimeAdvisory('v28.0.0')).toBeNull()
   })
 
   it('names the patched version and the CVE when the line is behind', () => {
     const msg = nodeRuntimeAdvisory('v26.8.2')
     expect(msg).toContain('26.8.2')
-    expect(msg).toContain('26.12.1')
-    expect(msg).toContain('CVE-2026-111497')
-    expect(nodeRuntimeAdvisory('v22.23.3')).toContain('22.23.4')
-    expect(nodeRuntimeAdvisory('v24.0.0')).toContain('24.22.1')
+    expect(msg).toContain('26.15.1')
+    expect(nodeRuntimeAdvisory('v22.23.5')).toContain('22.24.0')
+    expect(nodeRuntimeAdvisory('v24.22.3')).toContain('24.24.0')
+  })
+
+  it('warns on Node 26.15.0, whose JSON.parse corrupts memory on a malformed body', () => {
+    // 26.15.0 is itself a security release; the critical fix came ten days later.
+    expect(nodeRuntimeAdvisory('v26.15.0')).toContain('CVE-2026-143945')
+  })
+
+  it('does not blame the JSON.parse flaw on lines that never had it', () => {
+    expect(nodeRuntimeAdvisory('v24.22.1')).not.toContain('CVE-2026-143945')
+    expect(nodeRuntimeAdvisory('v22.23.4')).not.toContain('CVE-2026-143945')
   })
 
   it('says an end-of-life line gets no fix at all', () => {

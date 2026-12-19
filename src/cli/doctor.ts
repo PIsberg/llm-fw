@@ -178,8 +178,8 @@ export function evaluateProbe(p: DoctorProbe): CheckResult[] {
   const advisory = nodeRuntimeAdvisory(p.nodeVersion)
   const wanted = PATCHED_NODE[parseInt(p.nodeVersion.replace(/^v/, ''), 10)] ?? Object.values(PATCHED_NODE).join(' / ')
   checks.push(advisory
-    ? { level: 'warn', title: `Node.js runtime ${p.nodeVersion} predates the October 2026 security release (needs ${wanted})`, detail: advisory, fix: [`Install Node.js ${wanted} or newer, then restart llm-fw`] }
-    : { level: 'ok', title: `Node.js runtime ${p.nodeVersion} carries the October 2026 security release` })
+    ? { level: 'warn', title: `Node.js runtime ${p.nodeVersion} lacks Node.js security fixes (needs ${wanted})`, detail: advisory, fix: [`Install Node.js ${wanted} or newer, then restart llm-fw`] }
+    : { level: 'ok', title: `Node.js runtime ${p.nodeVersion} carries the security fixes llm-fw checks for` })
 
   // CA certificate file
   checks.push(p.caCertExists

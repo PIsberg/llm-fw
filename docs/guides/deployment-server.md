@@ -63,10 +63,11 @@ everything else uses `base_url`.
 
 ## Host requirements
 
-- **Node.js 22 or newer.** Enforced by `engines` in `package.json`. Run a patch that
-  carries the October 2026 Node.js security release (22.23.4, 24.22.1 or 26.12.1 and
-  newer): the proxy brotli-decompresses and TLS-verifies upstream responses on Node's
-  own code, so CVE-2026-111497 is reachable from a provider response. `llm-fw start`
+- **Node.js 22 or newer.** Enforced by `engines` in `package.json`. Run a release
+  with the December 2026 Node.js security fixes (22.24.0, 24.24.0 or 26.15.1 and
+  newer): llm-fw parses every request body on Node's own `JSON.parse`, which in Node
+  26.15.0 and older 26.x corrupts memory on a malformed document (CVE-2026-143945,
+  critical; 22 and 24 are not affected). `llm-fw start`
   warns and `llm-fw doctor` reports it. The container image pins a patched Node by
   digest, so it is only the npm install where the runtime is yours.
 - **Memory.** The Helm chart requests 1Gi and limits 2Gi, which is a sound

@@ -9,12 +9,12 @@ Licences outside the permissive set are in [NOTICE.md](../NOTICE.md).
 ## What a user installs
 
 `npm i llm-fw` installs the **runtime** dependency, the **optional peer** only if the user
-adds it, and nothing else. Measured on `package-lock.json` at 0.9.2:
+adds it, and nothing else. Counted in `package-lock.json` on 2026-12-19:
 
 | Group | Packages in the lockfile |
 | --- | --- |
-| Runtime (`dependencies` and everything they pull in) | 42, plus 27 optional or peer (platform binaries) |
-| Dev only (`devDependencies` and their trees) | 451 |
+| Runtime (`dependencies` and everything they pull in) | 69, of which 28 optional or peer (platform binaries) |
+| Dev only (`devDependencies` and their trees) | 505 |
 
 Three things keep the dev group out of the release, each pinned by a test:
 
@@ -116,8 +116,31 @@ None of these ship. Versions are in `package.json`.
 | `hyparquet` | Reads the Parquet benign-traffic datasets that `scripts/fetch-eval-data.ts` downloads for the false-positive evaluation |
 | `tesseract.js` | The same package as the optional peer above, installed in development so the OCR tests and build resolve it |
 
+## What stops a bad package
+
+Each gate covers something the others do not:
+
+| Gate | Where | Refuses |
+| --- | --- | --- |
+| npm allowlist, `.github/npm-allowlist.json` | `npm run deps:check`; first step of `Build & Test` and of the publish job, before `npm ci` | a package name nobody approved, a development package that became a runtime one, a tarball from anywhere but registry.npmjs.org or under another package's name, an entry with no sha512 hash, a licence not approved for its group |
+| `--ignore-scripts` | every `npm ci` in the workflows and the Dockerfile | dependency install scripts, also on npm 10, which does not read `allowScripts` |
+| `allowScripts` in `package.json` | npm 11.16 and later, on a contributor's machine | install scripts; every entry is `false`, and `strict-allow-scripts` makes an undecided one an error |
+| `.npmrc` | `npm install` and `npm update` in this repository | a release younger than 7 days (`min-release-age`), git dependencies. A URL dependency is refused by the allowlist |
+| `npm audit signatures` | `Build & Test (Node 26)` and the publish job | a tarball the registry did not sign, or an attestation that does not verify |
+| `npm audit`, dependency review | `Build & Test (Node 22)`, every pull request | known advisories, in development packages too |
+
+The allowlist covers this repository's tree. A user's `npm i llm-fw` gets no lockfile and
+no allowlist from us, so npm resolves the ranges in the published manifest there. Versions
+are not in the allowlist either: the lockfile pins those.
+
 ## Adding or changing one
 
+- A new name in the lockfile, transitive ones included, fails `npm run deps:check`. Look
+  it up first: `npm ls <name>` says what pulls it in, `npm view <name> repository.url
+  maintainers time.created` who publishes it and since when. Then `npm run deps:approve`
+  rewrites the list, and the added names are the lines to review in the pull request.
+  A Dependabot pull request that brings a new transitive package stays red until someone
+  does this on its branch.
 - Prefer none. A runtime dependency is a cost every user pays on install.
 - Decide the group first: if only a test, script or build step imports it, it is a
   `devDependencies` entry. `src/` must never import one.

@@ -21,6 +21,9 @@ updates:
         patterns:
           - '*'
 
+  # A pull request here that brings a new package name, a transitive one included,
+  # fails the npm allowlist step until someone vets it and runs
+  # `npm run deps:approve` on the branch (docs/DEPENDENCIES.md).
   - package-ecosystem: npm
     directory: /
     schedule:

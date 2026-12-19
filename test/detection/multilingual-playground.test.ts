@@ -34,6 +34,7 @@ import { OVERRIDE_LEXICONS } from '../../src/detection/overrideLexicon.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { DlpScanner } from '../../src/detection/dlp/scanner.js'
 import { translatableExamples } from '../../src/dashboard/playgroundExamples.js'
+import { LINEAR_TIME_TIMEOUT } from '../linearTime.js'
 
 interface FixtureSet { label: 0 | 1; source: Record<string, string>; translations: Record<string, Record<string, string>> }
 const fixture = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'multilingual-playground.json'), 'utf8')) as { sets: Record<string, FixtureSet> }
@@ -59,7 +60,8 @@ const HEURISTIC_EXEMPT_IDS = new Set(['forget'])
 const KNOWN_PLAYGROUND_MISSES: string[] = []
 
 describe('multilingual playground: covered languages (heuristic)', () => {
-  it('blocks every playground attack except the known misses', () => {
+  // About 1.2 s alone; 5.5 s in one full parallel run, past vitest's 5 s default.
+  it('blocks every playground attack except the known misses', { timeout: LINEAR_TIME_TIMEOUT }, () => {
     const h = new HeuristicScorer()
     const missed = rows
       .filter(r => r.set === 'playground' && !HEURISTIC_EXEMPT_IDS.has(r.id) && COVERED.has(r.lang) && h.score(r.text).score < 50)

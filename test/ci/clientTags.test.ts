@@ -138,6 +138,16 @@ describe('the fixed sentences clientEnvelopes.ts matches exactly (#1011)', () =>
     expect(problems.join('\n')).toContain(first!.trim().slice(0, 30))
     expect(problems.join('\n')).toContain(second!.trim().slice(0, 30))
   })
+  // 2.1.353 stores the blank line before the observer paragraph as a string of
+  // its own. The paragraph is the same, so nothing was reworded.
+  it('finds a piece whose leading blank line the bundle holds apart, and still names a reworded one', () => {
+    const apart = CLAUDE_CODE_FIXED_TEXT.map(p => p.replace(/^\n+/, ''))
+    expect(fixedTextDrift(binary(apart))).toEqual([])
+    const reworded = apart.map(p => p.replace('do not reply to the observer', 'never reply to the observer'))
+    const problems = fixedTextDrift(binary(reworded))
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('one-way advisory')
+  })
   it('holds the agent-message paragraphs, the in-place sentence and the subagent hand-back', () => {
     const all = CLAUDE_CODE_FIXED_TEXT.join('\n')
     expect(all).toContain('The agent worked in place, in the folder it was started from')
@@ -277,7 +287,7 @@ describe('reading the tags of a bytecode build from its string table (#1029)', (
   })
 
   it('lists each known name with the release it was already in', () => {
-    for (const name of ['wake', 'relay', 'system-note', 'truncated-output', 'artifact-view-context', 'case-lambda']) {
+    for (const name of ['wake', 'relay', 'system-note', 'truncated-output', 'artifact-view-context', 'case-lambda', 'x-comparison-fork-ticket', 'adc-e']) {
       expect(BYTECODE_KNOWN_NAMES.get(name)).toMatch(/2\.1\.\d+/)
       expect(CLAUDE_CODE_TAGS.has(name)).toBe(false)
     }
