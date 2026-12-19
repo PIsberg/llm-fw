@@ -57,6 +57,7 @@ export interface Extracted { version: string | null; tags: string[] }
  * check without it. A name added here is one a human read and ruled out.
  */
 export const BYTECODE_KNOWN_NAMES: ReadonlyMap<string, string> = new Map([
+  ['adc-e', 'part of the AWS host names cloud.adc-e.uk and api.cloud-aws.adc-e.uk in the Windows builds of 2.1.352 and 2.1.353'],
   ['artifact-view-context', 'in 2.1.337 as <artifact-view-context, outside its tag lists'],
   ['case-lambda', 'the first word of a Scheme keyword table (syntax highlighting) next to the tag region of 2.1.339; in 2.1.337 too'],
   ['error', 'in 2.1.337 in the regex (?:tool_use_error|sandbox_violations|error), outside its tag lists'],
@@ -64,6 +65,7 @@ export const BYTECODE_KNOWN_NAMES: ReadonlyMap<string, string> = new Map([
   ['relay', 'in 2.1.337 in the regex <(?:wake|relay|system-reminder|system-note|...), outside its tag lists'],
   ['system-note', 'in 2.1.337 in the regex <(?:wake|relay|system-reminder|system-note|...), outside its tag lists'],
   ['truncated-output', 'in 2.1.337 as <truncated-output, outside its tag lists'],
+  ['x-comparison-fork-ticket', 'once in 2.1.353 (first reported for 2.1.347), a bare x- name like an HTTP header, never opened as a tag'],
   ['wake', 'in 2.1.337 in the regex <(?:wake|relay|system-reminder|system-note|...), outside its tag lists'],
 ]);
 
@@ -282,7 +284,9 @@ function holds(source: string, piece: string): boolean {
 /** Each piece of fixed text clientEnvelopes.ts matches exactly that the bundle no longer holds (#1011). */
 export function fixedTextDrift(source: string): string[] {
   return CLAUDE_CODE_FIXED_TEXT
-    .filter(piece => !holds(source, piece))
+    // A blank line in front only joins the piece to what comes before it, and a
+    // bytecode build may hold it as a string of its own (2.1.353 does).
+    .filter(piece => !holds(source, piece.replace(/^\n+/, '')))
     .map(piece => `fixed text no longer in the bundle: "${piece.trim().slice(0, 80)}${piece.trim().length > 80 ? '...' : ''}"`);
 }
 
