@@ -16,6 +16,7 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 ### Fixed
 
 - **The arm64 container image is built on arm64 hardware, not under emulation (#1074).** The emulated `npm ci` could die with an illegal instruction on Node 26, so a release could reach npm while its image did not. Each architecture now builds on its own runner and is pushed without a tag. The version is tagged once both are there, and `latest` moves only after the tagged image is checked to hold both architectures with their provenance and SBOM.
+- **A release candidate can be published.** `1.0.0-rc.1` would have failed at `npm publish` with its GitHub Release already public, because npm 11 refuses a prerelease version with no `--tag`, and the image job would have moved `:latest` to it. A prerelease version now goes to npm's `next` tag, and the image's `latest` stays on the last stable version.
 
 ## [0.9.10] - 2026-12-19
 

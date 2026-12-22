@@ -81,10 +81,31 @@ describe('container image workflow', () => {
     expect(publish).toMatch(/AMD64: \$\{\{ needs\.publish-platform\.outputs\.amd64 \}\}/)
     expect(publish).toMatch(/ARM64: \$\{\{ needs\.publish-platform\.outputs\.arm64 \}\}/)
     // The version is tagged, read back and checked before `latest` moves to it.
-    const order = ['create -t "$IMAGE:$VERSION"', 'inspect --raw "$IMAGE:$VERSION"', 'exit 1; }\n          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"']
+    const order = ['create -t "$IMAGE:$VERSION"', 'inspect --raw "$IMAGE:$VERSION"', 'create -t "$IMAGE:latest" "$IMAGE:$VERSION"']
     const at = order.map(step => publish.indexOf(step))
     expect(at.every(i => i > -1), JSON.stringify(at)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
+    // Nothing else may name `latest`: a second -t in the first command would
+    // move it before the check.
+    expect(publish.split(':latest').length - 1).toBe(1)
+    // What the check asks: both architectures, each with its attestation.
+    expect(publish).toContain('.platform.architecture] | sort) == ["amd64", "arm64"]')
+    expect(publish).toContain('== "attestation-manifest")] | length) == 2')
+  })
+
+  it('hands each platform digest from the build that made it to the join', () => {
+    const wf = read(WORKFLOW)
+    const platform = job(wf, 'publish-platform')
+    for (const arch of ['amd64', 'arm64']) expect(platform).toContain(`\n      ${arch}: \${{ steps.digest.outputs.${arch} }}\n`)
+    expect(platform).toMatch(/DIGEST: \$\{\{ steps\.build\.outputs\.digest \}\}/)
+    expect(platform).toContain('run: echo "$ARCH=$DIGEST" >> "$GITHUB_OUTPUT"')
+    expect(job(wf, 'publish')).toContain('"$IMAGE@$AMD64" "$IMAGE@$ARM64"')
+  })
+
+  // `:latest` is what an unpinned pull gets. A release candidate is published
+  // to be tried on purpose, on npm under `next` (releaseWorkflow.test.ts).
+  it('leaves latest where it is for a prerelease version', () => {
+    expect(job(read(WORKFLOW), 'publish')).toMatch(/if \[\[ "\$VERSION" == \*-\* \]\]; then\n[^\n]*\n\s+exit 0\n\s+fi\n\s+docker buildx imagetools create -t "\$IMAGE:latest"/)
   })
 
   it('gives write access to packages in the publishing jobs only', () => {

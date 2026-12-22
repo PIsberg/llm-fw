@@ -56,6 +56,19 @@ describe('release workflow — npm Trusted Publishing', () => {
   })
 })
 
+// npm 11 refuses to publish a prerelease version with no --tag, so a release
+// candidate would have failed here with its GitHub Release already public. It
+// belongs under `next`: `latest` is what a plain install gets.
+describe('release workflow: dist-tag', () => {
+  it('publishes a prerelease version under next, and leaves a stable one to npm', () => {
+    const step = stepWith('npm publish')
+    expect(step).toMatch(/if \[\[ "\$VERSION" == \*-\* \]\]; then\r?\n\s+npm publish --provenance --access public --tag next\r?\n/)
+    // No --tag on the stable branch: npm then refuses a version older than the
+    // one `latest` names, which an explicit `--tag latest` would switch off.
+    expect(step).toMatch(/else\r?\n\s+npm publish --provenance --access public\r?\n\s+fi/)
+  })
+})
+
 // An SBOM on every release, so a customer can audit what a version ships
 // without installing it. Its own job: uploading a release asset needs
 // contents: write, and the publish job (which can mint an npm OIDC token)

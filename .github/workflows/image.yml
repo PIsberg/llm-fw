@@ -185,7 +185,8 @@ jobs:
       # Each digest is an index of its own (the image, its provenance and its
       # SBOM); the joined index carries all of them. The version tag is read
       # back before `latest` moves to it, so an image with an architecture or
-      # an attestation missing fails here and `latest` stays where it was.
+      # an attestation missing fails here and `latest` stays where it was. A
+      # prerelease (1.0.0-rc.1) never moves it.
       - name: Join the two digests under the version and latest
         env:
           IMAGE: ghcr.io/pisberg/llm-fw
@@ -204,4 +205,8 @@ jobs:
             ([.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort) == ["amd64", "arm64"]
             and ([.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length) == 2
           ' index.json > /dev/null || { echo "::error::$IMAGE:$VERSION does not hold both architectures with their attestations"; exit 1; }
+          if [[ "$VERSION" == *-* ]]; then
+            echo "$VERSION is a prerelease: the latest tag stays where it is"
+            exit 0
+          fi
           docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"

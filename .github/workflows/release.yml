@@ -101,8 +101,17 @@ jobs:
       - name: Drop devDependencies from the published manifest
         run: node scripts/strip-dev-manifest.mjs
 
+      # npm refuses a prerelease version (1.0.0-rc.1) with no --tag, and it must
+      # not become `latest`, which is what a plain install gets. A stable version
+      # carries no --tag on purpose: npm then refuses one older than `latest`.
       - name: Publish to npmjs.com
-        run: npm publish --provenance --access public
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [[ "$VERSION" == *-* ]]; then
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public
+          fi
 
   # A CycloneDX SBOM of the production dependencies, attached to the release,
   # so what a version ships can be audited without installing it. Generated
