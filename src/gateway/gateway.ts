@@ -10,7 +10,7 @@ import { SuppressionStore } from '../detection/suppressions.js';
 import { EventBus } from '../dashboard/eventBus.js';
 import { MetricsRegistry } from '../dashboard/metrics.js';
 import { DlpScanner } from '../detection/dlp/scanner.js';
-import { getParser } from '../detection/parsers.js';
+import { getParser, isModelCall } from '../detection/parsers.js';
 import { SandboxDetector } from '../detection/sandbox.js';
 import { explainBlock, explainGate } from '../detection/explain.js';
 import { resolveAuthPolicy, authorizeClient, credentialFromAuthHeader, generateToken, tokenMatches, type AuthPolicy } from '../auth.js';
@@ -321,7 +321,7 @@ export class GatewayServer {
       // The proxy's cost gates, per tenant or address (#912): the request
       // rate and the token budget, before the body is read. Model calls only,
       // as on the proxy.
-      const costed = this.config.dos.enabled && getParser(route.upstreamPath) !== null;
+      const costed = this.config.dos.enabled && isModelCall(req.method, route.upstreamPath);
       const gates = costed ? this.gatesFor(req, tenant) : null;
       if (gates) {
         const refusal = this.checkCost(gates, route, req.method ?? 'POST', tenant);
@@ -857,7 +857,7 @@ export class GatewayServer {
 
     // The loop detector, per tenant or address (#912), on the text DLP
     // left: an agent resending the identical body trips it.
-    if (this.config.dos.enabled && this.config.dos.loopDetectionEnabled && getParser(path) !== null) {
+    if (this.config.dos.enabled && this.config.dos.loopDetectionEnabled && isModelCall(req.method, path)) {
       const detector = this.gatesFor(req, tenant).loop;
       if (detector.isLooping(text)) {
         // A digest, not the body: a gateway's events are read by its
@@ -978,7 +978,7 @@ export class GatewayServer {
   /** What the module pipeline sees of a request; null when modules do not run on it. */
   private moduleContext(req: http.IncomingMessage, route: GatewayRoute, tenant: Tenant | null): GatewayModuleContext | null {
     const parser = getParser(route.upstreamPath);
-    if (!this.config.modules?.enabled || parser === null) return null;
+    if (!this.config.modules?.enabled || parser === null || parser.independentRequests) return null;
     return {
       target: route.provider.host,
       method: req.method ?? 'POST',

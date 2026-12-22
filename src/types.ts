@@ -982,7 +982,8 @@ export interface PipelineResult {
   ragTag?: string;
   smuggleRanges?: string[];
   /** On a block, the scan item that caused it; absent for request-level blocks. */
-  blockedItem?: { text: string; source: ScanSource };
+  // entry: the whole system entry (extractTurnSystem) the text is a part of.
+  blockedItem?: { text: string; source: ScanSource; entry?: string };
 }
 
 export interface BlockEvent {
@@ -1061,6 +1062,10 @@ export interface ConversationTurn {
 
 export interface PayloadParser {
   supports(path: string): boolean;
+  // The body holds separate requests (a message batch), so every prompt in it is
+  // some request's newest: a blocked one refuses, and is never withheld. The
+  // gateway modules, which read one conversation, leave such a body alone.
+  independentRequests?: boolean;
   extractPrompts(body: string): string[];
   // Developer-supplied system / instruction content (system prompt, OpenAI
   // `system`/`developer` messages + `instructions`, Cohere `preamble`, Gemini
@@ -1071,6 +1076,12 @@ export interface PayloadParser {
   // scanning by default. Optional; parsers without it fall back to the legacy
   // behaviour where `extractPrompts` already includes the system content.
   extractSystem?(body: string): string[];
+  // Entries of any other role than user and assistant inside an Anthropic
+  // `messages` list. Not the system prompt: Claude Code puts a finished
+  // subagent's report there, so it is scanned as a prompt. Also the title and
+  // context of a document in a user turn. None of it is the user's own newest
+  // message, so a block withholds it.
+  extractTurnSystem?(body: string): string[];
   extractTools(body: string): unknown[];
   // toolName/toolInput: the call that produced the result, paired by id where
   // the format carries one (Anthropic, OpenAI chat, Responses, Bedrock Converse,

@@ -208,7 +208,10 @@ export function withholdText(body: string, text: string, notice: string): string
     for (const [i, el] of v.entries()) visit(v as unknown as Record<string, unknown>, String(i), el, `${k}#${i}`, k === 'tool_results', 0, '')
   }
   if (parts.exhausted) return null
-  const covered = (leaves: Leaf[]): number => leaves.reduce((n, l) => n + (l.short ? 0 : l.length), 0)
+  // A leaf as long as the text is the text (every leaf here is a part of it), and
+  // beats parts that add up to more: a line of it said twice in a tool call.
+  const covered = (leaves: Leaf[]): number =>
+    leaves.some(l => l.length === text.length) ? Infinity : leaves.reduce((n, l) => n + (l.short ? 0 : l.length), 0)
   const best = Math.max(0, ...[...groups.values()].map(covered))
   if (best === 0) return null
   for (const leaves of groups.values()) {

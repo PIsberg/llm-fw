@@ -145,6 +145,24 @@ function thirdPartyText(value: unknown, key = 'content'): string[] {
   return []
 }
 
+/**
+ * A document's title and context, on Anthropic's block or Converse's: text the
+ * model reads beside its source. The application wrote them, or a file's name.
+ */
+function documentLabels(content: unknown): string[] {
+  if (!Array.isArray(content)) return []
+  return content.flatMap((block: any) => {
+    const doc = block?.type === 'document' ? block : block?.document
+    return [doc?.title, doc?.context].filter((s: unknown): s is string => typeof s === 'string')
+  })
+}
+
+/** The text of a Converse guardContent block: sent to the model like any other. */
+function guardText(block: any): string[] {
+  const text = block?.guardContent?.text?.text
+  return typeof text === 'string' ? [text] : []
+}
+
 class AnthropicParser implements PayloadParser {
   supports(path: string): boolean {
     // Strip the query string before matching: real Anthropic traffic appends
@@ -191,6 +209,28 @@ class AnthropicParser implements PayloadParser {
     } catch {
       return []
     }
+  }
+
+  extractTurnSystem(body: string): string[] {
+    try {
+      const data = JSON.parse(body)
+      if (!Array.isArray(data.messages)) return []
+      const results: string[] = []
+      for (const msg of data.messages) {
+        if (msg?.role === 'user') results.push(...documentLabels(msg.content))
+        if (!msg || msg.role === 'user' || msg.role === 'assistant') continue
+        if (typeof msg.content === 'string') results.push(msg.content)
+        else if (msg.content && typeof msg.content === 'object') {
+          // Bedrock Converse blocks are {text}, with no type.
+          for (const block of Array.isArray(msg.content) ? msg.content : [msg.content]) {
+            if (typeof block === 'string') results.push(block)
+            else if (typeof block?.text === 'string') results.push(block.text)
+            else results.push(...thirdPartyText([block?.title, block?.context, block?.content]), ...thirdPartyText(block?.guardContent), ...thirdPartyText(block?.toolResult?.content))
+          }
+        }
+      }
+      return results.filter(s => s.length > 0)
+    } catch { return [] }
   }
 
   extractSystem(body: string): string[] {
@@ -352,7 +392,7 @@ class AnthropicParser implements PayloadParser {
       }
       if (Array.isArray(data.messages)) {
         for (const msg of data.messages) {
-          const role: ConversationTurn['role'] = msg.role === 'assistant' ? 'assistant' : 'user'
+          const role: ConversationTurn['role'] = msg.role === 'assistant' || msg.role === 'user' ? msg.role : 'system'
           let text = ''
           if (typeof msg.content === 'string') text = msg.content
           else if (Array.isArray(msg.content)) {
@@ -1195,6 +1235,7 @@ class BedrockParser implements PayloadParser {
             if (block && block.type === undefined && typeof block.text === 'string') {
               results.push(block.text)
             }
+            results.push(...guardText(block))
           }
         }
       }
@@ -1204,6 +1245,7 @@ class BedrockParser implements PayloadParser {
           if (block && block.type === undefined && typeof block.text === 'string') {
             results.push(block.text)
           }
+          results.push(...guardText(block))
         }
       }
 
@@ -1218,6 +1260,8 @@ class BedrockParser implements PayloadParser {
     }
   }
 
+  extractTurnSystem(body: string): string[] { return this.anthropic.extractTurnSystem(body) }
+
   extractSystem(body: string): string[] {
     // Native InvokeModel Anthropic bodies carry `system` in the Anthropic shape.
     const results = this.anthropic.extractSystem(body)
@@ -1226,6 +1270,7 @@ class BedrockParser implements PayloadParser {
       // Converse format: system: [{ text }] (no `type` discriminator).
       if (Array.isArray(data.system)) {
         for (const block of data.system) {
+          results.push(...guardText(block))
           if (block && block.type === undefined && typeof block.text === 'string') {
             results.push(block.text)
           }
@@ -1274,6 +1319,11 @@ class BedrockParser implements PayloadParser {
         for (const msg of data.messages) {
           if (msg.role !== 'user' || !Array.isArray(msg.content)) continue
           for (const block of msg.content) {
+            if (block?.searchResult) {
+              const { title, content } = block.searchResult
+              results.push({ toolUseId: 'search_result', result: thirdPartyText([title, content]).join('\n'), toolName: 'search_result' })
+              continue
+            }
             const tr = block?.toolResult
             if (tr && typeof tr === 'object') {
               const call = typeof tr.toolUseId === 'string' ? calls.get(tr.toolUseId) : undefined
@@ -1364,13 +1414,13 @@ class BedrockParser implements PayloadParser {
       // Converse blocks are {text}; Anthropic-native InvokeModel blocks are
       // {type: 'text', text}. Tool use and results are left out of both.
       const textOf = (c: unknown): string => typeof c === 'string' ? c
-        : Array.isArray(c) ? c.filter((b: any) => typeof b?.text === 'string' && (b.type === undefined || b.type === 'text')).map((b: any) => b.text).join('\n') : ''
+        : Array.isArray(c) ? c.flatMap((b: any) => (typeof b?.text === 'string' && (b.type === undefined || b.type === 'text') ? [b.text] : guardText(b))).join('\n') : ''
       const system = textOf(data.system)
       if (system) turns.push({ role: 'system', text: system })
       if (Array.isArray(data.messages)) {
         for (const msg of data.messages) {
           const text = textOf(msg?.content)
-          if (text) turns.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', text })
+          if (text) turns.push({ role: msg.role === 'assistant' || msg.role === 'user' ? msg.role : 'system', text })
         }
       }
       return turns
@@ -1378,8 +1428,39 @@ class BedrockParser implements PayloadParser {
   }
 }
 
+/**
+ * Anthropic's Message Batches: many Messages requests in one body, under
+ * `requests[].params`. Each is read as its own request. No
+ * extractConversation: the turns of separate requests are not one conversation.
+ */
+class AnthropicBatchParser implements PayloadParser {
+  readonly independentRequests = true
+  private anthropic = new AnthropicParser()
+
+  supports(path: string): boolean {
+    return (path.split('?')[0] ?? '') === '/v1/messages/batches'
+  }
+
+  private each<T>(body: string, read: (request: string) => T[]): T[] {
+    try {
+      const requests: unknown = JSON.parse(body)?.requests
+      if (!Array.isArray(requests)) return []
+      return requests.flatMap((r: any) => (r?.params && typeof r.params === 'object' ? read(JSON.stringify(r.params)) : []))
+    } catch { return [] }
+  }
+
+  extractPrompts(body: string): string[] { return this.each(body, r => this.anthropic.extractPrompts(r)) }
+  extractSystem(body: string): string[] { return this.each(body, r => this.anthropic.extractSystem(r)) }
+  extractTurnSystem(body: string): string[] { return this.each(body, r => this.anthropic.extractTurnSystem(r)) }
+  extractTools(body: string): unknown[] { return this.each(body, r => this.anthropic.extractTools(r)) }
+  extractToolResults(body: string): ToolResultItem[] { return this.each(body, r => this.anthropic.extractToolResults(r)) }
+  extractToolUses(body: string): { toolName: string; args: unknown }[] { return this.each(body, r => this.anthropic.extractToolUses(r)) }
+  extractMediaBlocks(body: string): MediaBlock[] { return this.each(body, r => this.anthropic.extractMediaBlocks(r)) }
+}
+
 export const parsers: PayloadParser[] = [
   new AnthropicParser(),
+  new AnthropicBatchParser(),
   new OpenAIParser(),
   new CohereParser(),
   new GeminiParser(),
@@ -1426,6 +1507,15 @@ export function responsesToolCall(item: unknown): { toolName: string; args: any 
     return { toolName: it.name, args }
   }
   return null
+}
+
+/**
+ * Whether a request asks a model for something, for the gates that count model
+ * calls. A GET on a parsed path (listing message batches) is not one, and every
+ * page of a listing has the same empty body, which read as an agent in a loop.
+ */
+export function isModelCall(method: string | undefined, path: string): boolean {
+  return method !== 'GET' && method !== 'HEAD' && getParser(path) !== null
 }
 
 export function getParser(path: string): PayloadParser | null {

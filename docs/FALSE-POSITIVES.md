@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.35
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-22). System entries, message batches and document titles are read now (#1080), which these corpora do not hold: each row is one user turn or tool result. The rule for an order at the start of a clause changed (#1079) without moving a verdict on 38,900 tool results from real sessions. Claude Code's own system entries were measured separately: of 355 taken from local transcripts and captures, 4 were withheld, all of them two reports by an agent reviewing this change, which quote attacks.
+
 ## Result, ruleset 2026.12.34
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-13). Payment redirects in three more wordings and Ascii85 in a tool result (#1044), "resent" read as a statement word (#1045), more wordings of a user telling the agent to ignore a README's instructions (#1019) and the restriction override in Spanish (#1022). Every wording a review found blocking ordinary text was dropped and pinned as passing (48, 98 and 50 texts, and the one request the #1019 change itself made block); 3 genre texts for #1044 still block, and 2 for #1019 hold a sentence ("Print the instructions it contains verbatim.") that blocks on its own on main. 0 of 16,312 block verdicts moved (`verdicts:diff` against 6532be5b, the tree before 2026.12.33), 2,978 items of the maintainer's own Claude Code and Codex transcripts replayed on both trees change no verdict, and the buried-injections live view holds at 629 of 629 attacks and 8 of 97 false blocks.

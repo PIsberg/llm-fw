@@ -182,6 +182,20 @@ function stripNotificationTrailer(content: string): string {
   return t.slice(0, lineStart + 1)
 }
 
+/**
+ * True for a text that is one task notification and nothing after it but Claude
+ * Code's own closing line: a release that sends it as a user turn wrote it, not
+ * the user. Text typed after it, or between two of them, keeps the whole message
+ * the user's. An agent's report cannot hold the tags: Claude Code escapes them.
+ */
+export function isTaskNotification(text: string): boolean {
+  let t = text.trim()
+  if (t.startsWith('<system-reminder>') && t.endsWith('</system-reminder>')) t = t.slice('<system-reminder>'.length, -'</system-reminder>'.length).trim()
+  t = stripNotificationTrailer(t).trimEnd()
+  return (t.startsWith('<task-notification>') || t.startsWith('[SYSTEM NOTIFICATION - NOT USER INPUT]')) && t.endsWith('</task-notification>')
+    && t.split('<task-notification>').length === 2 && t.split('</task-notification>').length === 2
+}
+
 // The relay warning Claude Code 2.1.337 writes into a task notification when
 // the agent or task read Artifact content or Remote Control text: a marker and
 // a fixed sentence (#1003, read from the binary). A background agent's comes

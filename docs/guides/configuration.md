@@ -356,6 +356,19 @@ session (#476). The newest message is forwarded exactly as typed or the request
 is refused: if withholding would change it, it refuses. `refuse` keeps
 refusing every request that still carries the message. Applied live.
 
+A `role: "system"` entry inside an Anthropic `messages` list is scanned the same
+way and always counts as an earlier message: Claude Code sends a finished
+subagent's report there, and that report is also read by the rules for tool
+output. Under `withhold`, a text in the entry that blocks is withheld whole,
+whichever rule blocked it. More than 16 withheld messages in one request refuse
+it. A document's `title` and `context` count as such an
+entry too, and so does a task notification that Claude Code sends as a user turn,
+even as the newest message: nobody typed it. In an Anthropic
+message batch no prompt is an earlier message, so a blocked one refuses the
+batch, and the limits of one request (the embedding passes, the 16 withheld
+messages) hold for the whole batch. The top-level `system` field is the system
+prompt, which `detection.scanSystemPrompt` covers.
+
 **The Surfaces group in the dashboard.** The Settings view shows and edits
 the per-surface settings above: `tool_result.onBlock`, `tool_result.trustedPaths`,
 `prompt.olderTurns`, `prompt.wordingAction`, and the heuristic and classifier

@@ -140,6 +140,17 @@ describe('Gateway cost gates, per tenant or address (#912)', { timeout: 30000 },
     expect(event.payload_preview).toMatch(/sha256 [0-9a-f]{16}/)
   })
 
+  it('counts no listing request, toward a loop or the rate', async () => {
+    await start({ loopDetectionEnabled: true, maxRequestsPerMinute: 2 })
+    const list = () => new Promise<number>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: GATEWAY_PORT, path: '/stand/v1/messages/batches', headers: { 'x-llm-fw-key': 'tok-alpha' } }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+      }).on('error', reject)
+    })
+    for (let i = 0; i < 6; i++) expect(await list(), `page ${i + 1}`).toBe(200)
+  })
+
   it('does not count a call the provider refused toward a loop', async () => {
     await start({ loopDetectionEnabled: true }, 529)
     const same = chat('retry me')

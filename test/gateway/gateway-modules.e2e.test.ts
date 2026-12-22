@@ -340,6 +340,21 @@ def calculate(x):
     }
   })
 
+  // Each POST creates a batch, and the status in a listing changes.
+  it('never answers a message batch request from the cache', async () => {
+    config.modules!.responseCache!.enabled = true
+    try {
+      calls = []
+      const payload = JSON.stringify({ requests: [{ custom_id: 'a', params: { model: 'test', max_tokens: 5, messages: [{ role: 'user', content: 'batch me please' }] } }] })
+      for (const [method, body] of [['POST', payload], ['POST', payload], ['GET', undefined], ['GET', undefined]] as const) {
+        expect((await reqHttp(GATEWAY_PORT, method, '/testprovider/v1/messages/batches', body, { 'x-llm-fw-key': TOKEN })).status).toBe(200)
+      }
+      expect(calls).toHaveLength(4)
+    } finally {
+      config.modules!.responseCache!.enabled = false
+    }
+  })
+
   it('keeps cached responses apart by the credential in the query', async () => {
     config.modules!.responseCache!.enabled = true
     try {
