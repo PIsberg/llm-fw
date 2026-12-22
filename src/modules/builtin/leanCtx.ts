@@ -194,6 +194,9 @@ class Sidecar {
 
   /** lean-ctx's output for one tool result, or null when it gave none in time. */
   async compress(name: string, text: string, deadline: number): Promise<string | null> {
+    // Once lean-ctx is gone its port is anybody's, and the one check of who
+    // holds it is out of date (#982).
+    if (!this.alive) return null
     try {
       const res = await fetch(`${this.url}/v1/compress`, {
         method: 'POST',

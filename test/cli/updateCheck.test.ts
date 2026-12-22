@@ -77,6 +77,11 @@ describe('checking the registry', () => {
       expect(await checkForUpdate('1.0.0-rc.1', ok(body) as unknown as typeof fetch), JSON.stringify(body)).toBeNull()
   })
 
+  it('prints the version it compared, not the whitespace around it', async () => {
+    const msg = await checkForUpdate('0.9.3', ok({ version: '\r\n0.9.4\n' }) as unknown as typeof fetch)
+    expect(msg).toContain('llm-fw 0.9.4 is available (this is 0.9.3)')
+  })
+
   it('gives up after the timeout instead of holding startup', async () => {
     const hang = vi.fn((_url: string, init: { signal: AbortSignal }) => new Promise<Response>((_res, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted')))))
     const t0 = Date.now()

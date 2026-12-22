@@ -328,6 +328,24 @@ describe('LeanCtxModule', { timeout: 40_000 }, () => {
     expect(children).toHaveLength(1)
   })
 
+  // Who holds the port is checked once, when lean-ctx starts. Once it is gone
+  // the port is anybody's, and the results still queued went there.
+  it('sends no more results to the port once lean-ctx has stopped', async () => {
+    const { mod, sent, send } = setup()
+    const posted = vi.spyOn(globalThis, 'fetch')
+    try {
+      const calls = Array.from({ length: 40 }, (_, i) => bash(`t${i}`, 'mvn -q verify', log(40, `SLOW${i}`)))
+      const waiting = send(turn(calls))
+      await vi.waitFor(() => expect(sent().length).toBeGreaterThan(0), { timeout: START_BUDGET_MS })
+      mod.enabled = false
+      await waiting
+      // Eight are sent at a time; the other 32 were waiting.
+      expect(posted.mock.calls.filter(([url]) => String(url).endsWith('/v1/compress')).length).toBeLessThanOrEqual(8)
+    } finally {
+      posted.mockRestore()
+    }
+  })
+
   // The other half: when no tool answers at all, the lean-ctx is not used,
   // however long the check was given (#982).
   it('still sends nothing when no tool can say who holds the port (#982)', async () => {

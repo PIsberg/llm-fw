@@ -68,7 +68,7 @@ export async function checkForUpdate(current: string, fetchImpl: typeof fetch = 
       ? [{ tag: 'latest' as const, version: body.latest }, { tag: 'next' as const, version: body.next }]
       : [{ tag: 'latest' as const, version: body.version }]
     for (const { tag, version } of offers) {
-      if (typeof version === 'string' && isNewer(current, version)) return `llm-fw ${version} is available (this is ${current}). Update with: ${updateCommand(tag)}`
+      if (typeof version === 'string' && isNewer(current, version)) return `llm-fw ${version.trim()} is available (this is ${current}). Update with: ${updateCommand(tag)}`
     }
     return null
   } catch {
