@@ -6,6 +6,12 @@ name: Container Image
 # without pushing on every pull request that touches the image inputs: a
 # change that breaks the arm64 build fails there instead of on release day.
 # docker.yml still builds and smoke-tests the amd64 image on those PRs.
+#
+# Each architecture builds on a runner of that architecture. arm64 used to run
+# under QEMU on the amd64 runner, and its `npm ci` could die there with an
+# illegal instruction on Node 26 (#1074). So a release builds the two images in
+# two jobs, pushes each by digest with no tag, and a third job joins the
+# digests under the version and `latest`.
 
 on:
   pull_request:
@@ -30,10 +36,18 @@ concurrency:
 
 jobs:
   build:
-    name: Build multi-arch image (no push)
+    name: Build image (${{ matrix.platform }}, no push)
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
 
     permissions:
       contents: read
@@ -49,29 +63,41 @@ jobs:
         with:
           persist-credentials: false
 
-      # arm64 is built under QEMU on the amd64 runner.
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build linux/amd64 and linux/arm64
+      - name: Build the image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           push: false
 
-  publish:
-    name: Build and push multi-arch image to GHCR
+  publish-platform:
+    name: Build and push ${{ matrix.platform }} to GHCR by digest
     if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
 
     permissions:
       contents: read
       packages: write # push to ghcr.io/pisberg/llm-fw
+
+    # Each leg sets only its own digest, so neither overwrites the other's.
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      amd64: ${{ steps.digest.outputs.amd64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -89,15 +115,11 @@ jobs:
         id: version
         run: |
           PKG_VERSION="$(node -p "require('./package.json').version")"
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Release tag '$GITHUB_REF_NAME' does not match package.json version '$PKG_VERSION'."
+          if [ "$GITHUB_REF_NAME" != "v$PKG_VERSION" ]; then
+            echo "::error::Release tag '$GITHUB_REF_NAME' is not 'v$PKG_VERSION', the version in package.json."
             exit 1
           fi
           echo "version=$PKG_VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -109,18 +131,81 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push linux/amd64 and linux/arm64
+      # No tag here: if the other architecture fails, `latest` must not move
+      # to an image with only one of them.
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/pisberg/llm-fw:${{ steps.version.outputs.version }}
-            ghcr.io/pisberg/llm-fw:latest
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/pisberg/llm-fw,push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
           provenance: mode=max
           sbom: true
+
+      - name: Record the digest
+        id: digest
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "$ARCH=$DIGEST" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Tag the multi-arch image on GHCR
+    needs: publish-platform
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      packages: write # tag ghcr.io/pisberg/llm-fw
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Each digest is an index of its own (the image, its provenance and its
+      # SBOM); the joined index carries all of them. The version tag is read
+      # back before `latest` moves to it, so an image with an architecture or
+      # an attestation missing fails here and `latest` stays where it was. A
+      # prerelease (1.0.0-rc.1) never moves it.
+      - name: Join the two digests under the version and latest
+        env:
+          IMAGE: ghcr.io/pisberg/llm-fw
+          VERSION: ${{ needs.publish-platform.outputs.version }}
+          AMD64: ${{ needs.publish-platform.outputs.amd64 }}
+          ARM64: ${{ needs.publish-platform.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          for digest in "$AMD64" "$ARM64"; do
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::a platform build gave no digest: '$digest'"; exit 1; }
+          done
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
+          docker buildx imagetools inspect --raw "$IMAGE:$VERSION" > index.json
+          jq -r '.manifests[] | "\(.platform.os)/\(.platform.architecture) \(.digest)"' index.json
+          jq -e '
+            ([.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort) == ["amd64", "arm64"]
+            and ([.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length) == 2
+          ' index.json > /dev/null || { echo "::error::$IMAGE:$VERSION does not hold both architectures with their attestations"; exit 1; }
+          if [[ "$VERSION" == *-* ]]; then
+            echo "$VERSION is a prerelease: the latest tag stays where it is"
+            exit 0
+          fi
+          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"

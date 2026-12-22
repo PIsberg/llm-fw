@@ -82,12 +82,14 @@ function addressOf(local: string): string {
  * shows every account's sockets and the pid of this account's only, so a
  * socket without one is another account's. `lsof` (macOS, or Linux without
  * either) shows this account's sockets only. `firstPid`, the process
- * expected to hold the port, is looked at first.
+ * expected to hold the port, is looked at first. Each tool gets `timeoutMs`:
+ * `netstat` answers in 50 ms on an idle Windows machine and took 13 to 23 s
+ * with its CPUs three times oversubscribed (#1013).
  */
-export async function listenersAsync(port: number, os: NodeJS.Platform = process.platform, firstPid?: number): Promise<Listener[] | null> {
+export async function listenersAsync(port: number, os: NodeJS.Platform = process.platform, firstPid?: number, timeoutMs = 5000): Promise<Listener[] | null> {
   const run = async (file: string, args: string[]): Promise<string | null> => {
     try {
-      return (await execFileAsync(file, args, { windowsHide: true, timeout: 5000, encoding: 'utf8' })).stdout;
+      return (await execFileAsync(file, args, { windowsHide: true, timeout: timeoutMs, encoding: 'utf8' })).stdout;
     } catch (err) {
       // lsof exits 1 when nothing matches: an answer, not a missing tool.
       return file === 'lsof' && (err as { code?: unknown }).code === 1 ? '' : null;

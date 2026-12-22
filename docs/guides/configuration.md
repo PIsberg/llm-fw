@@ -591,7 +591,9 @@ retried once on a new one, as in the proxy (#842).
 **Update check.** `llm-fw start` prints its version and ruleset first, and once
 every listener is bound asks the npm registry
 (`https://registry.npmjs.org/llm-fw/latest`) for the newest release. When it is
-newer, the console says so with the command to update. The request is one GET
+newer, the console says so with the command to update. A release candidate asks for
+the package's dist-tags instead, and hears about a newer candidate
+(`llm-fw@next`) until the stable release is out. The request is one GET
 with nothing sent about you or your traffic; it never delays startup, gives up
 after 2 seconds, says nothing when offline, and is skipped when `CI` is set.
 `updateCheck: false` (or `LLM_FW_UPDATE_CHECK=false`) switches it off. Read once

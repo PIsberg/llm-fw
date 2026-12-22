@@ -20,6 +20,7 @@ const TOOL_OUTPUT: ReadonlySet<SlotKind> = new Set(['tool_result'])
 
 /** child_process.spawn, or a stand-in for it in tests. */
 export type LeanCtxSpawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess
+type FindListeners = typeof listenersAsync
 
 // lean-ctx appends one of these to a lossy result: an instruction to fetch
 // the original through a retrieve tool or from a file on this machine. No
@@ -41,6 +42,11 @@ const PASSED_ENV = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', '
 const CONCURRENCY = 8
 // How long a new lean-ctx has to answer /health before its starts fail open.
 const STARTUP_MS = 10_000
+// How long the check of who holds its port gets. On Windows that is `netstat`:
+// 50 ms on an idle machine, 13 to 23 s with the CPUs three times oversubscribed,
+// and the 5 s it used to get stopped a healthy lean-ctx (#1013). It runs in the
+// background: a request still waits at most its own `timeoutMs`.
+const PORT_CHECK_MS = 30_000
 const RETRY_MS = 60_000
 // A config.json edit flips `enabled` on the module's config without telling
 // it, so a lean-ctx with nothing to do for this long is stopped (#368).
@@ -86,12 +92,14 @@ class Sidecar {
   private readonly token: string
   private readonly binary: string
   private readonly onStop: (reason: string, detail: Record<string, string>) => void
+  private readonly findListeners: FindListeners
   private readonly onExit = (): void => { this.child.kill() }
 
-  private constructor(launch: LeanCtxSpawn, binary: string, port: number, onStop: (reason: string, detail: Record<string, string>) => void) {
+  private constructor(launch: LeanCtxSpawn, binary: string, port: number, onStop: (reason: string, detail: Record<string, string>) => void, findListeners: FindListeners) {
     this.port = port
     this.binary = binary
     this.onStop = onStop
+    this.findListeners = findListeners
     this.url = `http://127.0.0.1:${port}`
     this.token = randomBytes(24).toString('hex')
 
@@ -132,12 +140,12 @@ class Sidecar {
     this.exited = exited
   }
 
-  static async start(launch: LeanCtxSpawn, onStop: (reason: string, detail: Record<string, string>) => void, startupMs: number): Promise<Sidecar> {
+  static async start(launch: LeanCtxSpawn, onStop: (reason: string, detail: Record<string, string>) => void, startupMs: number, findListeners: FindListeners): Promise<Sidecar> {
     // From the process environment only, like LLM_FW_DIR: a project config
     // file comes with whatever repository llm-fw is started in, and must not
     // choose a program for it to run.
     const binary = process.env.LLM_FW_LEAN_CTX_BIN || 'lean-ctx'
-    const sidecar = new Sidecar(launch, binary, await freePort(), onStop)
+    const sidecar = new Sidecar(launch, binary, await freePort(), onStop, findListeners)
     sidecar.ready = Promise.race([sidecar.exited, sidecar.healthy(Date.now() + startupMs)])
     return sidecar
   }
@@ -166,7 +174,7 @@ class Sidecar {
    */
   private async ownsPort(): Promise<boolean> {
     const mine = this.child.pid ?? -1
-    const listeners = await listenersAsync(this.port, process.platform, mine)
+    const listeners = await this.findListeners(this.port, process.platform, mine, PORT_CHECK_MS)
     // Two conditions. The process the module started holds 127.0.0.1:P
     // itself, the address every request goes to: no other account can hold
     // that address and port beside it, on Windows, Linux or macOS, whatever a
@@ -186,6 +194,9 @@ class Sidecar {
 
   /** lean-ctx's output for one tool result, or null when it gave none in time. */
   async compress(name: string, text: string, deadline: number): Promise<string | null> {
+    // Once lean-ctx is gone its port is anybody's, and the one check of who
+    // holds it is out of date (#982).
+    if (!this.alive) return null
     try {
       const res = await fetch(`${this.url}/v1/compress`, {
         method: 'POST',
@@ -259,15 +270,18 @@ export class LeanCtxModule extends SlotModule<LeanCtxConfig> {
   private readonly launch: LeanCtxSpawn
   private readonly idleMs: number
   private readonly startupMs: number
+  private readonly findListeners: FindListeners
   private idleTimer: NodeJS.Timeout | undefined
 
   // idleMs and startupMs are for tests: under a full parallel test run a
-  // child process took longer than STARTUP_MS to answer (#493).
-  constructor(config?: LeanCtxConfig, launch: LeanCtxSpawn = spawn, idleMs = IDLE_MS, startupMs = STARTUP_MS) {
+  // child process took longer than STARTUP_MS to answer (#493). So is
+  // findListeners: the tool that says who holds the port can be slow (#1013).
+  constructor(config?: LeanCtxConfig, launch: LeanCtxSpawn = spawn, idleMs = IDLE_MS, startupMs = STARTUP_MS, findListeners: FindListeners = listenersAsync) {
     super(config ?? structuredClone(DEFAULT_CONFIG.modules!.leanCtx!))
     this.launch = launch
     this.idleMs = idleMs
     this.startupMs = startupMs
+    this.findListeners = findListeners
   }
 
   override get enabled(): boolean {
@@ -321,6 +335,9 @@ export class LeanCtxModule extends SlotModule<LeanCtxConfig> {
   }
 
   private async client(deadline: number): Promise<Sidecar | null> {
+    // Switched off while a request waited here: starting one now would leave it
+    // running until the idle stop.
+    if (!this.enabled) return null
     const pending = this.sidecar
     const sidecar = pending ? await pending : null
     let restart = false
@@ -357,7 +374,7 @@ export class LeanCtxModule extends SlotModule<LeanCtxConfig> {
       this.lastStop = reason
       log.warn('lean-ctx stopped; shell output is forwarded as is', { reason, ...detail })
     }
-    this.sidecar = Sidecar.start(this.launch, onStop, this.startupMs).catch((err: unknown) => {
+    this.sidecar = Sidecar.start(this.launch, onStop, this.startupMs, this.findListeners).catch((err: unknown) => {
       onStop(String(err), {})
       return null
     })
