@@ -23,6 +23,8 @@ Trusted Publishing needs npm 11.5.1 or later. Which npm Node 26 bundles moves wi
 
 Re-running the failed job runs the workflow as it was at the tag, so a workflow fix merged afterwards does not reach it. Once the fix is on `main` and `main`'s `package.json` still carries the unpublished version, publish it with a manual **Run workflow** on `main` (the `workflow_dispatch` trigger). That run skips the tag check, so confirm the version first.
 
+The tarball is kept for 7 days. Within that time re-running only `publish` uploads the one already built; after it, re-run all jobs.
+
 ## Rehearsing a change to the release workflow
 
 A **Run workflow** on any branch but `main` is a rehearsal: it builds, tests, packs and hands over the tarball, then checks that the `publish` job reaches every host it needs and that a host not on its list is blocked. It publishes nothing. Run one after changing `release.yml`, the pinned npm or the harden-runner version: `gh workflow run release.yml --ref <branch>`. A missing host otherwise shows only once the GitHub Release is public.

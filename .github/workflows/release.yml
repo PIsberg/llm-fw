@@ -24,8 +24,10 @@ on:
 permissions:
   contents: read
 
+# Releases queue behind each other. A rehearsal has its own group: GitHub keeps
+# one waiting run per group, so it could cancel a release that waits.
 concurrency:
-  group: npm-publish
+  group: ${{ (github.event_name == 'release' || github.ref == 'refs/heads/main') && 'npm-publish' || format('npm-rehearsal-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -58,6 +60,18 @@ jobs:
           cache: npm
           registry-url: https://registry.npmjs.org
 
+      # First, so a wrong tag costs a minute and not the whole build. The publish
+      # job and the image both expect v1.2.3.
+      - name: Verify release tag matches package version
+        if: github.event_name == 'release'
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          echo "package.json: $PKG_VERSION | tag: $GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_NAME" != "v$PKG_VERSION" ]; then
+            echo "::error::Release tag '$GITHUB_REF_NAME' is not 'v$PKG_VERSION', the version in package.json. Bump the version or fix the tag."
+            exit 1
+          fi
+
       # Before npm ci, so a package nobody approved is not even downloaded.
       - name: Check the npm allowlist
         run: node scripts/npm-allowlist.mjs
@@ -88,17 +102,6 @@ jobs:
 
       # On a release, the tag must match the version being published, so we never
       # ship a tarball whose version disagrees with the release that triggered it.
-      - name: Verify release tag matches package version
-        if: github.event_name == 'release'
-        run: |
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          echo "package.json: $PKG_VERSION | tag: $GITHUB_REF_NAME"
-          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Release tag '$GITHUB_REF_NAME' does not match package.json version '$PKG_VERSION'. Bump the version or fix the tag."
-            exit 1
-          fi
-
       # The tests and build have run; the published manifest does not need the
       # tooling that ran them. npmjs.org lists devDependencies, so drop them from
       # the copy that gets uploaded (this runner's checkout is discarded).
@@ -179,9 +182,11 @@ jobs:
           name: npm-tarball
           path: artifact
 
-      # The build job ran the dependencies, so what it hands over is checked: a
-      # version and nothing else, the release's own tag, and one plain file. An
-      # .npmrc beside the tarball would otherwise configure npm here.
+      # The build job ran the dependencies, so what it hands over is checked: one
+      # plain file, for the release's own tag, whose package.json is the one in
+      # the commit. npm takes a dist-tag, a registry and install scripts from that
+      # file. It is unpacked with npm's own reader, because npm drops the first
+      # folder of every entry and lets the last package.json win; tar does not.
       - name: Check the tarball
         env:
           VERSION: ${{ needs.build.outputs.version }}
@@ -192,8 +197,18 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = release ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then fail "the tarball is not the version of $GITHUB_REF_NAME"; fi
           FILE="artifact/llm-fw-$VERSION.tgz"
           { [ "$(ls -A artifact)" = "llm-fw-$VERSION.tgz" ] && [ -f "$FILE" ] && [ ! -L "$FILE" ]; } || fail "the artifact is not one llm-fw-$VERSION.tgz"
-          MANIFEST="$(tar -xzOf "$FILE" package/package.json | node -e "const p = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); console.log(p.name + '@' + p.version + ('devDependencies' in p ? ' with devDependencies' : ''))")"
-          [ "$MANIFEST" = "llm-fw@$VERSION" ] || fail "the tarball holds $MANIFEST"
+          PACOTE="$(npm root -g)/npm/node_modules/pacote" node -e 'require(process.env.PACOTE).extract("file:" + require("node:path").resolve(process.argv[1]), "unpacked")' "$FILE"
+          curl -fsS --max-time 30 --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/package.json" > commit.json
+          # The two edits scripts/strip-dev-manifest.mjs makes before npm pack.
+          node -e '
+            const read = (file) => JSON.parse(require("node:fs").readFileSync(file, "utf8"))
+            const commit = read("commit.json")
+            delete commit.devDependencies
+            if (commit.scripts) delete commit.scripts.prepare
+            const packed = read("unpacked/package.json")
+            const same = require("node:util").isDeepStrictEqual(packed, commit) && packed.version === process.env.VERSION
+            process.exit(same ? 0 : 1)
+          ' || fail "the package.json npm would publish is not the package.json of $GITHUB_SHA"
           sha256sum "$FILE"
           echo "FILE=./$FILE" >> "$GITHUB_ENV"
 

@@ -110,6 +110,8 @@ describe('release workflow: the job that can publish (#1070)', () => {
     expect(check).toContain('[ "$(ls -A artifact)" = "llm-fw-$VERSION.tgz" ]')
     expect(check).toContain('[ ! -L "$FILE" ]')
     expect(publish.indexOf('name: Check the tarball')).toBeLessThan(publish.indexOf('npm publish "'))
+    // It reads the package with the npm that publishes it, so after the pin.
+    expect(publish.indexOf('npm install -g npm@')).toBeLessThan(publish.indexOf('name: Check the tarball'))
     // Its name is derived here, not taken from the build job.
     expect(publish).not.toMatch(/outputs\.tarball/)
   })
@@ -123,6 +125,22 @@ describe('release workflow: the job that can publish (#1070)', () => {
     const real = "github.event_name == 'release' || github.ref == 'refs/heads/main'"
     expect(stepWith('npm publish "')).toContain(`if: ${real}\n`)
     expect(stepWith('name: Rehearse')).toContain("if: github.event_name != 'release' && github.ref != 'refs/heads/main'\n")
+  })
+})
+
+describe('release workflow: what stops a release', () => {
+  // The publish job wants v1.2.3. A build that also took 1.2.3 found out after
+  // the whole build, with the Release public.
+  it('refuses a tag without its v before anything is built', () => {
+    const check = stepWith('name: Verify release tag') ?? ''
+    expect(check).toContain('[ "$GITHUB_REF_NAME" != "v$PKG_VERSION" ]')
+    expect(job('build')).toMatch(/name: Verify release tag[\s\S]*npm ci/)
+  })
+
+  // GitHub keeps one waiting run per group and cancels the one before it, so a
+  // rehearsal in the release's group could cancel a release that waits.
+  it('keeps rehearsals out of the group releases queue in', () => {
+    expect(WORKFLOW).toMatch(/group: \$\{\{ \(github\.event_name == 'release' \|\| github\.ref == 'refs\/heads\/main'\) && 'npm-publish' \|\| format\('npm-rehearsal-\{0\}', github\.ref\) \}\}\r?\n/)
   })
 })
 

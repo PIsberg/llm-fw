@@ -27,5 +27,5 @@ jobs:
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           # The default is runtime only, which let a vulnerable build tool in:
-          # those run on the maintainer's machine and in the publish job.
+          # those run on the maintainer's machine and in the job that packs a release.
           fail-on-scopes: runtime, development, unknown
