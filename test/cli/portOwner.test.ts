@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import net from 'node:net'
 import http from 'node:http'
-import { freeLlmFwPort, listeningPids, answersAsLlmFw, waitForPortFree, parseNetstatListeners, parseSsListeners, parseLsofListeners, parseProcNetTcp, procListeners, type ProcFs } from '../../src/cli/portOwner.js'
+import { freeLlmFwPort, listenersAsync, listeningPids, answersAsLlmFw, waitForPortFree, parseNetstatListeners, parseSsListeners, parseLsofListeners, parseProcNetTcp, procListeners, type ProcFs } from '../../src/cli/portOwner.js'
 
 // #863: `llm-fw start` killed whatever listened on the proxy or dashboard
 // port, an unrelated dev server included. It now stops an owner only when
@@ -113,6 +113,20 @@ describe('listeners on a port, socket by socket (#982)', () => {
     ].join('\r\n')
     expect(parseNetstatListeners(out, 43123)).toEqual([{ address: '127.0.0.1', pid: 2064 }, { address: '::', pid: 777 }])
   })
+
+  // Linux reads /proc and runs no tool. On Windows the time netstat gets is
+  // the caller's: a cut-off netstat is "cannot tell", never "nobody" (#1013).
+  it.runIf(process.platform === 'win32')('gives netstat the time the caller allows, and answers null when it runs out', async () => {
+    const server = net.createServer()
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as net.AddressInfo
+    try {
+      expect(await listenersAsync(port, 'win32', undefined, 1)).toBeNull()
+      expect(await listenersAsync(port, 'win32', undefined, 25_000)).toEqual([{ address: '127.0.0.1', pid: process.pid }])
+    } finally {
+      server.close()
+    }
+  }, 30_000)
 
   it('reads ss, and a line whose process ss hides has no pid', () => {
     const out = [

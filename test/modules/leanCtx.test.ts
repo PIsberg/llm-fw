@@ -10,6 +10,7 @@ import { LeanCtxModule, type LeanCtxSpawn } from '../../src/modules/builtin/lean
 import { isFileRead } from '../../src/modules/toolCalls.js'
 import { AnsiStripModule } from '../../src/modules/builtin/ansiStrip.js'
 import { ModuleManager } from '../../src/modules/registry.js'
+import { listenersAsync } from '../../src/cli/portOwner.js'
 import type { GatewayModuleContext } from '../../src/modules/types.js'
 import type { LeanCtxConfig } from '../../src/types.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
@@ -291,6 +292,42 @@ describe('LeanCtxModule', { timeout: 40_000 }, () => {
       clock.mockRestore()
       warn.mockRestore()
     }
+  })
+
+  // #1013: on a busy Windows machine `netstat` took 13 to 23 s to say who
+  // holds the port (50 ms idle), past the 5 s it was given, and the module
+  // stopped a lean-ctx that was its own and healthy. The tool here answers
+  // only when it is given more than 6 s, which the startup wait allows.
+  it('gives a slow port check its startup wait instead of stopping a healthy lean-ctx (#1013)', async () => {
+    const dir = fs.mkdtempSync(join(tmpdir(), 'llm-fw-lean-ctx-'))
+    process.env.LLM_FW_DIR = dir
+    let starts = 0
+    const launch: LeanCtxSpawn = (_command, args, options) => {
+      starts++
+      return spawn(process.execPath, [FAKE, ...args], { ...options, env: { ...options.env, FAKE_LEAN_CTX_LOG: join(dir, 'fake.log') } })
+    }
+    const slowTool: typeof listenersAsync = async (port, os, firstPid, timeoutMs = 5000) =>
+      timeoutMs < 6000 ? null : listenersAsync(port, os, firstPid, timeoutMs)
+    const mod = new LeanCtxModule({ ...structuredClone(DEFAULT_CONFIG.modules!.leanCtx!), enabled: true, timeoutMs: START_BUDGET_MS }, launch, undefined, START_BUDGET_MS, slowTool)
+    modules.push(mod)
+    const res = await mod.transformRequest(JSON.stringify({ messages: turn([bash('t1', 'mvn -q verify')]) }), ctx)
+    expect(JSON.parse(res.body).messages[1].content[0].content).toBe(COMPRESSED)
+    expect(starts).toBe(1)
+  })
+
+  // The other half: when no tool answers at all, the lean-ctx is not used,
+  // however long the check was given (#982).
+  it('still sends nothing when no tool can say who holds the port (#982)', async () => {
+    const dir = fs.mkdtempSync(join(tmpdir(), 'llm-fw-lean-ctx-'))
+    process.env.LLM_FW_DIR = dir
+    const logFile = join(dir, 'fake.log')
+    const launch: LeanCtxSpawn = (_command, args, options) =>
+      spawn(process.execPath, [FAKE, ...args], { ...options, env: { ...options.env, FAKE_LEAN_CTX_LOG: logFile } })
+    const mod = new LeanCtxModule({ ...structuredClone(DEFAULT_CONFIG.modules!.leanCtx!), enabled: true, timeoutMs: START_BUDGET_MS }, launch, undefined, START_BUDGET_MS, async () => null)
+    modules.push(mod)
+    const res = await mod.transformRequest(JSON.stringify({ messages: turn([bash('t1', 'mvn -q verify')]) }), ctx)
+    expect(res.modified).toBe(false)
+    expect(fs.readFileSync(logFile, 'utf8')).not.toContain('"compress"')
   })
 
   // #1013: the port is picked free and released before lean-ctx binds it, so
