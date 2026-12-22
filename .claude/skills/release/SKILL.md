@@ -18,7 +18,10 @@ merged commit, and only when explicitly asked.
 
 `.github/workflows/release.yml` triggers on `release: published`. It runs lint,
 `tsc --noEmit`, build, and `npm run test:run`, then verifies the tag matches
-`package.json` version, then publishes to npm with provenance. So:
+`package.json` version and packs the tarball; a second job, the only one that can
+mint an npm token, uploads it with provenance. If `release.yml`, its pinned npm
+or harden-runner changed since the last release, rehearse it first with
+`gh workflow run release.yml --ref <branch>` (publishes nothing off `main`). So:
 
 1. `package.json` version and the git tag **must** agree, or the workflow fails
    at the verify step after the Release already exists.

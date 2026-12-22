@@ -13,6 +13,10 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 - **The Semgrep lock is at 1.190.0 (#1075).** CI tooling only; nothing here ships. Semgrep 1.190.0 still pins `mcp` 1.29.0 and `wcmatch` 8.x, so the open Dependabot alerts on those two stay (#995).
 
+### Security
+
+- **The job that can publish to npm no longer runs any dependency (#1070).** One release job installed the development dependencies, built, tested and could mint the npm token, with outbound calls recorded but not stopped, so a compromised development package could have published in this project's name or sent data anywhere. The build job now packs the tarball and has no npm identity; the publish job uploads it, installs nothing but the pinned npm, and may reach only GitHub, npm, Sigstore and the Node download hosts. A compromised package could still alter what the build job packs; the allowlist and signature checks stand in front of that.
+
 ### Fixed
 
 - **The arm64 container image is built on arm64 hardware, not under emulation (#1074).** The emulated `npm ci` could die with an illegal instruction on Node 26, so a release could reach npm while its image did not. Each architecture now builds on its own runner and is pushed without a tag. The version is tagged once both are there, and `latest` moves only after the tagged image is checked to hold both architectures with their provenance and SBOM.

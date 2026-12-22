@@ -21,6 +21,16 @@ function stepWith(needle: string): string | undefined {
   return WORKFLOW.split(/\n(?=\s*- name:)/).find(s => s.includes(needle))
 }
 
+/** The text of one job, from its key to the next top-level job key, without comments. */
+function job(name: string): string {
+  const start = WORKFLOW.search(new RegExp(`^  ${name}:\\s*$`, 'm'))
+  if (start === -1) return ''
+  const rest = WORKFLOW.slice(start + 1)
+  const next = rest.search(/^ {2}[a-z][\w-]*:\s*$/m)
+  const text = next === -1 ? WORKFLOW.slice(start) : WORKFLOW.slice(start, start + 1 + next)
+  return text.split(/\r?\n/).filter(line => !line.trim().startsWith('#')).join('\n')
+}
+
 /** True when `version` (x.y.z) is at least `min` (x.y.z). */
 function atLeast(version: string, min: string): boolean {
   const a = version.split('.').map(Number)
@@ -32,8 +42,9 @@ function atLeast(version: string, min: string): boolean {
 }
 
 describe('release workflow — npm Trusted Publishing', () => {
-  it('lets the publish job mint an OIDC token', () => {
-    expect(WORKFLOW).toMatch(/^\s*id-token:\s*write\b/m)
+  it('lets the publish job mint an OIDC token, and no other job', () => {
+    expect(job('publish')).toMatch(/^\s*id-token:\s*write\b/m)
+    expect(WORKFLOW.match(/^\s*id-token:\s*write\b/gm)).toHaveLength(1)
   })
 
   it('installs a pinned npm that supports Trusted Publishing before publishing', () => {
@@ -56,16 +67,59 @@ describe('release workflow — npm Trusted Publishing', () => {
   })
 })
 
+// #1070: one job installed the development dependencies, ran the build and the
+// tests, and could mint the npm token, so a compromised one of them could
+// publish, or send the token anywhere. The publish job now runs none of this
+// repository's code or dependencies, and reaches only the hosts it needs.
+describe('release workflow: the job that can publish (#1070)', () => {
+  it('runs nothing from this repository or its dependencies', () => {
+    const publish = job('publish')
+    expect(publish).toMatch(/needs: build/)
+    expect(publish).not.toMatch(/actions\/checkout|actions\/cache@|npm ci|npm run|npx |node scripts\//)
+    // The only install is npm itself, pinned; no cache another job can write.
+    expect(publish.match(/npm (install|i) /g)).toHaveLength(1)
+    expect(publish).not.toMatch(/^\s+cache: /m)
+    expect(publish).toMatch(/package-manager-cache: false/)
+  })
+
+  it('blocks every outbound call that is not to GitHub, npm, Sigstore or a Node download', () => {
+    const publish = job('publish')
+    expect(publish).toMatch(/egress-policy: block/)
+    const list = /allowed-endpoints: >\n((?:\s{12}\S+\n)+)/.exec(publish)?.[1]?.trim().split(/\s+/)
+    expect(list?.sort()).toEqual([
+      '*.actions.githubusercontent.com:443',
+      '*.blob.core.windows.net:443',
+      '*.sigstore.dev:443',
+      'github.com:443',
+      'nodejs.org:443',
+      'raw.githubusercontent.com:443',
+      'registry.npmjs.org:443',
+      'release-assets.githubusercontent.com:443',
+    ])
+  })
+
+  it('publishes the tarball the build job packed, on a release or from main only', () => {
+    expect(job('build')).toMatch(/npm pack/)
+    expect(job('build')).toMatch(/upload-artifact@/)
+    expect(job('publish')).toMatch(/download-artifact@/)
+    // A run from any other branch is a rehearsal: it proves the host list and
+    // stops before npm publish.
+    const real = "github.event_name == 'release' || github.ref == 'refs/heads/main'"
+    expect(stepWith('npm publish "')).toContain(`if: ${real}\n`)
+    expect(stepWith('name: Rehearse')).toContain("if: github.event_name != 'release' && github.ref != 'refs/heads/main'\n")
+  })
+})
+
 // npm 11 refuses to publish a prerelease version with no --tag, so a release
 // candidate would have failed here with its GitHub Release already public. It
 // belongs under `next`: `latest` is what a plain install gets.
 describe('release workflow: dist-tag', () => {
   it('publishes a prerelease version under next, and leaves a stable one to npm', () => {
     const step = stepWith('npm publish')
-    expect(step).toMatch(/if \[\[ "\$VERSION" == \*-\* \]\]; then\r?\n\s+npm publish --provenance --access public --tag next\r?\n/)
+    expect(step).toMatch(/if \[\[ "\$VERSION" == \*-\* \]\]; then\r?\n\s+npm publish "\.\/\$TARBALL" --provenance --access public --tag next\r?\n/)
     // No --tag on the stable branch: npm then refuses a version older than the
     // one `latest` names, which an explicit `--tag latest` would switch off.
-    expect(step).toMatch(/else\r?\n\s+npm publish --provenance --access public\r?\n\s+fi/)
+    expect(step).toMatch(/else\r?\n\s+npm publish "\.\/\$TARBALL" --provenance --access public\r?\n\s+fi/)
   })
 })
 
@@ -74,16 +128,6 @@ describe('release workflow: dist-tag', () => {
 // contents: write, and the publish job (which can mint an npm OIDC token)
 // must not hold a write token as well.
 describe('release workflow: SBOM', () => {
-  /** The text of one job, from its key to the next top-level job key, without comments. */
-  function job(name: string): string {
-    const start = WORKFLOW.search(new RegExp(`^  ${name}:\\s*$`, 'm'))
-    if (start === -1) return ''
-    const rest = WORKFLOW.slice(start + 1)
-    const next = rest.search(/^ {2}[a-z][\w-]*:\s*$/m)
-    const text = next === -1 ? WORKFLOW.slice(start) : WORKFLOW.slice(start, start + 1 + next)
-    return text.split(/\r?\n/).filter(line => !line.trim().startsWith('#')).join('\n')
-  }
-
   it('generates a CycloneDX SBOM of the production dependencies from the lockfile', () => {
     expect(job('sbom')).toMatch(/npm sbom --sbom-format cyclonedx --omit dev --package-lock-only/)
   })

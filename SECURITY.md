@@ -108,9 +108,11 @@ off, so no workflow token can approve a pull request (#432).
 ### npm dependencies
 
 Every package in `package-lock.json` has to be named in
-`.github/npm-allowlist.json`, or `Build & Test` and the publish job stop before
+`.github/npm-allowlist.json`, or `Build & Test` and the release build stop before
 they install anything. No dependency install script runs in CI or in the image
-build, and registry signatures are verified before a publish.
+build, and registry signatures are verified before a publish. The job that can
+publish to npm installs no dependency, and its outbound calls are limited to a
+list of hosts (#1070).
 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#what-stops-a-bad-package) lists each
 gate and what it does not cover.
 

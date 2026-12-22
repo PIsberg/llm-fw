@@ -122,11 +122,12 @@ Each gate covers something the others do not:
 
 | Gate | Where | Refuses |
 | --- | --- | --- |
-| npm allowlist, `.github/npm-allowlist.json` | `npm run deps:check`; first step of `Build & Test` and of the publish job, before `npm ci` | a package name nobody approved, a development package that became a runtime one, a tarball from anywhere but registry.npmjs.org or under another package's name, an entry with no sha512 hash, a licence not approved for its group |
+| npm allowlist, `.github/npm-allowlist.json` | `npm run deps:check`; first step of `Build & Test` and of the release workflow's build job, before `npm ci` | a package name nobody approved, a development package that became a runtime one, a tarball from anywhere but registry.npmjs.org or under another package's name, an entry with no sha512 hash, a licence not approved for its group |
 | `--ignore-scripts` | every `npm ci` in the workflows and the Dockerfile | dependency install scripts, also on npm 10, which does not read `allowScripts` |
 | `allowScripts` in `package.json` | npm 11.16 and later, on a contributor's machine | install scripts; every entry is `false`, and `strict-allow-scripts` makes an undecided one an error |
 | `.npmrc` | `npm install` and `npm update` in this repository | a release younger than 7 days (`min-release-age`), git dependencies. A URL dependency is refused by the allowlist |
-| `npm audit signatures` | `Build & Test (Node 26)` and the publish job | a tarball the registry did not sign, or an attestation that does not verify |
+| `npm audit signatures` | `Build & Test (Node 26)` and the release workflow's build job | a tarball the registry did not sign, or an attestation that does not verify |
+| Separate publish job, `egress-policy: block` | `release.yml`, the only job that can mint an npm token | dependency code in that job (it installs none), and outbound calls to anywhere but GitHub, npm, Sigstore and the Node download hosts. A dependency can still alter what the build job packs |
 | `npm audit`, dependency review | `Build & Test (Node 22)`, every pull request | known advisories, in development packages too |
 
 The allowlist covers this repository's tree. A user's `npm i llm-fw` gets no lockfile and
