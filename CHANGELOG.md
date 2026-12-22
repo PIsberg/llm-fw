@@ -9,6 +9,14 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ## [Unreleased]
 
+### Changed
+
+- **The Semgrep lock is at 1.190.0 (#1075).** CI tooling only; nothing here ships. Semgrep 1.190.0 still pins `mcp` 1.29.0 and `wcmatch` 8.x, so the open Dependabot alerts on those two stay (#995).
+
+### Fixed
+
+- **The arm64 container image is built on arm64 hardware, not under emulation (#1074).** The emulated `npm ci` could die with an illegal instruction on Node 26, so a release could reach npm while its image did not. Each architecture now builds on its own runner and is pushed without a tag. The version is tagged once both are there, and `latest` moves only after the tagged image is checked to hold both architectures with their provenance and SBOM.
+
 ## [0.9.10] - 2026-12-19
 
 ### Upgrade notes

@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url'
 // multi-arch build runs without pushing on every pull request that touches the
 // image inputs: a Dockerfile change that breaks arm64 fails there, not on
 // release day. Asserted against the workflow text, as the other CI tests are.
+//
+// Each architecture builds on a runner of that architecture (#1074). arm64 used
+// to build under QEMU, whose emulated `npm ci` could die with an illegal
+// instruction on Node 26: a release could reach npm while its image did not.
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const WORKFLOW = '.github/workflows/image.yml'
 const read = (path: string): string => readFileSync(`${ROOT}${path}`, 'utf8').replace(/\r\n/g, '\n')
@@ -21,6 +25,14 @@ function job(wf: string, name: string): string {
   return text.split('\n').filter(line => !line.trim().startsWith('#')).join('\n')
 }
 
+/** Each matrix entry's platform and the runner it builds on. */
+function runners(jobText: string): Record<string, string> {
+  const found = [...jobText.matchAll(/platform: (linux\/\w+)\n\s+(?:arch: \w+\n\s+)?runner: (\S+)/g)]
+  return Object.fromEntries(found.map(m => [m[1]!, m[2]!]))
+}
+
+const NATIVE = { 'linux/amd64': 'ubuntu-latest', 'linux/arm64': 'ubuntu-24.04-arm' }
+
 describe('container image workflow', () => {
   it('exists', () => {
     expect(existsSync(`${ROOT}${WORKFLOW}`)).toBe(true)
@@ -32,24 +44,52 @@ describe('container image workflow', () => {
     for (const path of ['Dockerfile', 'docker/**', 'package.json', 'package-lock.json']) expect(pr, path).toContain(`'${path}'`)
     const build = job(wf, 'build')
     expect(build).toMatch(/if: github\.event_name == 'pull_request'/)
-    expect(build).toMatch(/platforms: linux\/amd64,linux\/arm64/)
+    expect(runners(build)).toEqual(NATIVE)
     expect(build).toMatch(/push: false/)
+  })
+
+  it('builds each architecture on its own hardware, never under emulation (#1074)', () => {
+    const wf = read(WORKFLOW)
+    expect(wf).not.toMatch(/setup-qemu/)
+    for (const name of ['build', 'publish-platform']) {
+      const text = job(wf, name)
+      expect(runners(text), name).toEqual(NATIVE)
+      expect(text, name).toMatch(/runs-on: \$\{\{ matrix\.runner \}\}/)
+      // One platform per job: a list here would bring the emulator back.
+      expect(text, name).toMatch(/platforms: \$\{\{ matrix\.platform \}\}\n/)
+    }
   })
 
   it('pushes to ghcr.io/pisberg/llm-fw with provenance and an SBOM only on a published release', () => {
     const wf = read(WORKFLOW)
     expect(wf).toMatch(/release:\n\s+types: \[published\]/)
-    const publish = job(wf, 'publish')
-    expect(publish).toMatch(/if: github\.event_name == 'release'/)
-    expect(publish).toMatch(/platforms: linux\/amd64,linux\/arm64/)
-    expect(publish).toMatch(/push: true/)
-    expect(publish).toContain('ghcr.io/pisberg/llm-fw:')
-    expect(publish).toMatch(/provenance: mode=max/)
-    expect(publish).toMatch(/sbom: true/)
+    const platform = job(wf, 'publish-platform')
+    expect(platform).toMatch(/if: github\.event_name == 'release'/)
+    expect(platform).toMatch(/provenance: mode=max/)
+    expect(platform).toMatch(/sbom: true/)
+    // Pushed by digest, with no tag: a release whose arm64 half fails must not
+    // leave `:latest` naming an amd64-only image.
+    expect(platform).toMatch(/outputs: type=image,name=ghcr\.io\/pisberg\/llm-fw,push-by-digest=true,name-canonical=true,push=true/)
+    expect(platform).not.toMatch(/^\s+tags:/m)
   })
 
-  it('gives write access to packages in the publish job only', () => {
+  it('tags the image only once both architectures are pushed, and checks what it tagged', () => {
+    const publish = job(read(WORKFLOW), 'publish')
+    expect(publish).toMatch(/needs: publish-platform/)
+    expect(publish).toMatch(/if: github\.event_name == 'release'/)
+    expect(publish).toMatch(/IMAGE: ghcr\.io\/pisberg\/llm-fw\n/)
+    expect(publish).toMatch(/AMD64: \$\{\{ needs\.publish-platform\.outputs\.amd64 \}\}/)
+    expect(publish).toMatch(/ARM64: \$\{\{ needs\.publish-platform\.outputs\.arm64 \}\}/)
+    // The version is tagged, read back and checked before `latest` moves to it.
+    const order = ['create -t "$IMAGE:$VERSION"', 'inspect --raw "$IMAGE:$VERSION"', 'exit 1; }\n          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"']
+    const at = order.map(step => publish.indexOf(step))
+    expect(at.every(i => i > -1), JSON.stringify(at)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+  })
+
+  it('gives write access to packages in the publishing jobs only', () => {
     const wf = read(WORKFLOW)
+    expect(job(wf, 'publish-platform')).toMatch(/packages: write/)
     expect(job(wf, 'publish')).toMatch(/packages: write/)
     expect(job(wf, 'build')).not.toMatch(/: write/)
     // Nothing above the jobs grants write.
