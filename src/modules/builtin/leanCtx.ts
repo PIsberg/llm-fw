@@ -42,8 +42,11 @@ const PASSED_ENV = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', '
 const CONCURRENCY = 8
 // How long a new lean-ctx has to answer /health before its starts fail open.
 const STARTUP_MS = 10_000
-// The least time the check of who holds its port gets.
-const PORT_CHECK_MS = 5000
+// How long the check of who holds its port gets. On Windows that is `netstat`:
+// 50 ms on an idle machine, 13 to 23 s with the CPUs three times oversubscribed,
+// and the 5 s it used to get stopped a healthy lean-ctx (#1013). It runs in the
+// background: a request still waits at most its own `timeoutMs`.
+const PORT_CHECK_MS = 30_000
 const RETRY_MS = 60_000
 // A config.json edit flips `enabled` on the module's config without telling
 // it, so a lean-ctx with nothing to do for this long is stopped (#368).
@@ -151,7 +154,7 @@ class Sidecar {
     while (this.alive && Date.now() < deadline) {
       try {
         const res = await fetch(`${this.url}/health`, { signal: AbortSignal.timeout(1000) })
-        if (res.ok) return await this.ownsPort(deadline)
+        if (res.ok) return await this.ownsPort()
       } catch {
         // not listening yet
       }
@@ -167,13 +170,11 @@ class Sidecar {
    * not the other way round. Such a process would receive every shell result
    * sent to compress. When no tool can tell who listens, the sidecar is not
    * used: the module forwards results whole, as it does when lean-ctx is
-   * missing. A tool that is only slow gets the rest of the startup wait, and
-   * at least PORT_CHECK_MS: on a busy Windows machine `netstat` took 13 to
-   * 23 s, and a fixed 5 s stopped a healthy lean-ctx (#1013).
+   * missing.
    */
-  private async ownsPort(deadline: number): Promise<boolean> {
+  private async ownsPort(): Promise<boolean> {
     const mine = this.child.pid ?? -1
-    const listeners = await this.findListeners(this.port, process.platform, mine, Math.max(PORT_CHECK_MS, deadline - Date.now()))
+    const listeners = await this.findListeners(this.port, process.platform, mine, PORT_CHECK_MS)
     // Two conditions. The process the module started holds 127.0.0.1:P
     // itself, the address every request goes to: no other account can hold
     // that address and port beside it, on Windows, Linux or macOS, whatever a
@@ -331,6 +332,9 @@ export class LeanCtxModule extends SlotModule<LeanCtxConfig> {
   }
 
   private async client(deadline: number): Promise<Sidecar | null> {
+    // Switched off while a request waited here: starting one now would leave it
+    // running until the idle stop.
+    if (!this.enabled) return null
     const pending = this.sidecar
     const sidecar = pending ? await pending : null
     let restart = false

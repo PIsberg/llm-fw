@@ -297,8 +297,9 @@ describe('LeanCtxModule', { timeout: 40_000 }, () => {
   // #1013: on a busy Windows machine `netstat` took 13 to 23 s to say who
   // holds the port (50 ms idle), past the 5 s it was given, and the module
   // stopped a lean-ctx that was its own and healthy. The tool here answers
-  // only when it is given more than 6 s, which the startup wait allows.
-  it('gives a slow port check its startup wait instead of stopping a healthy lean-ctx (#1013)', async () => {
+  // only when it is given more than the whole startup wait: in use that wait
+  // is 10 s, so a check bounded by it would still be cut off.
+  it('gives a slow port check its own time instead of stopping a healthy lean-ctx (#1013)', async () => {
     const dir = fs.mkdtempSync(join(tmpdir(), 'llm-fw-lean-ctx-'))
     process.env.LLM_FW_DIR = dir
     let starts = 0
@@ -307,12 +308,24 @@ describe('LeanCtxModule', { timeout: 40_000 }, () => {
       return spawn(process.execPath, [FAKE, ...args], { ...options, env: { ...options.env, FAKE_LEAN_CTX_LOG: join(dir, 'fake.log') } })
     }
     const slowTool: typeof listenersAsync = async (port, os, firstPid, timeoutMs = 5000) =>
-      timeoutMs < 6000 ? null : listenersAsync(port, os, firstPid, timeoutMs)
+      timeoutMs <= START_BUDGET_MS ? null : listenersAsync(port, os, firstPid, timeoutMs)
     const mod = new LeanCtxModule({ ...structuredClone(DEFAULT_CONFIG.modules!.leanCtx!), enabled: true, timeoutMs: START_BUDGET_MS }, launch, undefined, START_BUDGET_MS, slowTool)
     modules.push(mod)
     const res = await mod.transformRequest(JSON.stringify({ messages: turn([bash('t1', 'mvn -q verify')]) }), ctx)
     expect(JSON.parse(res.body).messages[1].content[0].content).toBe(COMPRESSED)
     expect(starts).toBe(1)
+  })
+
+  // A request that waited on the start found its sidecar gone after the switch
+  // and started another, which ran until the idle stop.
+  it('does not start lean-ctx again when it is switched off while a request waits for it', async () => {
+    const { mod, children, send } = setup({}, undefined, START_BUDGET_MS, 60_000)
+    const waiting = send(turn([bash('t1', 'mvn -q verify')]))
+    await vi.waitFor(() => expect(children).toHaveLength(1), { timeout: START_BUDGET_MS })
+    mod.enabled = false
+    const out = await waiting
+    expect(out.messages[1]!.content[0]!.content).toBe(LOG)
+    expect(children).toHaveLength(1)
   })
 
   // The other half: when no tool answers at all, the lean-ctx is not used,
