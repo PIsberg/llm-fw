@@ -1078,10 +1078,12 @@ export interface PayloadParser {
   extractSystem?(body: string): string[];
   // Entries of any other role than user and assistant inside an Anthropic
   // `messages` list. Not the system prompt: Claude Code puts a finished
-  // subagent's report there, so it is scanned as a prompt. Also the title and
-  // context of a document in a user turn. None of it is the user's own newest
-  // message, so a block withholds it.
+  // subagent's report there, so it is scanned as a prompt. Never the user's own
+  // newest message, so a block withholds it.
   extractTurnSystem?(body: string): string[];
+  // The title and context of the documents in user turns: read and withheld the
+  // same way.
+  extractDocumentLabels?(body: string): string[];
   extractTools(body: string): unknown[];
   // toolName/toolInput: the call that produced the result, paired by id where
   // the format carries one (Anthropic, OpenAI chat, Responses, Bedrock Converse,

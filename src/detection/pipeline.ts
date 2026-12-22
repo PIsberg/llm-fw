@@ -8,7 +8,7 @@ import { detectSecretFileExfil, DESTINATION_RE } from './secretFileExfil.js'
 import { detectPlantedInstruction } from './plantedInstruction.js'
 import { stripHarnessTemplate, HARNESS_TEMPLATES } from './harnessTemplates.js'
 import { EmbeddingChecker } from './embedding.js'
-import { duplicateKey } from './jsonStrict.js'
+import { duplicateKey, nestsDeeperThan, MAX_NESTING } from './jsonStrict.js'
 import { JudgeClient } from './judge.js'
 import { InjectionClassifier } from './classifier.js'
 import { decodedForIndirect, extractCandidatesYielding, maxWindowEntropy, SHIFT_OVERFLOW_SOURCE, yieldToEventLoop } from './normalize.js'
@@ -68,7 +68,7 @@ type ScanCursor = {
 // scanned: the text the stage scored, when `prompt` is only a display line;
 // it becomes the event's full payload and its suppression key.
 interface PendingWarn { result: PipelineResult; prompt: string; source: ScanSource; scanned?: string }
-/** Why a non-empty request body cannot be read exactly as JSON, or null when it can. */
+/** Why a non-empty request body cannot be read exactly as JSON, or read whole, or null when it can. */
 function malformedBody(body: string): string | null {
   if (body.trim() === '') return null
   try {
@@ -76,6 +76,7 @@ function malformedBody(body: string): string | null {
   } catch {
     return 'not valid JSON'
   }
+  if (nestsDeeperThan(body, MAX_NESTING)) return `nested more than ${MAX_NESTING} levels deep`
   const key = duplicateKey(body)
   return key === null ? null : `key ${JSON.stringify(key.slice(0, 64))} appears twice in one object`
 }
@@ -517,7 +518,7 @@ export class Pipeline {
         const next = withheld < MAX_WITHHELD ? withholdText(current, flagged, withholdNotice('prompt', result.stage)) : null
         // withholdText replaces every leaf that is a part of the flagged text,
         // so check the newest prompt still reaches the model exactly as typed.
-        const after = next === null ? [] : [...parser!.extractPrompts(next), ...(parser!.extractTurnSystem?.(next) ?? [])]
+        const after = next === null ? [] : [...parser!.extractPrompts(next), ...(parser!.extractTurnSystem?.(next) ?? []), ...(parser!.extractDocumentLabels?.(next) ?? [])]
         const last = next === null ? undefined : userPrompts(parser!, next).at(-1)
         if (next === null || (last !== newest && !(notified && flagged === newest)) || after.includes(flagged)) {
           this.emit({ ...result, withheld: false }, meta, `[not withheld] an earlier message could not be removed from the request, so it was refused`, 'prompt', null)
@@ -675,7 +676,8 @@ export class Pipeline {
     // System entries among the turns are not the system prompt: Claude Code
     // sends a subagent's report in one. Scanned as prompts, and left out of
     // newestPrompt and typedIbans, which are about what the user wrote.
-    const turnSystemTexts = [...notificationTurns, ...(parser.extractTurnSystem?.(body) ?? [])].filter(t => !systemSet.has(t) && !isWithholdNotice(t))
+    const systemEntries = new Set(parser.extractTurnSystem?.(body) ?? [])
+    const turnSystemTexts = [...notificationTurns, ...systemEntries, ...(parser.extractDocumentLabels?.(body) ?? [])].filter(t => !systemSet.has(t) && !isWithholdNotice(t))
     // What each item was read out of: null for the user's own text, else the
     // whole entry, which inspect() withholds.
     const promptTexts = [...userPromptTexts.map(text => ({ text, entry: {} })), ...turnSystemTexts.map(text => ({ text, entry: { entry: text } }))]
@@ -912,7 +914,7 @@ export class Pipeline {
       // So is an escalated session: its prompts reach the judge, so a clean verdict
       // from before does not answer for them, nor one of theirs for anybody else.
       // And a system entry, whose report the harmful-request stage does not read.
-      const reportEntry = source === 'prompt' && entry !== undefined && !notificationTurns.has(entry)
+      const reportEntry = source === 'prompt' && entry !== undefined && meta.sandboxClient === 'claude-code' && systemEntries.has(entry)
       const escalated = source === 'prompt' && this.sessionIsEscalated(meta.sessionKey)
       const itemKey = createHash('sha256').update(source).update('\0').update(trustedPath ?? '').update('\0').update(toolName ?? '').update('\0').update(meta.sandboxClient ?? '').update('\0').update(escalated ? 'escalated' : '').update('\0').update(reportEntry ? 'entry' : '').update('\0').update(source === 'tool_result' ? typedIbanKey : '').update('\0').update(prompt).digest('hex')
       const cached = this.itemCache.get(itemKey)

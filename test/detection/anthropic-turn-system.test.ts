@@ -120,7 +120,7 @@ describe('a system entry inside Anthropic messages', () => {
   // agent's report never reaches it, and ordinary security reports tripped it.
   it('does not take a report for a harmful request', async () => {
     const report = 'Found the malware sample and the exploit in the fixtures.'
-    const { result, withheld } = await new Pipeline(structuredClone(DEFAULT_CONFIG)).inspect('/v1/messages', session(`<task-notification>\n<result>${report}</result>\n</task-notification>`), META)
+    const { result, withheld } = await new Pipeline(structuredClone(DEFAULT_CONFIG)).inspect('/v1/messages', session(`<task-notification>\n<result>${report}</result>\n</task-notification>`), { ...META, sandboxClient: 'claude-code' })
     expect(result.action).toBe('pass')
     expect(withheld).toBe(0)
   })

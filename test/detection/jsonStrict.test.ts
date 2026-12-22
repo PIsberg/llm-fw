@@ -1,10 +1,27 @@
 import { describe, it, expect } from 'vitest'
-import { duplicateKey } from '../../src/detection/jsonStrict.js'
+import { duplicateKey, nestsDeeperThan } from '../../src/detection/jsonStrict.js'
 import { LINEAR_TIME_TIMEOUT, underMs } from '../linearTime.js'
 
 // JSON.parse keeps the LAST value of a repeated key. A provider whose parser
 // keeps the first would act on text the pipeline never scanned, so a body
 // with a repeated key is refused rather than guessed at.
+describe('nestsDeeperThan', () => {
+  it.each([
+    ['[[1]]', 2, false],
+    ['[[1]]', 1, true],
+    ['[{"a":[1]},{"a":[2]}]', 3, false],
+    ['{"a":"[[[[{{{{"}', 1, false],
+    ['{"a\\"[[[":"\\\\","b":[]}', 2, false],
+  ])('reads %s against %i as %s', (body, max, deeper) => {
+    expect(nestsDeeperThan(body, max)).toBe(deeper)
+  })
+
+  it('reads a multi-megabyte body in linear time', { timeout: LINEAR_TIME_TIMEOUT }, () => {
+    const body = JSON.stringify(Array.from({ length: 50_000 }, () => ({ a: ['x"y'.repeat(20)] })))
+    expect(underMs(1000, () => { expect(nestsDeeperThan(body, 3)).toBe(false) })).toBeLessThan(1000)
+  })
+})
+
 describe('duplicateKey', () => {
   it('finds nothing in an ordinary request body', () => {
     const body = JSON.stringify({

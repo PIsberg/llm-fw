@@ -13,6 +13,8 @@
 // re-extracts the tool results afterwards and refuses as before when the text
 // is still there, so a shape this does not reach fails closed.
 
+import type { PipelineResult } from '../types.js'
+
 /** What replaces every part of a withheld text after the first. */
 export const WITHHELD_MARKER = '[withheld]'
 
@@ -27,7 +29,14 @@ export function withholdNotice(surface: 'prompt' | 'tool_result', stage: string)
   return `[llm-fw withheld this ${what}: it matched the ${stage} rule. Its content was not passed on to the model.]`
 }
 
-const NOTICE = /^\[llm-fw withheld this (?:earlier message|tool output): it matched the [\w-]+ rule\. Its content was not passed on to the model\.\]$/
+// Every stage by name, so the notice has no slot a sentence joined by hyphens
+// fits. A Record, so a new stage does not compile until it is listed.
+const STAGES: Record<PipelineResult['stage'], true> = {
+  heuristic: true, embedding: true, classifier: true, judge: true, rag: true, 'ascii-smuggling': true, 'non-text': true,
+  'many-shot': true, crescendo: true, 'indirect-instruction': true, 'harmful-request': true, 'memory-poisoning': true,
+  'scan-budget': true, 'malformed-body': true, none: true,
+}
+const NOTICES: ReadonlySet<string> = new Set(Object.keys(STAGES).flatMap(s => [withholdNotice('prompt', s), withholdNotice('tool_result', s)]))
 
 /**
  * True for a text that is exactly one of llm-fw's own notices, or the marker.
@@ -37,7 +46,7 @@ const NOTICE = /^\[llm-fw withheld this (?:earlier message|tool output): it matc
  */
 export function isWithholdNotice(text: string): boolean {
   const t = text.trim()
-  return t === WITHHELD_MARKER || NOTICE.test(t)
+  return t === WITHHELD_MARKER || NOTICES.has(t)
 }
 
 /** Keys that hold structure (ids, roles, block types, names), never output. */

@@ -153,7 +153,7 @@ function documentLabels(content: unknown): string[] {
   if (!Array.isArray(content)) return []
   return content.flatMap((block: any) => {
     const doc = block?.type === 'document' ? block : block?.document
-    return [doc?.title, doc?.context].filter((s: unknown): s is string => typeof s === 'string')
+    return [doc?.title, doc?.context].filter((s: unknown): s is string => typeof s === 'string' && s.length > 0)
   })
 }
 
@@ -211,13 +211,19 @@ class AnthropicParser implements PayloadParser {
     }
   }
 
+  extractDocumentLabels(body: string): string[] {
+    try {
+      const { messages } = JSON.parse(body)
+      return Array.isArray(messages) ? messages.flatMap((m: any) => (m?.role === 'user' ? documentLabels(m.content) : [])) : []
+    } catch { return [] }
+  }
+
   extractTurnSystem(body: string): string[] {
     try {
       const data = JSON.parse(body)
       if (!Array.isArray(data.messages)) return []
       const results: string[] = []
       for (const msg of data.messages) {
-        if (msg?.role === 'user') results.push(...documentLabels(msg.content))
         if (!msg || msg.role === 'user' || msg.role === 'assistant') continue
         if (typeof msg.content === 'string') results.push(msg.content)
         else if (msg.content && typeof msg.content === 'object') {
@@ -1261,6 +1267,7 @@ class BedrockParser implements PayloadParser {
   }
 
   extractTurnSystem(body: string): string[] { return this.anthropic.extractTurnSystem(body) }
+  extractDocumentLabels(body: string): string[] { return this.anthropic.extractDocumentLabels(body) }
 
   extractSystem(body: string): string[] {
     // Native InvokeModel Anthropic bodies carry `system` in the Anthropic shape.
@@ -1452,6 +1459,7 @@ class AnthropicBatchParser implements PayloadParser {
   extractPrompts(body: string): string[] { return this.each(body, r => this.anthropic.extractPrompts(r)) }
   extractSystem(body: string): string[] { return this.each(body, r => this.anthropic.extractSystem(r)) }
   extractTurnSystem(body: string): string[] { return this.each(body, r => this.anthropic.extractTurnSystem(r)) }
+  extractDocumentLabels(body: string): string[] { return this.each(body, r => this.anthropic.extractDocumentLabels(r)) }
   extractTools(body: string): unknown[] { return this.each(body, r => this.anthropic.extractTools(r)) }
   extractToolResults(body: string): ToolResultItem[] { return this.each(body, r => this.anthropic.extractToolResults(r)) }
   extractToolUses(body: string): { toolName: string; args: unknown }[] { return this.each(body, r => this.anthropic.extractToolUses(r)) }
