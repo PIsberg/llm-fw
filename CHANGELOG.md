@@ -15,7 +15,7 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ### Security
 
-- **The job that can publish to npm no longer runs any dependency (#1070).** One release job installed the development dependencies, built, tested and could mint the npm token, with outbound calls recorded but not stopped, so a compromised development package could have published in this project's name or sent data anywhere. The build job now packs the tarball and has no npm identity; the publish job checks that it was handed one tarball whose `package.json` is the commit's, uploads it, installs nothing but the pinned npm, and may reach only GitHub, npm, Sigstore, Azure storage (where GitHub keeps artifacts) and the Node download hosts. A compromised package could still alter what the build job packs; the allowlist and signature checks stand in front of that.
+- **The job that can publish to npm no longer runs any dependency (#1070).** One release job installed the development dependencies, built, tested and could mint the npm token, with outbound calls recorded but not stopped, so a compromised development package could have published in this project's name or sent data anywhere. The build job now packs the tarball and has no npm identity; the publish job checks that it was handed one tarball whose `package.json` is the commit's and which has no unexpected file at its root, uploads it, installs nothing but the pinned npm, and may reach only GitHub, npm, Sigstore, Azure storage (where GitHub keeps artifacts) and the Node download hosts. A compromised package could still alter what the build job packs; the allowlist and signature checks stand in front of that.
 
 ### Fixed
 

@@ -137,6 +137,22 @@ describe('release workflow: what stops a release', () => {
     expect(job('build')).toMatch(/name: Verify release tag[\s\S]*npm ci/)
   })
 
+  // The image job runs beside this one, so a tag npm refuses must not get an
+  // image and move its `latest`.
+  it('refuses the same tag for the image', () => {
+    const image = readFileSync(fileURLToPath(new URL('../../.github/workflows/image.yml', import.meta.url)), 'utf8')
+    expect(image).toContain('[ "$GITHUB_REF_NAME" != "v$PKG_VERSION" ]')
+    expect(image).not.toContain('GITHUB_REF_NAME#v')
+  })
+
+  // The check refuses any other root entry, so a new one in `files` has to be
+  // added there, or the release fails after the tag.
+  it('lets everything package.json ships through the tarball check', () => {
+    const { files } = JSON.parse(readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8')) as { files: string[] }
+    const allowed = /grep -vxE '([^']+)'/.exec(stepWith('name: Check the tarball') ?? '')?.[1]?.replaceAll('\\', '').split('|') ?? []
+    expect(allowed).toEqual(expect.arrayContaining([...files.map(f => f.split('/')[0]), 'package.json', 'README.md', 'LICENSE.md']))
+  })
+
   // GitHub keeps one waiting run per group and cancels the one before it, so a
   // rehearsal in the release's group could cancel a release that waits.
   it('keeps rehearsals out of the group releases queue in', () => {

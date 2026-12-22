@@ -16,9 +16,9 @@ merged commit, and only when explicitly asked.
 
 ## How a release actually works here
 
-`.github/workflows/release.yml` triggers on `release: published`. It runs lint,
-`tsc --noEmit`, build, and `npm run test:run`, then verifies the tag matches
-`package.json` version and packs the tarball; a second job, the only one that can
+`.github/workflows/release.yml` triggers on `release: published`. It verifies
+that the tag is `v` plus the `package.json` version, runs lint,
+`tsc --noEmit`, build, and `npm run test:run`, and packs the tarball; a second job, the only one that can
 mint an npm token, uploads it with provenance. If `release.yml`, its pinned npm
 or harden-runner changed since the last release, rehearse it first with
 `gh workflow run release.yml --ref <branch>` (publishes nothing off `main`). So:

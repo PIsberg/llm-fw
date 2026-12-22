@@ -100,8 +100,6 @@ jobs:
       - name: Run tests
         run: npm run test:run
 
-      # On a release, the tag must match the version being published, so we never
-      # ship a tarball whose version disagrees with the release that triggered it.
       # The tests and build have run; the published manifest does not need the
       # tooling that ran them. npmjs.org lists devDependencies, so drop them from
       # the copy that gets uploaded (this runner's checkout is discarded).
@@ -185,7 +183,8 @@ jobs:
       # The build job ran the dependencies, so what it hands over is checked: one
       # plain file, for the release's own tag, whose package.json is the one in
       # the commit. npm takes a dist-tag, a registry and install scripts from that
-      # file. It is unpacked with npm's own reader, because npm drops the first
+      # file, and an install script from a .gyp file beside it, so no other file
+      # may be at the root. It is unpacked with npm's own reader, because npm drops the first
       # folder of every entry and lets the last package.json win; tar does not.
       - name: Check the tarball
         env:
@@ -198,6 +197,8 @@ jobs:
           FILE="artifact/llm-fw-$VERSION.tgz"
           { [ "$(ls -A artifact)" = "llm-fw-$VERSION.tgz" ] && [ -f "$FILE" ] && [ ! -L "$FILE" ]; } || fail "the artifact is not one llm-fw-$VERSION.tgz"
           PACOTE="$(npm root -g)/npm/node_modules/pacote" node -e 'require(process.env.PACOTE).extract("file:" + require("node:path").resolve(process.argv[1]), "unpacked")' "$FILE"
+          EXTRA="$(ls -A unpacked | grep -vxE 'LICENSE\.md|NOTICE\.md|README\.md|data|dist|package\.json' || true)"
+          [ -z "$EXTRA" ] || fail "the tarball has files at its root that an llm-fw package does not have: $EXTRA"
           curl -fsS --max-time 30 --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/package.json" > commit.json
           # The two edits scripts/strip-dev-manifest.mjs makes before npm pack.
           node -e '

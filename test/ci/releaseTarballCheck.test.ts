@@ -71,7 +71,7 @@ describe.runIf(process.platform === 'linux')('the check of the tarball the build
   })
 
   it('passes the package the commit describes, on a release and on a manual run', () => {
-    const release = check({ 'package/package.json': PACKED, 'package/dist/index.js': 1 })
+    const release = check({ 'package/package.json': PACKED, 'package/dist/index.js': 1, 'package/data/a.json': 1, 'package/README.md': 1, 'package/LICENSE.md': 1, 'package/NOTICE.md': 1 })
     expect(release.ok, release.out).toBe(true)
     const manual = check({ 'package/package.json': PACKED }, { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_NAME: 'main' })
     expect(manual.ok, manual.out).toBe(true)
@@ -92,6 +92,15 @@ describe.runIf(process.platform === 'linux')('the check of the tarball the build
     const run = check({ 'package/package.json': { ...PACKED, ...change } })
     expect(run.ok).toBe(false)
     expect(run.out).toContain('is not the package.json of')
+  })
+
+  // npm adds an install script to the manifest it uploads when the package has
+  // a .gyp file at its root, whatever package.json says, and a shrinkwrap
+  // decides what an install fetches. An honest pack has neither.
+  it.each(['binding.gyp', 'other.gyp', 'npm-shrinkwrap.json', 'server.js', '.npmrc', 'Package.json'])('refuses a package with %s at its root', (name) => {
+    const run = check({ 'package/package.json': PACKED, 'package/README.md': 1, [`package/${name}`]: {} })
+    expect(run.ok).toBe(false)
+    expect(run.out).toContain(`that an llm-fw package does not have: ${name}`)
   })
 
   it('refuses a version that is not one, another release tag, and a file beside the tarball', () => {
