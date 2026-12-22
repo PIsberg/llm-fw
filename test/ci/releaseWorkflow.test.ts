@@ -98,6 +98,22 @@ describe('release workflow: the job that can publish (#1070)', () => {
     ])
   })
 
+  // The tarball comes from the job that ran the dependencies. An .npmrc beside
+  // it would be npm's project config in this one, so it is unpacked in its own
+  // folder and must be the one file expected, for the version released.
+  it('checks what the build job handed over before anything reads it', () => {
+    const publish = job('publish')
+    expect(publish).toMatch(/download-artifact@[^\n]*\n\s+with:\n\s+name: npm-tarball\n\s+path: artifact\n/)
+    const check = stepWith('name: Check the tarball') ?? ''
+    expect(check).toContain('[[ "$VERSION" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]')
+    expect(check).toContain('"$GITHUB_REF_NAME" != "v$VERSION"')
+    expect(check).toContain('[ "$(ls -A artifact)" = "llm-fw-$VERSION.tgz" ]')
+    expect(check).toContain('[ ! -L "$FILE" ]')
+    expect(publish.indexOf('name: Check the tarball')).toBeLessThan(publish.indexOf('npm publish "'))
+    // Its name is derived here, not taken from the build job.
+    expect(publish).not.toMatch(/outputs\.tarball/)
+  })
+
   it('publishes the tarball the build job packed, on a release or from main only', () => {
     expect(job('build')).toMatch(/npm pack/)
     expect(job('build')).toMatch(/upload-artifact@/)
@@ -116,10 +132,10 @@ describe('release workflow: the job that can publish (#1070)', () => {
 describe('release workflow: dist-tag', () => {
   it('publishes a prerelease version under next, and leaves a stable one to npm', () => {
     const step = stepWith('npm publish')
-    expect(step).toMatch(/if \[\[ "\$VERSION" == \*-\* \]\]; then\r?\n\s+npm publish "\.\/\$TARBALL" --provenance --access public --tag next\r?\n/)
+    expect(step).toMatch(/if \[\[ "\$VERSION" == \*-\* \]\]; then\r?\n\s+npm publish "\$FILE" --ignore-scripts --provenance --access public --tag next\r?\n/)
     // No --tag on the stable branch: npm then refuses a version older than the
     // one `latest` names, which an explicit `--tag latest` would switch off.
-    expect(step).toMatch(/else\r?\n\s+npm publish "\.\/\$TARBALL" --provenance --access public\r?\n\s+fi/)
+    expect(step).toMatch(/else\r?\n\s+npm publish "\$FILE" --ignore-scripts --provenance --access public\r?\n\s+fi/)
   })
 })
 

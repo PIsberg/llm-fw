@@ -186,6 +186,8 @@ Ready to release vX.Y.Z. Remaining steps are yours:
   3. git tag vX.Y.Z <merge-sha> && git push origin vX.Y.Z
   4. gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <notes>
      ↳ this publishes to npm. It cannot be undone.
+     ↳ for a prerelease (1.0.0-rc.1) add --prerelease: without it GitHub shows
+       the candidate as the latest release.
   5. Once npm serves X.Y.Z, publish the advisories it fixes (Step 7).
 ```
 
@@ -196,7 +198,7 @@ pending.
 ## After a publish (only when asked to confirm one)
 
 ```bash
-npm view llm-fw dist-tags.latest      # the number users now get
+npm view llm-fw dist-tags             # latest is what users now get; a prerelease is under next, and latest stays
 npm view llm-fw@X.Y.Z dist.tarball
 gh run list --workflow=release.yml --limit 1
 gh release view vX.Y.Z --json assets --jq '.assets[].name'   # the SBOM, llm-fw-vX.Y.Z.cdx.json
@@ -224,7 +226,8 @@ Each one's `patched_versions` and its "Fixed in" / `npm install -g llm-fw@...`
 text must name the version npm will actually serve. An advisory pointing at a
 version that never published sends users and Dependabot to nothing. Changing a
 draft is reversible; publishing is not, so publish only when asked, and only
-after `npm view llm-fw dist-tags.latest` returns the new version.
+after `npm view llm-fw dist-tags.latest` returns the new version. A release
+candidate never becomes `latest`, so an advisory waits for the stable release.
 
 Publishing (`gh api -X PATCH .../security-advisories/<GHSA> -f state=published`)
 answers 422 "not publishable" while the advisory's private fork

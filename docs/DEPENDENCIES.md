@@ -127,7 +127,7 @@ Each gate covers something the others do not:
 | `allowScripts` in `package.json` | npm 11.16 and later, on a contributor's machine | install scripts; every entry is `false`, and `strict-allow-scripts` makes an undecided one an error |
 | `.npmrc` | `npm install` and `npm update` in this repository | a release younger than 7 days (`min-release-age`), git dependencies. A URL dependency is refused by the allowlist |
 | `npm audit signatures` | `Build & Test (Node 26)` and the release workflow's build job | a tarball the registry did not sign, or an attestation that does not verify |
-| Separate publish job, `egress-policy: block` | `release.yml`, the only job that can mint an npm token | dependency code in that job (it installs none), and outbound calls to anywhere but GitHub, npm, Sigstore and the Node download hosts. A dependency can still alter what the build job packs |
+| Separate publish job, `egress-policy: block` | `release.yml`, the only job that can mint an npm token | dependency code in that job (it installs none), and outbound calls to anywhere but GitHub, npm, Sigstore, Azure storage (where GitHub keeps artifacts) and the Node download hosts. Anyone can have an account on some of those, so the list narrows the way out and does not close it. A dependency can still alter what the build job packs |
 | `npm audit`, dependency review | `Build & Test (Node 22)`, every pull request | known advisories, in development packages too |
 
 The allowlist covers this repository's tree. A user's `npm i llm-fw` gets no lockfile and
