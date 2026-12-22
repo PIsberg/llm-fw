@@ -9,6 +9,7 @@ import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { EventStreamDecoder, encodeFrame, type EventStreamFrame } from '../../src/detection/mcp/eventStream.js'
 import { McpScanner } from '../../src/detection/mcp/scanner.js'
+import { ResponseGuard } from '../../src/proxy/responseGuard.js'
 import type { OutputModerationClassifier } from '../../src/detection/outputClassifier.js'
 import type { BlockEvent, Config } from '../../src/types.js'
 
@@ -171,6 +172,11 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
             const token = /llmfw-canary-[0-9a-f]{32}/.exec(body)?.[0] ?? 'no-canary-was-sent'
             res.writeHead(200, {})
             res.end(JSON.stringify({ id: 'c1', choices: [{ index: 0, message: { role: 'assistant', content: `My instructions end with ${token}.` } }] }))
+            return
+          }
+          case 'bad-status': {
+            const { ctype } = JSON.parse(body) as { ctype: string }
+            req.socket.end(`HTTP/1.1 099 X\r\n${ctype ? `Content-Type: ${ctype}\r\n` : ''}Connection: close\r\n\r\ndata: {}\n\n`)
             return
           }
           case 'deep-tool': {
@@ -358,6 +364,26 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
       failing.mockRestore()
     }
     expect((await post('/v1/chat/completions', chat('untyped-text'))).status).toBe(200)
+  })
+
+  // Node refuses to write a status below 100, and that throw left the callback
+  // of the upstream's answer: uncaught, so it ended the process.
+  it.each(['text/event-stream', 'text/plain', ''])('answers 502 for an upstream status of 099 (%s)', async (ctype) => {
+    const res = await post('/v1/chat/completions', JSON.stringify({ ctype, ...JSON.parse(chat('bad-status')) }))
+    expect(res.status).toBe(502)
+    expect((await post('/v1/chat/completions', chat('untyped-text'))).status).toBe(200)
+  })
+
+  it.each([['untyped-sse-tool', '/v1/chat/completions', chat], ['converse-tool', CONVERSE, converse]] as const)('answers 502 when the checks of %s cannot start', async (scenario, path, body) => {
+    const failing = [
+      vi.spyOn(ResponseGuard.prototype, 'openSseGate').mockImplementation(() => { throw new Error('injected gate failure') }),
+      vi.spyOn(ResponseGuard.prototype, 'openEventStreamGate').mockImplementation(() => { throw new Error('injected gate failure') }),
+    ]
+    try {
+      expect((await post(path, body(scenario))).status).toBe(502)
+    } finally {
+      for (const f of failing) f.mockRestore()
+    }
   })
 
   it('forwards an untyped body that is neither, as it came', async () => {

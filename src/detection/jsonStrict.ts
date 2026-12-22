@@ -38,7 +38,7 @@ export function stringsIn(value: unknown, want: (key: string) => boolean = () =>
     const [key, node] = top
     if (typeof node === 'string') { if (want(key)) out.push(node) }
     else if (Array.isArray(node)) for (let i = node.length - 1; i >= 0; i--) stack.push([key, node[i]])
-    else if (node && typeof node === 'object') stack.push(...Object.entries(node).reverse())
+    else if (node && typeof node === 'object') for (const entry of Object.entries(node).reverse()) stack.push(entry)
   }
   return out
 }

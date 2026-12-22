@@ -324,7 +324,11 @@ export async function createFirewall(config?: DeepPartial<Config>, options: Fire
     },
     checkTools(input: ToolInput): ToolCheckResult {
       const parser = parserFor(input.path)
-      if (nestsDeeperThan(input.body, MAX_NESTING)) return { refusal: `Request body nested more than ${MAX_NESTING} levels deep.`, checks: [] }
+      if (nestsDeeperThan(input.body, MAX_NESTING)) {
+        const detail = `Request body nested more than ${MAX_NESTING} levels deep.`
+        const observing = resolved.enforcement === 'observe'
+        return { refusal: observing ? null : detail, checks: [{ subject: 'result', action: observing ? 'warned' : 'blocked', detail }] }
+      }
       // A result whose call is not in the request cannot be named here: the
       // proxy names it from an earlier response, which a library call has not seen.
       const { refusal, events: checked } = checkMcpRequest(parser, input.body, mcp, () => undefined)

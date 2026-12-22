@@ -135,6 +135,14 @@ function pushWrappedFunctionCall(call: any, results: { toolName: string; args: a
   }
 }
 
+/**
+ * Appends `from` to `to`. Never `push(...from)`: a list of about 120,000 is too
+ * many arguments, and the throw read the whole body as empty.
+ */
+function addAll<T>(to: T[], from: readonly T[]): void {
+  for (const item of from) to.push(item)
+}
+
 /** The readable text inside a server-tool result or search result, in document order. */
 function thirdPartyText(value: unknown, key = 'content'): string[] {
   if (typeof value === 'string') return THIRD_PARTY_TEXT_KEYS.has(key) ? [value] : []
@@ -231,7 +239,7 @@ class AnthropicParser implements PayloadParser {
           for (const block of Array.isArray(msg.content) ? msg.content : [msg.content]) {
             if (typeof block === 'string') results.push(block)
             else if (typeof block?.text === 'string') results.push(block.text)
-            else results.push(...thirdPartyText([block?.title, block?.context, block?.content]), ...thirdPartyText(block?.guardContent), ...thirdPartyText(block?.toolResult?.content))
+            else addAll(results, thirdPartyText([block?.title, block?.context, block?.content, block?.guardContent, block?.toolResult?.content]))
           }
         }
       }
@@ -329,7 +337,7 @@ class AnthropicParser implements PayloadParser {
       } else if (Array.isArray(data.messages)) {
         for (const msg of data.messages) {
           if (msg.role === 'assistant' && Array.isArray(msg.content)) {
-            contentBlocks.push(...msg.content)
+            addAll(contentBlocks, msg.content)
           }
         }
       }
@@ -1028,7 +1036,7 @@ class GeminiParser implements PayloadParser {
         }
       }
 
-      results.push(...geminiSystemTexts(data))
+      addAll(results, geminiSystemTexts(data))
 
       return results.filter(s => s.length > 0)
     } catch {
@@ -1241,7 +1249,7 @@ class BedrockParser implements PayloadParser {
             if (block && block.type === undefined && typeof block.text === 'string') {
               results.push(block.text)
             }
-            results.push(...guardText(block))
+            addAll(results, guardText(block))
           }
         }
       }
@@ -1251,7 +1259,7 @@ class BedrockParser implements PayloadParser {
           if (block && block.type === undefined && typeof block.text === 'string') {
             results.push(block.text)
           }
-          results.push(...guardText(block))
+          addAll(results, guardText(block))
         }
       }
 
@@ -1277,7 +1285,7 @@ class BedrockParser implements PayloadParser {
       // Converse format: system: [{ text }] (no `type` discriminator).
       if (Array.isArray(data.system)) {
         for (const block of data.system) {
-          results.push(...guardText(block))
+          addAll(results, guardText(block))
           if (block && block.type === undefined && typeof block.text === 'string') {
             results.push(block.text)
           }
@@ -1303,7 +1311,7 @@ class BedrockParser implements PayloadParser {
         }
       }
       // InvokeModel Anthropic-native: flat tools[].
-      if (Array.isArray(data.tools)) out.push(...data.tools)
+      if (Array.isArray(data.tools)) addAll(out, data.tools)
       return out
     } catch { return [] }
   }
@@ -1356,10 +1364,10 @@ class BedrockParser implements PayloadParser {
       const blocks: any[] = []
       // Converse response: output.message.content[]; request echo of prior
       // assistant turns: messages[].content[].
-      if (Array.isArray(data.output?.message?.content)) blocks.push(...data.output.message.content)
+      if (Array.isArray(data.output?.message?.content)) addAll(blocks, data.output.message.content)
       if (Array.isArray(data.messages)) {
         for (const msg of data.messages) {
-          if (msg.role === 'assistant' && Array.isArray(msg.content)) blocks.push(...msg.content)
+          if (msg.role === 'assistant' && Array.isArray(msg.content)) addAll(blocks, msg.content)
         }
       }
       for (const block of blocks) {

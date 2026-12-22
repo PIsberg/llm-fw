@@ -177,7 +177,8 @@ that needs a changelog entry, not a cleanup.
   block mode rewrites or withholds it) and an uncompressed SSE stream (MCP gate
   live, held and cut at an exfil URL in block mode, audited at its end) via
   `src/gateway/responseScan.ts` (its `data` and `end` handlers go through
-  `contained`: an error thrown there would end the process), asking for `accept-encoding: identity`
+  `contained`, and the gateway's `deliver` catches the rest: an error thrown there would end
+  the process), asking for `accept-encoding: identity`
   whenever a gate is on. Bedrock event streams, Cohere v1 line streams and
   untyped answers are read too (#973): Bedrock frames by `EventStreamForward`
   (`src/proxy/eventStreamForward.ts`), the proxy's own, which also watches the

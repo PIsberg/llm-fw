@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
 import http from 'node:http'
 import fs from 'node:fs'
 import { join } from 'node:path'
@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { GatewayServer } from '../../src/gateway/gateway.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import { createDashboardServer } from '../../src/dashboard/server.js'
+import { ResponseGuard } from '../../src/proxy/responseGuard.js'
 import { ModuleManager } from '../../src/modules/registry.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import type { Config } from '../../src/types.js'
@@ -336,6 +337,28 @@ def calculate(x):
       expect(second.headers['x-llm-fw-cache']).toBe('hit')
       expect(first.headers['x-llm-fw-cache']).toBeUndefined()
     } finally {
+      config.modules!.responseCache!.enabled = false
+    }
+  })
+
+  it('ends the response when a stored answer fails its checks after the headers went out', async () => {
+    config.modules!.responseCache!.enabled = true
+    const failing = vi.spyOn(ResponseGuard.prototype, 'replayStoredResponse').mockImplementation(async (_stored, _scope, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('data: {}\n\n')
+      throw new Error('injected replay failure')
+    })
+    try {
+      const payload = JSON.stringify({ model: 'test', messages: [{ role: 'user', content: 'cache me for a failure' }] })
+      await reqHttp(GATEWAY_PORT, 'POST', '/v1/chat/completions', payload, { 'x-llm-fw-key': TOKEN })
+      const ended = await Promise.race([
+        reqHttp(GATEWAY_PORT, 'POST', '/v1/chat/completions', payload, { 'x-llm-fw-key': TOKEN }).then(() => 'answered', () => 'reset'),
+        new Promise(resolve => setTimeout(() => resolve('hung'), 3000)),
+      ])
+      expect(failing).toHaveBeenCalled()
+      expect(ended).toBe('reset')
+    } finally {
+      failing.mockRestore()
       config.modules!.responseCache!.enabled = false
     }
   })

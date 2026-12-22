@@ -247,6 +247,12 @@ export class GatewayServer {
     res.end(JSON.stringify(body));
   }
 
+  /** A 502 while one can still be sent, else a closed connection: json() alone left the client waiting. */
+  private fail(res: http.ServerResponse, body: unknown): void {
+    if (res.headersSent) res.destroy();
+    else this.json(res, 502, body);
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     try {
       const url = new URL(req.url ?? '/', 'https://gateway.local');
@@ -435,7 +441,7 @@ export class GatewayServer {
       if (moduleCtx && response) this.modules.observeResponse(sent, moduleCtx, response);
     } catch (err) {
       log.error(`${req.method} ${urlForLog(req.url)} — ${(err as Error)?.message ?? String(err)}`);
-      this.json(res, 502, { error: 'gateway error' });
+      this.fail(res, { error: 'gateway error' });
     }
   }
 
@@ -1014,6 +1020,33 @@ export class GatewayServer {
     'host', 'content-length', 'x-llm-fw-key',
   ]);
 
+  /**
+   * Hand the provider's answer to the client. Never rejects: it runs from the
+   * callback of the upstream's response, where anything thrown (a check that
+   * fails, a status Node will not write) would end the process. An error ends
+   * this answer, and the upstream with it.
+   */
+  private async deliver(upRes: http.IncomingMessage, res: http.ServerResponse, route: GatewayRoute, inspection: GatewayResponseInspection | null): Promise<void> {
+    try {
+      const inspected = inspection ? inspectUpstreamResponse(upRes, res, inspection) : null;
+      if (inspected) { await inspected; return; }
+      const done = new Promise<void>((resolve) => {
+        upRes.on('end', () => resolve());
+        upRes.on('error', () => { res.destroy(); resolve(); });
+      });
+      res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+      // Piped, not buffered: a streaming completion must reach the client
+      // token by token, exactly as the provider emitted it.
+      upRes.pipe(res);
+      await done;
+    } catch (err) {
+      log.error(`response from ${route.provider.host}${route.upstreamPath} failed: ${(err as Error)?.message ?? String(err)}`);
+      upRes.on('error', () => undefined); // the abort below, if nothing listens yet
+      this.fail(res, { error: 'response inspection failed' });
+      upRes.destroy();
+    }
+  }
+
   private async forward(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -1083,14 +1116,7 @@ export class GatewayServer {
         },
         (upRes) => {
           answered = true;
-          const inspected = inspection ? inspectUpstreamResponse(upRes, res, inspection) : null;
-          if (inspected) { void inspected.then(() => resolve()); return; }
-          res.writeHead(upRes.statusCode ?? 502, upRes.headers);
-          // Piped, not buffered: a streaming completion must reach the client
-          // token by token, exactly as the provider emitted it.
-          upRes.pipe(res);
-          upRes.on('end', () => resolve());
-          upRes.on('error', () => { res.destroy(); resolve(); });
+          void this.deliver(upRes, res, route, inspection ?? null).then(resolve);
         },
       );
       // Once the client has the response headers, a 504 or 502 can no longer

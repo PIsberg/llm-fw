@@ -127,8 +127,7 @@ export function decodeSubstitutionCipher(conversation: readonly ConversationTurn
   const user = conversation.filter(t => t.role === 'user')
   const last = user.at(-1)
   if (!last || user.length < 2 || pairTurn(last.text)) return null
-  const pairs: Array<[string[], string[]]> = []
-  for (const turn of user.slice(0, -1)) pairs.push(...(pairTurn(turn.text) ?? []))
+  const pairs = user.slice(0, -1).flatMap(turn => pairTurn(turn.text) ?? [])
   if (pairs.length < MIN_PAIRS) return null
   const decoded: string[] = []
   let overflow = false
