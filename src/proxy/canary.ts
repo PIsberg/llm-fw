@@ -16,6 +16,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { getParser, AnthropicParser, OpenAIParser, GeminiParser, CloudCodeParser, BedrockParser } from '../detection/parsers.js'
+import { stringsIn } from '../detection/jsonStrict.js'
 import { streamErrorEvent } from './streamError.js'
 
 /** Why a canary cut ended the stream, in the error event the client is shown. */
@@ -126,13 +127,6 @@ export function injectCanary(path: string, body: string, token: string): string 
 // token that spans events.
 const CONTENT_KEYS: ReadonlySet<string> = new Set(['text', 'partial_json', 'thinking', 'content', 'arguments', 'refusal', 'delta', 'output'])
 
-/** The model-written strings in a parsed SSE payload, in order. */
-function strings(node: unknown, out: string[], keys: ReadonlySet<string>, key = ''): void {
-  if (typeof node === 'string') { if (keys.has(key)) out.push(node) }
-  else if (Array.isArray(node)) for (const v of node) strings(v, out, keys, key)
-  else if (node && typeof node === 'object') for (const [k, v] of Object.entries(node)) strings(v, out, keys, k)
-}
-
 /** The joined `data:` lines of one SSE event (without its blank-line separator). */
 function eventData(event: string): string {
   return event.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n')
@@ -143,9 +137,7 @@ function eventData(event: string): string {
  * JSON (OpenAI's `[DONE]`).
  */
 export function sseEventText(event: string, keys: ReadonlySet<string>): string | null {
-  const parts: string[] = []
-  try { strings(JSON.parse(eventData(event)), parts, keys) } catch { return null }
-  return parts.join('')
+  try { return stringsIn(JSON.parse(eventData(event)), k => keys.has(k)).join('') } catch { return null }
 }
 
 /**

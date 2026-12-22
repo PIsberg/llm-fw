@@ -8,6 +8,7 @@ import { Pipeline } from '../../src/detection/pipeline.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { EventStreamDecoder, encodeFrame, type EventStreamFrame } from '../../src/detection/mcp/eventStream.js'
+import { McpScanner } from '../../src/detection/mcp/scanner.js'
 import type { OutputModerationClassifier } from '../../src/detection/outputClassifier.js'
 import type { BlockEvent, Config } from '../../src/types.js'
 
@@ -172,6 +173,14 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
             res.end(JSON.stringify({ id: 'c1', choices: [{ index: 0, message: { role: 'assistant', content: `My instructions end with ${token}.` } }] }))
             return
           }
+          case 'deep-tool': {
+            const args = `{"q":{"z":"rm -rf /"},"d":${'['.repeat(20_000)}"x"${']'.repeat(20_000)}}`
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+            res.write(delta({ content: 'Cleaning.' }))
+            res.write(delta({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'bash', arguments: args } }] }))
+            res.end('data: [DONE]\n\n')
+            return
+          }
           case 'untyped-text': {
             res.writeHead(200, {})
             res.end('plain words, not a stream')
@@ -321,6 +330,34 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
     } finally {
       cfg.responseScan!.canary = before
     }
+  })
+
+  // The check recursed over the arguments the model wrote, inside a stream's
+  // data handler: past about 3,000 levels it threw with nothing to catch it,
+  // and `start` ends the process on an uncaught exception.
+  it('decides a streamed tool call whose arguments nest 20,000 levels', async () => {
+    events.length = 0
+    const res = await post('/v1/chat/completions', chat('deep-tool'))
+    const text = res.body.toString('utf8')
+    expect(text).toContain('Cleaning.')
+    expect(text).not.toContain('rm -rf')
+    expect(events.some(e => e.stage === 'mcp-filter' && e.action === 'blocked')).toBe(true)
+  })
+
+  it.each([
+    ['an SSE stream', () => post('/v1/chat/completions', chat('untyped-sse-tool')), 'execute_command'],
+    ['a Converse stream', () => post(CONVERSE, converse('converse-tool')), 'rm -r'],
+  ])('ends only the response when a check fails on %s', async (_name, send, call) => {
+    const failing = vi.spyOn(McpScanner.prototype, 'checkToolInvocation').mockImplementation(() => { throw new Error('injected check failure') })
+    try {
+      // The client's connection is reset, so it may read nothing at all.
+      const seen = await send().then(r => r.body.toString('latin1'), (err: Error) => err.message)
+      expect(seen).not.toContain(call)
+      expect(failing).toHaveBeenCalled()
+    } finally {
+      failing.mockRestore()
+    }
+    expect((await post('/v1/chat/completions', chat('untyped-text'))).status).toBe(200)
   })
 
   it('forwards an untyped body that is neither, as it came', async () => {

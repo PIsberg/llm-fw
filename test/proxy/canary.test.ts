@@ -131,6 +131,8 @@ describe('sseStreamText', () => {
   })
   it('reads CRLF-separated events', () => {
     expect(sseStreamText('data: {"delta":"a"}\r\n\r\ndata: {"delta":"b"}\r\n\r\n')).toBe('ab')
+    // One deep value beside the text made the whole event read as "not JSON".
+    expect(sseStreamText(`data: {"delta":["a",{"text":"b"},"c"],"x":${'['.repeat(50_000)}${']'.repeat(50_000)}}\n\n`)).toBe('abc')
   })
 })
 

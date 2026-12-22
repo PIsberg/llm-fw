@@ -32,7 +32,7 @@ export function locateDlpFindings(parser: PayloadParser | null, body: string, fi
     try {
       toolResults = parser.extractToolResults(body)
       system = parser.extractSystem?.(body) ?? []
-      prompts = [...parser.extractPrompts(body), ...(parser.extractTurnSystem?.(body) ?? [])]
+      prompts = [...parser.extractPrompts(body), ...(parser.extractTurnSystem?.(body) ?? []), ...(parser.extractDocumentLabels?.(body) ?? [])]
     } catch {
       // A body the parser cannot read is located as the request.
     }

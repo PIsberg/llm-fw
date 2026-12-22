@@ -26,6 +26,24 @@ export function nestsDeeperThan(body: string, max: number): boolean {
 }
 
 /**
+ * Every string in `value`, depth-first and in order, under a key `want` accepts
+ * (a list's items count under the list's key). A walk with its own stack: a
+ * model writes the arguments this reads, and recursion ran out at about 3,000
+ * levels, which ended the gateway or hid the text beside them.
+ */
+export function stringsIn(value: unknown, want: (key: string) => boolean = () => true): string[] {
+  const out: string[] = []
+  const stack: [key: string, node: unknown][] = [['', value]]
+  for (let top = stack.pop(); top; top = stack.pop()) {
+    const [key, node] = top
+    if (typeof node === 'string') { if (want(key)) out.push(node) }
+    else if (Array.isArray(node)) for (let i = node.length - 1; i >= 0; i--) stack.push([key, node[i]])
+    else if (node && typeof node === 'object') stack.push(...Object.entries(node).reverse())
+  }
+  return out
+}
+
+/**
  * The first key that appears twice in one JSON object of `body`, or null.
  *
  * `body` must already be valid JSON (the caller has run JSON.parse on it);

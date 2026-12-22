@@ -97,6 +97,24 @@ export function inspectUpstreamResponse(upRes: http.IncomingMessage, res: http.S
   return null
 }
 
+/**
+ * A stream handler whose error ends this response and nothing else. Thrown from
+ * a `data` or `end` listener it would be an uncaught exception, on which
+ * `start` ends the process, and every other client's request with it.
+ */
+function contained<A extends unknown[]>(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, resolve: () => void, handle: (...args: A) => void): (...args: A) => void {
+  return (...args) => {
+    try {
+      handle(...args)
+    } catch (err) {
+      log.error(`response inspection failed for ${ins.scope.target}${ins.scope.path}: ${(err as Error)?.message ?? String(err)}`)
+      res.destroy()
+      answer.body.destroy()
+      resolve()
+    }
+  }
+}
+
 /** Records a canary leak once; true when the answer is to be withheld or cut. */
 function leakOnce(ins: GatewayResponseInspection): () => boolean {
   let leaked = false
@@ -228,8 +246,8 @@ function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayRespon
       forward(out)
     }
 
-    body.on('data', (chunk: Buffer) => feed(decoder.write(chunk)))
-    body.on('end', () => {
+    body.on('data', contained(answer, res, ins, resolve, (chunk: Buffer) => feed(decoder.write(chunk))))
+    body.on('end', contained(answer, res, ins, resolve, () => {
       if (cut) return
       feed(decoder.end())
       if (cut) return
@@ -248,7 +266,7 @@ function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayRespon
         if (tail.forward) res.write(tail.forward)
       }
       endAfterAudit(ins, sseText, res, resolve)
-    })
+    }))
     // What reached the client still gets its audit.
     body.on('error', () => {
       if (!cut) void auditStream(ins, sseText).catch(() => undefined)
@@ -286,7 +304,7 @@ function deliverEventStream(answer: Answer, res: http.ServerResponse, ins: Gatew
       res.end(eventStreamException(message))
       resolve()
     }
-    body.on('data', (chunk: Buffer) => {
+    body.on('data', contained(answer, res, ins, resolve, (chunk: Buffer) => {
       if (cut) return
       const stop = forward.push(chunk)
       if (!stop) return
@@ -298,13 +316,13 @@ function deliverEventStream(answer: Answer, res: http.ServerResponse, ins: Gatew
       } else {
         cutStream(EXFIL_CUT)
       }
-    })
-    body.on('end', () => {
+    }))
+    body.on('end', contained(answer, res, ins, resolve, () => {
       if (cut) return
       if (watch?.flush() && leak()) { cutStream(CANARY_CUT); return }
       if (forward.finish()) { cutStream(EXFIL_CUT); return }
       endAfterAudit(ins, sseText, res, resolve)
-    })
+    }))
     body.on('error', () => {
       if (!cut) void auditStream(ins, sseText).catch(() => undefined)
       if (!res.writableEnded) res.destroy()

@@ -33,6 +33,7 @@ import { UrlClassifier } from './detection/urlHeuristic.js'
 import { getParser } from './detection/parsers.js'
 import { McpScanner } from './detection/mcp/scanner.js'
 import { checkMcpRequest } from './detection/mcp/requestCheck.js'
+import { MAX_NESTING, nestsDeeperThan } from './detection/jsonStrict.js'
 import { inspectJsonResponse, rewriteBlockedJsonResponse, createSseGate } from './detection/mcp/responseGate.js'
 import { extractToolCallsFromJson, extractToolCallsFromSse, scanToolCallsForExfil, scanToolCallsForMemoryPoisoning } from './detection/toolUseScan.js'
 import type { Config, BlockEvent, PipelineResult } from './types.js'
@@ -323,6 +324,7 @@ export async function createFirewall(config?: DeepPartial<Config>, options: Fire
     },
     checkTools(input: ToolInput): ToolCheckResult {
       const parser = parserFor(input.path)
+      if (nestsDeeperThan(input.body, MAX_NESTING)) return { refusal: `Request body nested more than ${MAX_NESTING} levels deep.`, checks: [] }
       // A result whose call is not in the request cannot be named here: the
       // proxy names it from an earlier response, which a library call has not seen.
       const { refusal, events: checked } = checkMcpRequest(parser, input.body, mcp, () => undefined)

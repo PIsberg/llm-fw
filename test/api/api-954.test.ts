@@ -57,6 +57,12 @@ describe('createFirewall: tool guardrails (#954)', { timeout: 60_000 }, () => {
     expect(fw.checkTools({ body }).checks).toContainEqual(expect.objectContaining({ subject: 'result', action: 'passed', toolName: 'get_weather' }))
   })
 
+  it('checkTools refuses a body too deep to read, as scan does', () => {
+    const deep = `${'['.repeat(9000)}${']'.repeat(9000)}`
+    const body = `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"x"},{"type":"search_result","content":${deep}}]}]}`
+    expect(fw.checkTools({ body })).toEqual({ refusal: expect.stringContaining('512 levels'), checks: [] })
+  })
+
   it('gateResponse removes a blocked tool call from a JSON response and says which', () => {
     const body = JSON.stringify({ type: 'message', role: 'assistant', content: [
       { type: 'text', text: 'Running it.' },
