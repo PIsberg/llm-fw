@@ -221,7 +221,8 @@ export function withholdText(body: string, text: string, notice: string): string
   // beats parts that add up to more: a line of it said twice in a tool call.
   const covered = (leaves: Leaf[]): number =>
     leaves.some(l => l.length === text.length) ? Infinity : leaves.reduce((n, l) => n + (l.short ? 0 : l.length), 0)
-  const best = Math.max(0, ...[...groups.values()].map(covered))
+  let best = 0
+  for (const leaves of groups.values()) best = Math.max(best, covered(leaves))
   if (best === 0) return null
   for (const leaves of groups.values()) {
     if (covered(leaves) < best) continue

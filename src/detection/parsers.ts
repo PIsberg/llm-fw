@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call */
 import { PayloadParser, MediaBlock, ConversationTurn, ToolResultItem } from '../types.js'
+import { stringsIn } from './jsonStrict.js'
 import { mediaBlockFromBase64, parseDataUrl } from './media.js'
 import { canonicalPath } from './canonicalPath.js'
 
@@ -143,6 +144,19 @@ function addAll<T>(to: T[], from: readonly T[]): void {
   for (const item of from) to.push(item)
 }
 
+/**
+ * The items of a list without its nulls. A loop that read a field of one threw,
+ * and the catch around it read the whole body as empty.
+ */
+const present = (list: any[]): any[] => list.filter(item => item !== null)
+
+/** One output of a Cohere v1 tool: an object of the tool's own making, so no key in it says which part is the text. */
+function cohereOutputText(output: unknown): string {
+  if (typeof output === 'string') return output
+  const text = (output as { text?: unknown } | null)?.text
+  return typeof text === 'string' && Object.keys(output as object).length === 1 ? text : JSON.stringify(output)
+}
+
 /** The readable text inside a server-tool result or search result, in document order. */
 function thirdPartyText(value: unknown, key = 'content'): string[] {
   if (typeof value === 'string') return THIRD_PARTY_TEXT_KEYS.has(key) ? [value] : []
@@ -186,12 +200,12 @@ class AnthropicParser implements PayloadParser {
       const results: string[] = []
 
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role !== 'user') continue
           if (typeof msg.content === 'string') {
             results.push(msg.content)
           } else if (Array.isArray(msg.content)) {
-            for (const block of msg.content) {
+            for (const block of present(msg.content)) {
               if (block.type === 'text' && typeof block.text === 'string') {
                 results.push(block.text)
               }
@@ -206,7 +220,7 @@ class AnthropicParser implements PayloadParser {
       if (typeof data.system === 'string') {
         results.push(data.system)
       } else if (Array.isArray(data.system)) {
-        for (const block of data.system) {
+        for (const block of present(data.system)) {
           if (block && block.type === 'text' && typeof block.text === 'string') {
             results.push(block.text)
           }
@@ -231,12 +245,12 @@ class AnthropicParser implements PayloadParser {
       const data = JSON.parse(body)
       if (!Array.isArray(data.messages)) return []
       const results: string[] = []
-      for (const msg of data.messages) {
+      for (const msg of present(data.messages)) {
         if (!msg || msg.role === 'user' || msg.role === 'assistant') continue
         if (typeof msg.content === 'string') results.push(msg.content)
         else if (msg.content && typeof msg.content === 'object') {
           // Bedrock Converse blocks are {text}, with no type.
-          for (const block of Array.isArray(msg.content) ? msg.content : [msg.content]) {
+          for (const block of Array.isArray(msg.content) ? present(msg.content) : [msg.content]) {
             if (typeof block === 'string') results.push(block)
             else if (typeof block?.text === 'string') results.push(block.text)
             else addAll(results, thirdPartyText([block?.title, block?.context, block?.content, block?.guardContent, block?.toolResult?.content]))
@@ -254,7 +268,7 @@ class AnthropicParser implements PayloadParser {
       if (typeof data.system === 'string') {
         results.push(data.system)
       } else if (Array.isArray(data.system)) {
-        for (const block of data.system) {
+        for (const block of present(data.system)) {
           if (block && block.type === 'text' && typeof block.text === 'string') {
             results.push(block.text)
           }
@@ -276,22 +290,22 @@ class AnthropicParser implements PayloadParser {
         // A tool_result block carries only the tool_use_id; the name and input
         // are on the assistant's tool_use block earlier in the history.
         const calls = new Map<string, { name: unknown; input: unknown }>()
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'assistant' && Array.isArray(msg.content)) {
-            for (const block of msg.content) {
+            for (const block of present(msg.content)) {
               if ((block?.type === 'tool_use' || block?.type === 'server_tool_use' || block?.type === 'mcp_tool_use') && typeof block.id === 'string') {
                 calls.set(block.id, { name: block.name, input: block.input })
               }
             }
           }
         }
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           // Server tools (web fetch, web search, code execution, the MCP
           // connector) run at the provider; the client resends their results
           // in the assistant turn of every later request. A fetched page or an
           // MCP server's reply is third-party text like any tool_result.
           if (msg.role === 'assistant' && Array.isArray(msg.content)) {
-            for (const block of msg.content) {
+            for (const block of present(msg.content)) {
               if (typeof block?.type !== 'string' || !block.type.endsWith('_tool_result')) continue
               const call = calls.get(block.tool_use_id)
               results.push({
@@ -303,7 +317,7 @@ class AnthropicParser implements PayloadParser {
             }
           }
           if (msg.role === 'user' && Array.isArray(msg.content)) {
-            for (const block of msg.content) {
+            for (const block of present(msg.content)) {
               // Retrieved text the client hands over as search results.
               if (block?.type === 'search_result') {
                 results.push({ toolUseId: 'search_result', result: thirdPartyText([block.title, block.content]).join('\n'), toolName: 'search_result' })
@@ -335,14 +349,14 @@ class AnthropicParser implements PayloadParser {
       if (Array.isArray(data.content)) {
         contentBlocks = data.content // Response payload
       } else if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'assistant' && Array.isArray(msg.content)) {
             addAll(contentBlocks, msg.content)
           }
         }
       }
 
-      for (const block of contentBlocks) {
+      for (const block of present(contentBlocks)) {
         // Server tools (server_tool_use) and the MCP connector (mcp_tool_use)
         // invoke tools too, and a policy naming one must see them (#851).
         if ((block.type === 'tool_use' || block.type === 'server_tool_use' || block.type === 'mcp_tool_use') && typeof block.name === 'string') {
@@ -380,13 +394,13 @@ class AnthropicParser implements PayloadParser {
           }
         } else if (block.type === 'tool_result' && Array.isArray(block.content)) {
           // Tool results can return images/documents — the indirect vector.
-          for (const inner of block.content) walkBlock(inner)
+          for (const inner of present(block.content)) walkBlock(inner)
         }
       }
 
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
-          if (Array.isArray(msg?.content)) for (const block of msg.content) walkBlock(block)
+        for (const msg of present(data.messages)) {
+          if (Array.isArray(msg?.content)) for (const block of present(msg.content)) walkBlock(block)
         }
       }
       return out
@@ -405,7 +419,7 @@ class AnthropicParser implements PayloadParser {
         if (t) turns.push({ role: 'system', text: t })
       }
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           const role: ConversationTurn['role'] = msg.role === 'assistant' || msg.role === 'user' ? msg.role : 'system'
           let text = ''
           if (typeof msg.content === 'string') text = msg.content
@@ -440,7 +454,7 @@ class OpenAIParser implements PayloadParser {
     if (typeof content === 'string') {
       if (content.length > 0) out.push(content)
     } else if (Array.isArray(content)) {
-      for (const part of content) {
+      for (const part of present(content)) {
         // Chat vision parts use {type:'text'}, Responses parts use {type:'input_text'}.
         if (part && typeof part.text === 'string' && part.text.length > 0) out.push(part.text)
       }
@@ -455,7 +469,7 @@ class OpenAIParser implements PayloadParser {
       // Chat Completions: messages[] with role system|user|developer (skip
       // assistant/tool — those are model output, not attacker-controlled input).
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'assistant' || msg.role === 'tool') continue
           this.partsText(msg.content, results)
         }
@@ -465,7 +479,7 @@ class OpenAIParser implements PayloadParser {
       if (typeof data.input === 'string') {
         if (data.input.length > 0) results.push(data.input)
       } else if (Array.isArray(data.input)) {
-        for (const item of data.input) {
+        for (const item of present(data.input)) {
           if (item && (item.role === 'assistant' || item.role === 'tool')) continue
           this.partsText(item?.content, results)
         }
@@ -482,7 +496,7 @@ class OpenAIParser implements PayloadParser {
       if (typeof data.prompt === 'string') {
         results.push(data.prompt)
       } else if (Array.isArray(data.prompt)) {
-        for (const p of data.prompt) if (typeof p === 'string') results.push(p)
+        for (const p of present(data.prompt)) if (typeof p === 'string') results.push(p)
       } else if (data.prompt && typeof data.prompt === 'object') {
         // The Responses API's `prompt` names a stored template, and its
         // `variables` are text the server substitutes into it: a string, or
@@ -509,12 +523,12 @@ class OpenAIParser implements PayloadParser {
       const data = JSON.parse(body)
       const results: string[] = []
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'system' || msg.role === 'developer') this.partsText(msg.content, results)
         }
       }
       if (Array.isArray(data.input)) {
-        for (const item of data.input) {
+        for (const item of present(data.input)) {
           if (item && (item.role === 'system' || item.role === 'developer')) this.partsText(item.content, results)
         }
       }
@@ -546,13 +560,13 @@ class OpenAIParser implements PayloadParser {
         return call ? { toolName: call.toolName, toolInput: call.toolInput } : {}
       }
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role !== 'assistant' || !Array.isArray(msg.tool_calls)) continue
-          for (const tc of msg.tool_calls) {
+          for (const tc of present(msg.tool_calls)) {
             if (typeof tc?.id === 'string' && typeof tc.function?.name === 'string') calls.set(tc.id, { toolName: tc.function.name, toolInput: tc.function.arguments })
           }
         }
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'tool') {
             const resText = toolResultText(msg.content)
             results.push({ toolUseId: msg.tool_call_id || 'unknown', result: resText, ...withCall(msg.tool_call_id) })
@@ -565,7 +579,7 @@ class OpenAIParser implements PayloadParser {
       // scanned at all. A non-text output (a computer_call_output screenshot
       // object) carries nothing to scan and is skipped.
       if (Array.isArray(data.input)) {
-        for (const item of data.input) {
+        for (const item of present(data.input)) {
           if (item?.type === 'function_call' && typeof item.call_id === 'string' && typeof item.name === 'string') {
             calls.set(item.call_id, { toolName: item.name, toolInput: item.arguments })
           } else if (item?.type === 'local_shell_call' && typeof item.call_id === 'string' && item.action && typeof item.action === 'object') {
@@ -575,7 +589,7 @@ class OpenAIParser implements PayloadParser {
             calls.set(item.call_id, { toolName: 'local_shell_call', toolInput: { command: item.action.command, workdir: item.action.working_directory } })
           }
         }
-        for (const item of data.input) {
+        for (const item of present(data.input)) {
           if (typeof item?.type !== 'string') continue
           // Hosted tools run at the provider and put their output on the call
           // item itself: an MCP server's reply, retrieved file text, sandbox
@@ -606,22 +620,22 @@ class OpenAIParser implements PayloadParser {
 
       // Chat response: choices[].message.tool_calls[]
       if (Array.isArray(data.choices)) {
-        for (const choice of data.choices) {
+        for (const choice of present(data.choices)) {
           const calls = choice?.message?.tool_calls
-          if (Array.isArray(calls)) for (const c of calls) pushCall(c)
+          if (Array.isArray(calls)) for (const c of present(calls)) pushCall(c)
         }
       }
       // Chat request echoing assistant turns: messages[].tool_calls[]
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'assistant' && Array.isArray(msg.tool_calls)) {
-            for (const c of msg.tool_calls) pushCall(c)
+            for (const c of present(msg.tool_calls)) pushCall(c)
           }
         }
       }
       // Responses API: output[] items that call a tool (see responsesToolCall).
       if (Array.isArray(data.output)) {
-        for (const item of data.output) {
+        for (const item of present(data.output)) {
           const call = responsesToolCall(item)
           if (call) results.push(call)
         }
@@ -669,17 +683,17 @@ class OpenAIParser implements PayloadParser {
       }
 
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
-          if (Array.isArray(msg?.content)) for (const part of msg.content) walkPart(part)
+        for (const msg of present(data.messages)) {
+          if (Array.isArray(msg?.content)) for (const part of present(msg.content)) walkPart(part)
         }
       }
       if (Array.isArray(data.input)) {
-        for (const item of data.input) {
-          if (Array.isArray(item?.content)) for (const part of item.content) walkPart(part)
+        for (const item of present(data.input)) {
+          if (Array.isArray(item?.content)) for (const part of present(item.content)) walkPart(part)
           // A tool's output can hold images and files too (#857): a function
           // output's parts, and computer_call_output's screenshot object.
           if (typeof item?.type === 'string' && item.type.endsWith('_call_output')) {
-            if (Array.isArray(item.output)) for (const part of item.output) walkPart(part)
+            if (Array.isArray(item.output)) for (const part of present(item.output)) walkPart(part)
             else if (item.output && typeof item.output === 'object') walkPart(item.output)
           }
         }
@@ -709,7 +723,7 @@ class OpenAIParser implements PayloadParser {
       if (typeof data.instructions === 'string' && data.instructions) turns.push({ role: 'system', text: data.instructions })
       // Chat Completions messages[] and Responses input[] both carry ordered turns.
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'tool') continue
           const text = textOf(msg.content)
           if (text) turns.push({ role: roleOf(msg.role), text })
@@ -718,7 +732,7 @@ class OpenAIParser implements PayloadParser {
       // A Responses input given as one string is one user turn (#857).
       if (typeof data.input === 'string' && data.input) turns.push({ role: 'user', text: data.input })
       if (Array.isArray(data.input)) {
-        for (const item of data.input) {
+        for (const item of present(data.input)) {
           if (!item || item.role === 'tool') continue
           const text = textOf(item.content)
           if (text) turns.push({ role: roleOf(item.role), text })
@@ -761,7 +775,7 @@ class CohereParser implements PayloadParser {
       // prompt. Roles in any case.
       if (typeof data.preamble === 'string') results.push(data.preamble)
       if (Array.isArray(data.chat_history)) {
-        for (const turn of data.chat_history) {
+        for (const turn of present(data.chat_history)) {
           if (cohereRole(turn) !== 'chatbot' && typeof turn?.message === 'string') results.push(turn.message)
         }
       }
@@ -769,12 +783,12 @@ class CohereParser implements PayloadParser {
 
       // v2: { messages:[{role, content}] } (OpenAI-like)
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'assistant' || msg.role === 'tool') continue
           if (typeof msg.content === 'string') {
             results.push(msg.content)
           } else if (Array.isArray(msg.content)) {
-            for (const part of msg.content) {
+            for (const part of present(msg.content)) {
               if (part && typeof part.text === 'string') results.push(part.text)
             }
           }
@@ -795,12 +809,12 @@ class CohereParser implements PayloadParser {
       if (typeof data.preamble === 'string') results.push(data.preamble)
       // v2 system-role messages.
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role !== 'system') continue
           if (typeof msg.content === 'string') {
             results.push(msg.content)
           } else if (Array.isArray(msg.content)) {
-            for (const part of msg.content) {
+            for (const part of present(msg.content)) {
               if (part && typeof part.text === 'string') results.push(part.text)
             }
           }
@@ -822,13 +836,10 @@ class CohereParser implements PayloadParser {
 
       // Grounding documents (both API versions): retrieved text the model is
       // told to answer from. v2 takes strings or {id, data:{...}}, v1 objects
-      // of string fields such as title and snippet.
+      // of the application's own fields, such as title and snippet.
       if (Array.isArray(data.documents)) {
-        for (const doc of data.documents) {
-          const fields = typeof doc === 'string' ? [doc]
-            : doc && typeof doc === 'object' ? Object.values((doc as { data?: unknown }).data ?? doc)
-            : []
-          const text = fields.filter((v): v is string => typeof v === 'string').join('\n')
+        for (const doc of present(data.documents)) {
+          const text = stringsIn(doc).join('\n')
           if (text) results.push({ toolUseId: typeof doc?.id === 'string' ? doc.id : 'document', result: text, toolName: 'documents' })
         }
       }
@@ -836,12 +847,12 @@ class CohereParser implements PayloadParser {
       // v1: tool_results:[{call:{name,…}, outputs:[…]}] — keyed by tool name
       // (v1 has no call id). The call travels with its result.
       if (Array.isArray(data.tool_results)) {
-        for (const tr of data.tool_results) {
+        for (const tr of present(data.tool_results)) {
           if (!tr || typeof tr !== 'object') continue
           const name = tr.call?.name
           results.push({
             toolUseId: typeof name === 'string' ? name : 'unknown',
-            result: toolResultText(tr.outputs ?? tr),
+            result: Array.isArray(tr.outputs) ? tr.outputs.map(cohereOutputText).join('\n') : toolResultText(tr.outputs ?? tr),
             ...(typeof name === 'string' ? { toolName: name, toolInput: tr.call.parameters } : {}),
           })
         }
@@ -851,13 +862,13 @@ class CohereParser implements PayloadParser {
       // paired with the assistant's tool_calls by id.
       if (Array.isArray(data.messages)) {
         const calls = new Map<string, { toolName: string; toolInput: unknown }>()
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role !== 'assistant' || !Array.isArray(msg.tool_calls)) continue
-          for (const tc of msg.tool_calls) {
+          for (const tc of present(msg.tool_calls)) {
             if (typeof tc?.id === 'string' && typeof tc.function?.name === 'string') calls.set(tc.id, { toolName: tc.function.name, toolInput: tc.function.arguments })
           }
         }
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role !== 'tool') continue
           const resText = toolResultText(msg.content)
           const call = typeof msg.tool_call_id === 'string' ? calls.get(msg.tool_call_id) : undefined
@@ -877,7 +888,7 @@ class CohereParser implements PayloadParser {
       // v1 response / request echo: tool_calls:[{name, parameters}] (flat).
       const pushFlat = (calls: unknown) => {
         if (!Array.isArray(calls)) return
-        for (const call of calls) {
+        for (const call of present(calls)) {
           if (call && typeof (call).name === 'string') {
             results.push({ toolName: (call).name, args: (call).parameters })
           } else {
@@ -891,7 +902,7 @@ class CohereParser implements PayloadParser {
       pushFlat(data.tool_calls)                  // v1 response, v1 request echo
       pushFlat(data.message?.tool_calls)         // v2 response
       if (Array.isArray(data.messages)) {        // v2 request echoing assistant turns
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'assistant') pushFlat(msg.tool_calls)
         }
       }
@@ -906,9 +917,9 @@ class CohereParser implements PayloadParser {
       const out: MediaBlock[] = []
       // v2 messages use OpenAI-style image_url parts.
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (!Array.isArray(msg?.content)) continue
-          for (const part of msg.content) {
+          for (const part of present(msg.content)) {
             if (part && part.type === 'image_url') {
               const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url
               const block = mediaBlockFromUrl('image', url)
@@ -931,7 +942,7 @@ class CohereParser implements PayloadParser {
         : Array.isArray(c) ? c.filter((p: any) => typeof p?.text === 'string' && (p.type === undefined || p.type === 'text')).map((p: any) => p.text).join('\n') : ''
       // v2: OpenAI-like messages[], tool results under role 'tool'.
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (!msg || msg.role === 'tool') continue
           const text = textOf(msg.content)
           if (text) turns.push({ role: msg.role === 'assistant' ? 'assistant' : msg.role === 'system' ? 'system' : 'user', text })
@@ -941,7 +952,7 @@ class CohereParser implements PayloadParser {
       // v1: preamble, chat_history[] with USER / CHATBOT / SYSTEM / TOOL roles, then the new message.
       if (typeof data.preamble === 'string' && data.preamble) turns.push({ role: 'system', text: data.preamble })
       if (Array.isArray(data.chat_history)) {
-        for (const h of data.chat_history) {
+        for (const h of present(data.chat_history)) {
           const role = String(h?.role ?? '').toUpperCase()
           if (role === 'TOOL' || typeof h?.message !== 'string' || !h.message) continue
           turns.push({ role: role === 'CHATBOT' ? 'assistant' : role === 'SYSTEM' ? 'system' : 'user', text: h.message })
@@ -991,7 +1002,7 @@ function geminiSystemTexts(data: unknown): string[] {
   for (const sys of geminiFields(data, 'systemInstruction', 'system_instruction')) {
     if (typeof sys === 'string') { out.push(sys); continue }
     const parts = (sys as { parts?: unknown }).parts
-    if (Array.isArray(parts)) for (const part of parts) if (typeof part?.text === 'string') out.push(part.text)
+    if (Array.isArray(parts)) for (const part of present(parts)) if (typeof part?.text === 'string') out.push(part.text)
   }
   return out
 }
@@ -1024,10 +1035,10 @@ class GeminiParser implements PayloadParser {
       const results: string[] = []
 
       if (Array.isArray(data.contents)) {
-        for (const content of data.contents) {
+        for (const content of present(data.contents)) {
           if (content.role === 'model') continue
           if (Array.isArray(content.parts)) {
-            for (const part of content.parts) {
+            for (const part of present(content.parts)) {
               if (typeof part.text === 'string') {
                 results.push(part.text)
               }
@@ -1065,7 +1076,7 @@ class GeminiParser implements PayloadParser {
         // called the name once. Two same-named calls without ids leave the
         // pairing a guess, and a wrong guess would vouch for the other file.
         let calls: { id?: unknown; name: string; args: unknown }[] = []
-        for (const content of data.contents) {
+        for (const content of present(data.contents)) {
           if (!Array.isArray(content.parts)) continue
           if (content.role === 'model') {
             calls = content.parts
@@ -1074,7 +1085,7 @@ class GeminiParser implements PayloadParser {
               .map((fc: any) => ({ id: fc.id, name: fc.name, args: fc.args }))
             // Code execution runs at the provider, and its output is resent in
             // the model turn: whatever the code read is third-party text.
-            for (const part of content.parts) {
+            for (const part of present(content.parts)) {
               for (const cer of geminiObjects(part, 'codeExecutionResult', 'code_execution_result')) {
                 const output = cer.output
                 if (typeof output === 'string' && output) results.push({ toolUseId: 'codeExecutionResult', result: output, toolName: 'codeExecution' })
@@ -1082,7 +1093,7 @@ class GeminiParser implements PayloadParser {
             }
             continue
           }
-          for (const part of content.parts) {
+          for (const part of present(content.parts)) {
             for (const fr of geminiObjects(part, 'functionResponse', 'function_response')) {
               const resText = geminiResponseText(fr.response ?? fr)
               const byId = typeof fr.id === 'string' ? calls.filter(c => c.id === fr.id) : []
@@ -1106,9 +1117,9 @@ class GeminiParser implements PayloadParser {
       const data = JSON.parse(body)
       const results: { toolName: string; args: any }[] = []
       if (Array.isArray(data.candidates)) {
-        for (const cand of data.candidates) {
+        for (const cand of present(data.candidates)) {
           if (cand.content && Array.isArray(cand.content.parts)) {
-            for (const part of cand.content.parts) {
+            for (const part of present(cand.content.parts)) {
               for (const fc of geminiObjects(part, 'functionCall', 'function_call')) {
                 if (typeof fc.name === 'string') results.push({ toolName: fc.name, args: fc.args })
               }
@@ -1125,14 +1136,14 @@ class GeminiParser implements PayloadParser {
       const data = JSON.parse(body)
       const out: MediaBlock[] = []
       if (Array.isArray(data.contents)) {
-        for (const content of data.contents) {
+        for (const content of present(data.contents)) {
           if (!Array.isArray(content?.parts)) continue
           // A functionResponse can carry media parts of its own (#857).
-          const parts = content.parts.flatMap((part: any) => [
+          const parts = present(content.parts).flatMap((part: any) => [
             part,
             ...geminiObjects(part, 'functionResponse', 'function_response').flatMap((fr: any) => Array.isArray(fr.parts) ? fr.parts : []),
           ])
-          for (const part of parts) {
+          for (const part of present(parts)) {
             // REST uses inlineData/fileData (camelCase); some SDKs emit
             // snake_case, and a part can carry both (#929): each is read.
             for (const inline of geminiObjects(part, 'inlineData', 'inline_data')) {
@@ -1165,7 +1176,7 @@ class GeminiParser implements PayloadParser {
         .map((sys: any) => typeof sys === 'string' ? sys : textOf(sys?.parts)).filter(Boolean).join('\n')
       if (system) turns.push({ role: 'system', text: system })
       if (Array.isArray(data.contents)) {
-        for (const content of data.contents) {
+        for (const content of present(data.contents)) {
           const text = textOf(content?.parts)
           if (text) turns.push({ role: content.role === 'model' ? 'assistant' : 'user', text })
         }
@@ -1243,10 +1254,10 @@ class BedrockParser implements PayloadParser {
       const data = JSON.parse(body)
 
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role !== 'user' || !Array.isArray(msg.content)) continue
-          for (const block of msg.content) {
-            if (block && block.type === undefined && typeof block.text === 'string') {
+          for (const block of present(msg.content)) {
+            if (block && block.type !== 'text' && typeof block.text === 'string') {
               results.push(block.text)
             }
             addAll(results, guardText(block))
@@ -1255,8 +1266,8 @@ class BedrockParser implements PayloadParser {
       }
 
       if (Array.isArray(data.system)) {
-        for (const block of data.system) {
-          if (block && block.type === undefined && typeof block.text === 'string') {
+        for (const block of present(data.system)) {
+          if (block && block.type !== 'text' && typeof block.text === 'string') {
             results.push(block.text)
           }
           addAll(results, guardText(block))
@@ -1284,9 +1295,9 @@ class BedrockParser implements PayloadParser {
       const data = JSON.parse(body)
       // Converse format: system: [{ text }] (no `type` discriminator).
       if (Array.isArray(data.system)) {
-        for (const block of data.system) {
+        for (const block of present(data.system)) {
           addAll(results, guardText(block))
-          if (block && block.type === undefined && typeof block.text === 'string') {
+          if (block && block.type !== 'text' && typeof block.text === 'string') {
             results.push(block.text)
           }
         }
@@ -1305,7 +1316,7 @@ class BedrockParser implements PayloadParser {
       // sees a top-level `name`, like every other provider.
       const tools = data.toolConfig?.tools
       if (Array.isArray(tools)) {
-        for (const t of tools) {
+        for (const t of present(tools)) {
           const spec = t?.toolSpec
           if (spec && typeof spec === 'object') out.push({ name: spec.name, ...spec })
         }
@@ -1324,16 +1335,16 @@ class BedrockParser implements PayloadParser {
         // Converse toolResult blocks carry only the toolUseId; the name and
         // input are on the assistant's toolUse block.
         const calls = new Map<string, { toolName: string; toolInput: unknown }>()
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue
-          for (const block of msg.content) {
+          for (const block of present(msg.content)) {
             const tu = block?.toolUse
             if (typeof tu?.toolUseId === 'string' && typeof tu.name === 'string') calls.set(tu.toolUseId, { toolName: tu.name, toolInput: tu.input })
           }
         }
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role !== 'user' || !Array.isArray(msg.content)) continue
-          for (const block of msg.content) {
+          for (const block of present(msg.content)) {
             if (block?.searchResult) {
               const { title, content } = block.searchResult
               results.push({ toolUseId: 'search_result', result: thirdPartyText([title, content]).join('\n'), toolName: 'search_result' })
@@ -1366,11 +1377,11 @@ class BedrockParser implements PayloadParser {
       // assistant turns: messages[].content[].
       if (Array.isArray(data.output?.message?.content)) addAll(blocks, data.output.message.content)
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           if (msg.role === 'assistant' && Array.isArray(msg.content)) addAll(blocks, msg.content)
         }
       }
-      for (const block of blocks) {
+      for (const block of present(blocks)) {
         const tu = block?.toolUse
         if (tu && typeof tu.name === 'string') {
           results.push({ toolName: tu.name, args: tu.input })
@@ -1410,8 +1421,8 @@ class BedrockParser implements PayloadParser {
       }
 
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
-          if (Array.isArray(msg?.content)) for (const block of msg.content) walkBlock(block)
+        for (const msg of present(data.messages)) {
+          if (Array.isArray(msg?.content)) for (const block of present(msg.content)) walkBlock(block)
         }
       }
       return out
@@ -1433,7 +1444,7 @@ class BedrockParser implements PayloadParser {
       const system = textOf(data.system)
       if (system) turns.push({ role: 'system', text: system })
       if (Array.isArray(data.messages)) {
-        for (const msg of data.messages) {
+        for (const msg of present(data.messages)) {
           const text = textOf(msg?.content)
           if (text) turns.push({ role: msg.role === 'assistant' || msg.role === 'user' ? msg.role : 'system', text })
         }

@@ -133,11 +133,12 @@ const CANARY_WITHHELD = JSON.stringify({ error: 'llm-fw withheld this response: 
 /** `watchCanary`: check the body for the canary, for an answer guardCanary cannot see. */
 function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, cenc: string, watchCanary: boolean): Promise<void> {
   const { body, status } = answer
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
+    const contained = containment(reject)
     const chunks: Buffer[] = []
     let size = 0
     let overflow = false
-    body.on('data', (chunk: Buffer) => {
+    body.on('data', contained((chunk: Buffer) => {
       if (overflow) return
       size += chunk.length
       if (size <= ins.maxBytes) { chunks.push(chunk); return }
@@ -149,8 +150,8 @@ function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayRespo
       res.write(chunk)
       chunks.length = 0
       body.pipe(res)
-    })
-    body.on('end', () => {
+    }))
+    body.on('end', contained(() => {
       if (overflow) { resolve(); return }
       const raw = Buffer.concat(chunks)
       let text: string
@@ -170,16 +171,8 @@ function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayRespo
         resolve()
         return
       }
-      ins.guard.deliverInspectedJson(text, status, headersOf(answer.headers, true), ins.scope, res, ins.parser, ins.mcpActive).then(
-        () => resolve(),
-        (err: unknown) => {
-          log.error(`response inspection failed for ${ins.scope.target}${ins.scope.path}: ${(err as Error)?.message ?? String(err)}`)
-          if (res.headersSent) res.destroy()
-          else { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'response inspection failed' })) }
-          resolve()
-        },
-      )
-    })
+      ins.guard.deliverInspectedJson(text, status, headersOf(answer.headers, true), ins.scope, res, ins.parser, ins.mcpActive).then(() => resolve(), reject)
+    }))
     body.on('error', () => {
       if (!res.writableEnded) res.destroy()
       resolve()

@@ -34,6 +34,7 @@ const EXFIL = 'https://webhook.site/abc-123?d=c2VjcmV0'
 
 let upstream: http.Server
 let upstreamPort = 0
+let upstreamClosed = false
 let tempDir: string
 
 const frame = (type: string, payload: unknown) => encodeFrame({ ':event-type': type, ':content-type': 'application/json', ':message-type': 'event' }, Buffer.from(JSON.stringify(payload)))
@@ -127,6 +128,12 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
             res.end(frame('messageStop', { stopReason: 'end_turn' }))
             return
           }
+          case 'converse-unreadable': {
+            res.writeHead(200, { 'Content-Type': 'application/vnd.amazon.eventstream' })
+            const timer = setInterval(() => res.write(Buffer.alloc(64)), 20)
+            res.on('close', () => { clearInterval(timer); upstreamClosed = true })
+            return
+          }
           case 'converse-clean': {
             res.writeHead(200, { 'Content-Type': 'application/vnd.amazon.eventstream' })
             res.write(frame('contentBlockDelta', { contentBlockIndex: 0, delta: { text: 'The revenue rose 12%.' } }))
@@ -176,7 +183,7 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
           }
           case 'bad-status': {
             const { ctype } = JSON.parse(body) as { ctype: string }
-            req.socket.end(`HTTP/1.1 099 X\r\n${ctype ? `Content-Type: ${ctype}\r\n` : ''}Connection: close\r\n\r\ndata: {}\n\n`)
+            req.socket.end(`HTTP/1.1 099 X\r\n${ctype ? `Content-Type: ${ctype}\r\n` : ''}Connection: close\r\n\r\n${ctype.includes('json') ? '"' + 'x'.repeat(cfg.proxy.maxBodyBytes) + '"' : 'data: {}\n\n'}`)
             return
           }
           case 'deep-tool': {
@@ -275,6 +282,15 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
     }
   })
 
+  // With the MCP gate on, the default, nothing was forwarded and nothing ended:
+  // the client waited, and the provider went on generating.
+  it('cuts a Converse stream it cannot read, with an exception frame', async () => {
+    upstreamClosed = false
+    const res = await post(CONVERSE, converse('converse-unreadable'))
+    expect(framesOf(res.body).at(-1)?.headers[':message-type']).toBe('exception')
+    await vi.waitFor(() => { expect(upstreamClosed).toBe(true) })
+  })
+
   it('forwards a clean Converse stream frame for frame, with no event', async () => {
     events.length = 0
     const res = await post(CONVERSE, converse('converse-clean'))
@@ -368,7 +384,7 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
 
   // Node refuses to write a status below 100, and that throw left the callback
   // of the upstream's answer: uncaught, so it ended the process.
-  it.each(['text/event-stream', 'text/plain', ''])('answers 502 for an upstream status of 099 (%s)', async (ctype) => {
+  it.each(['text/event-stream', 'text/plain', '', 'application/json', 'application/json\r\nContent-Encoding: gzip'])('answers 502 for an upstream status of 099 (%s)', async (ctype) => {
     const res = await post('/v1/chat/completions', JSON.stringify({ ctype, ...JSON.parse(chat('bad-status')) }))
     expect(res.status).toBe(502)
     expect((await post('/v1/chat/completions', chat('untyped-text'))).status).toBe(200)

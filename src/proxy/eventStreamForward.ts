@@ -93,7 +93,7 @@ export class EventStreamForward {
       const { forward, decisions } = gate.push(bytes)
       this.o.report(decisions)
       this.writeFrames(forward)
-      return null
+      return read.error ? this.stop({ kind: 'unreadable', error: read.error }) : null
     }
     const forward = direct.length === 1 ? direct[0]! : Buffer.concat(direct)
     if (forward.length) this.o.write(forward)
