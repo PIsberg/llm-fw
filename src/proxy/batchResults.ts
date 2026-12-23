@@ -11,6 +11,9 @@ export function isBatchResultsPath(path: string): boolean {
   return /^\/v1\/messages\/batches\/[^/]+\/results$/.test(canonicalPath(path))
 }
 
+/** Headers that ask for a part of the file. Dropped where it is read, so the answer is whole. */
+export const BATCH_RANGE_HEADERS: ReadonlySet<string> = new Set(['range', 'if-range'])
+
 /** A line's result when its answer is withheld: the shape of one the provider could not produce. */
 function withheldLine(customId: unknown, reason: string): string {
   return JSON.stringify({

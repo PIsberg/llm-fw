@@ -1,7 +1,6 @@
 import type { PayloadParser } from '../../types.js'
 import type { McpScanner } from './scanner.js'
-import { MAX_NESTING, nestsDeeperThan } from '../jsonStrict.js'
-import { withholdDeepResults, withholdNotice } from '../withhold.js'
+import { withoutDeepResults } from '../withhold.js'
 
 /** An MCP event, without where it was seen: the caller adds target, method, path and tenant. */
 export interface McpRequestEvent {
@@ -31,9 +30,7 @@ export function checkMcpRequest(
 ): { refusal: string | null; events: McpRequestEvent[] } {
   const events: McpRequestEvent[] = []
   if (!mcp.isEnabled()) return { refusal: null, events }
-  // The gateway asks before the pipeline has withheld a too deep result, and
-  // one of those makes a parser read the results beside it as none (#1083).
-  if (nestsDeeperThan(body, MAX_NESTING)) body = withholdDeepResults(body, withholdNotice('tool_result', 'malformed-body')) ?? body
+  body = withoutDeepResults(body) // the gateway asks before the pipeline has (#1083)
 
   const tools = parser.extractTools(body)
   if (tools.length > 0) {

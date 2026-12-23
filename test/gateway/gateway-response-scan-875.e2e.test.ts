@@ -111,6 +111,8 @@ describe('Gateway response-side gates E2E (#875)', { timeout: 30000 }, () => {
       req.on('end', () => {
         seen.push({ acceptEncoding: req.headers['accept-encoding'] as string | undefined })
         if (req.method === 'GET') {
+          // A partial answer starts inside a line, which nothing can read.
+          if (req.headers.range) { res.writeHead(206, { 'Content-Type': 'application/x-jsonl' }); res.end(BATCH.slice(5)); return }
           res.writeHead(200, { 'Content-Type': 'application/x-jsonl' })
           res.write(BATCH.slice(0, 90))
           setTimeout(() => res.end(BATCH.slice(90)), 20)
@@ -184,7 +186,7 @@ describe('Gateway response-side gates E2E (#875)', { timeout: 30000 }, () => {
   it('reads the results of a message batch line by line (#1081)', async () => {
     await withMode('block', async () => {
       events.length = 0
-      const res = await fetch(`http://127.0.0.1:${GATEWAY_PORT}/stand/v1/messages/batches/msgbatch_1/results`, { headers: { 'x-llm-fw-key': TOKEN } })
+      const res = await fetch(`http://127.0.0.1:${GATEWAY_PORT}/stand/v1/messages/batches/msgbatch_1/results`, { headers: { 'x-llm-fw-key': TOKEN, range: 'bytes=5-', 'if-range': '"tag"' } })
       expect(res.status).toBe(200)
       expect(res.headers.get('content-type')).toBe('application/x-jsonl')
       const lines = (await res.text()).split('\n')

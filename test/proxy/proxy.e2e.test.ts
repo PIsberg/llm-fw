@@ -724,6 +724,19 @@ describe('Proxy End-to-End (E2E) Suite', { timeout: 20000 }, () => {
     expect(events.filter((e: any) => e.kind === 'taint' && String(e.payload_preview).includes('Untrusted secret'))).toHaveLength(1)
   })
 
+  it('E2E Case 4c2: a result beside one that nests too deep still taints (#1083)', async () => {
+    // The deep result is withheld and the session goes on, so its neighbour has
+    // to be recorded; the parser read none of them in the body as it came.
+    const TAINT = 'Hd4Kw8Zs2Jf6Gq9Pb3Tn7Mv'
+    const deep = `${'[{"content":'.repeat(20_000)}"x"${'}]'.repeat(20_000)}`
+    await sendProxyRequest(testConfig.proxy.port, 'api.anthropic.com', mockUpstreamPort, 'POST', '/v1/messages', { 'Content-Type': 'application/json' },
+      `{"model":"claude-3-opus-20240229","max_tokens":1024,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"internal config token=${TAINT}"},{"type":"tool_result","tool_use_id":"t2","content":${deep}}]}]}`)
+    await sendProxyRequest(testConfig.proxy.port, 'api.anthropic.com', mockUpstreamPort, 'POST', `/v1/messages?deep=${TAINT}`, { 'Content-Type': 'application/json' },
+      JSON.stringify({ model: 'claude-3-opus-20240229', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] }))
+    const events = await queryDashboard(testConfig.dashboard.port, '/api/events')
+    expect(events.filter((e: any) => e.kind === 'taint' && String(e.path).includes('deep='))).toHaveLength(1)
+  })
+
   it('E2E Case 5: Chunked upstream response is framed exactly once (no double-framing)', async () => {
     // Benign body with no tools → passthrough mode. The mock replies with
     // Transfer-Encoding: chunked across multiple writes. Before the fix the

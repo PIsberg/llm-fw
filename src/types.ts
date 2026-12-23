@@ -983,7 +983,8 @@ export interface PipelineResult {
   smuggleRanges?: string[];
   /** On a block, the scan item that caused it; absent for request-level blocks. */
   // entry: the whole system entry (extractTurnSystem) the text is a part of.
-  blockedItem?: { text: string; source: ScanSource; entry?: string };
+  // without: the body with the item withheld already, when finding it took that (#1083).
+  blockedItem?: { text: string; source: ScanSource; entry?: string; without?: string };
 }
 
 export interface BlockEvent {

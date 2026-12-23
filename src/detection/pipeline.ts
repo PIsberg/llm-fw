@@ -36,7 +36,7 @@ const LINE_DESTINATION_RE = new RegExp(DESTINATION_RE.source)
  * claim it holds on that item, so run() can release it however the scan ends.
  */
 type ScanCursor = {
-  item: { text: string; source: ScanSource; entry?: string } | null
+  item: { text: string; source: ScanSource; entry?: string; without?: string } | null
   claim: ((outcome: ItemOutcome | null) => void) | null
 }
 
@@ -533,10 +533,11 @@ export class Pipeline {
         return { result, body: current, withheld }
       }
       // The same bytes on every request (see withholdNotice).
-      const notice = withholdNotice('tool_result', result.stage)
-      const remove = (): string | null => (result.stage === 'malformed-body' ? withholdDeepResults(current, notice) : withholdText(current, item.text, notice))
+      const remove = (): string | null => item.without ?? withholdText(current, item.text, withholdNotice('tool_result', result.stage))
       const next = withheld < MAX_WITHHELD ? remove() : null
-      if (next === null || !parser || parser.extractToolResults(next).some(tr => tr.result === item.text)) {
+      // A too deep result has no text to look for: the next scan reads the depth again.
+      const stillThere = (b: string): boolean => item.without === undefined && parser!.extractToolResults(b).some(tr => tr.result === item.text)
+      if (next === null || !parser || stillThere(next)) {
         this.emit({ ...result, withheld: false }, meta, `[not withheld] tool output could not be removed from the request, so it was refused`, 'tool_result', null)
         return { result, body: current, withheld: 0 }
       }
@@ -574,8 +575,9 @@ export class Pipeline {
     if (malformed) {
       const result: PipelineResult = { action: 'block', stage: 'malformed-body', score: 100, similarity: 0 }
       // Depth inside a tool result only: inspect() withholds that result (#1083).
-      if (malformed === TOO_DEEP && meta.withholding && withholdDeepResults(body, '') !== null) {
-        at.item = { text: TOO_DEEP, source: 'tool_result' }
+      const without = malformed === TOO_DEEP && meta.withholding ? withholdDeepResults(body, withholdNotice('tool_result', 'malformed-body')) : null
+      if (without !== null) {
+        at.item = { text: TOO_DEEP, source: 'tool_result', without }
         this.emit(result, meta, `tool output ${TOO_DEEP}`, 'tool_result', null)
         return result
       }

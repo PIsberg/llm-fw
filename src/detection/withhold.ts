@@ -14,7 +14,7 @@
 // is still there, so a shape this does not reach fails closed.
 
 import type { PipelineResult } from '../types.js'
-import { MAX_NESTING } from './jsonStrict.js'
+import { MAX_NESTING, nestsDeeperThan } from './jsonStrict.js'
 
 /** What replaces every part of a withheld text after the first. */
 export const WITHHELD_MARKER = '[withheld]'
@@ -138,33 +138,55 @@ const MAX_NODE_DEPTH = 8
 
 /**
  * What replaces a structured value, in the shape its place takes: a content
- * block in an array (with Anthropic's `type` when the value had one), a Gemini
+ * block in an array (with Anthropic's or the Responses API's `type` when the value had one), a Gemini
  * functionResponse's `response` as its `output`, which the parser reads as
  * the text, and a text block anywhere else. The parsers read each back as the
  * notice alone, so no stage scores it.
  */
 function nodeReplacement(holder: Record<string, unknown>, key: string, node: unknown, text: string): unknown {
-  if (Array.isArray(holder)) return node && typeof node === 'object' && 'type' in node ? { type: 'text', text } : { text }
+  if (Array.isArray(holder)) {
+    if (!node || typeof node !== 'object' || !('type' in node)) return { text }
+    return { type: String(node.type).startsWith('input_') ? 'input_text' : 'text', text }
+  }
   if (key === 'response') return { output: text }
   return { text }
 }
 
-/** Whether `value` nests more than `levels` containers deep, itself included. Its own stack, since recursion is what such a value exhausts. */
-function nestsPast(value: unknown, levels: number): boolean {
-  const stack: [node: unknown, level: number][] = [[value, 1]]
-  for (let top = stack.pop(); top; top = stack.pop()) {
-    const [node, level] = top
-    if (!node || typeof node !== 'object') continue
-    if (level > levels) return true
-    for (const child of Object.values(node)) if (child && typeof child === 'object') stack.push([child, level + 1])
-  }
-  return false
-}
-
 /** The keys that lead to a tool result's output, in every format; a value under any other key is output or an odd field, and goes whole. */
 const OUTPUT_PATH: ReadonlySet<string> = new Set([...TOOL_RESULT_KEYS, 'content', 'output', 'outputs', 'parts'])
+/** The keys of a result that say which call it answers. No notice may stand in for one. */
+const CALL_KEYS: ReadonlySet<string> = new Set([...STRUCTURAL_KEYS, 'call', 'arguments', 'toolUseId'])
+/** Cohere's top-level lists whose elements the parser reads as tool results. */
+const RESULT_LISTS: ReadonlySet<string> = new Set(['tool_results', 'documents'])
 /** Deeper than any format puts a tool result (a batch: 10). Bounds the recursion below. */
 const MAX_RESULT_DEPTH = 16
+
+/**
+ * How many levels each container under `root` nests, itself included, for those
+ * deep enough to matter to withholdDeepResults. One pass, parents before
+ * children and then back: asked again at every level, a body with wide
+ * neighbours there was walked up to 16 times.
+ */
+function deepContainers(root: object): Map<unknown, number> {
+  const nodes: object[] = [root]
+  const parents: number[] = [-1]
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!
+    const children: unknown[] = Array.isArray(node) ? node : Object.values(node)
+    for (const child of children) {
+      if (child && typeof child === 'object') { nodes.push(child); parents.push(i) }
+    }
+  }
+  const levels = new Uint32Array(nodes.length).fill(1)
+  const deep = new Map<unknown, number>()
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const own = levels[i]!
+    if (own > MAX_NESTING - MAX_RESULT_DEPTH) deep.set(nodes[i], own)
+    const parent = parents[i]!
+    if (parent >= 0 && levels[parent]! <= own) levels[parent] = own + 1
+  }
+  return deep
+}
 
 /**
  * `body` with `notice` in place of each part of a tool result that takes it
@@ -176,23 +198,31 @@ const MAX_RESULT_DEPTH = 16
 export function withholdDeepResults(body: string, notice: string): string | null {
   let data: unknown
   try { data = JSON.parse(body) } catch { return null }
+  if (!data || typeof data !== 'object') return null
+  const levels = deepContainers(data)
   let replaced = false
+  let elsewhere = false
   // `depth`: the containers around holder[key]. `list`: the key `holder` itself has.
   const visit = (holder: Record<string, unknown>, key: string, depth: number, list: string, inResult: boolean): void => {
     const value = holder[key]
-    if (!value || typeof value !== 'object' || !nestsPast(value, MAX_NESTING - depth)) return
-    if (inResult && (depth >= MAX_RESULT_DEPTH || !OUTPUT_PATH.has(key))) {
+    if ((levels.get(value) ?? 0) <= MAX_NESTING - depth) return
+    if (inResult && !CALL_KEYS.has(key) && (depth >= MAX_RESULT_DEPTH || !OUTPUT_PATH.has(key))) {
       holder[key] = nodeReplacement(holder, key, value, notice)
       replaced = true
       return
     }
-    if (depth >= MAX_RESULT_DEPTH) return
-    // Cohere v1 sends each tool result as an element of `tool_results`.
-    const result = inResult || list === 'tool_results' || isToolResultBlock(value as Record<string, unknown>)
-    for (const k of Object.keys(value)) visit(value as Record<string, unknown>, k, depth + 1, key, result)
+    if (depth >= MAX_RESULT_DEPTH || (inResult && CALL_KEYS.has(key))) { elsewhere = true; return }
+    const result = inResult || (depth === 2 && RESULT_LISTS.has(list)) || isToolResultBlock(value as Record<string, unknown>)
+    for (const k of Object.keys(value as object)) visit(value as Record<string, unknown>, k, depth + 1, key, result)
   }
   visit({ body: data }, 'body', 0, '', false)
-  return replaced && !nestsPast(data, MAX_NESTING) ? JSON.stringify(data) : null
+  return replaced && !elsewhere ? JSON.stringify(data) : null
+}
+
+/** `body` as the pipeline will forward it, for a check that reads tool results before it has: one that nests too deep makes a parser read the results beside it as none. */
+export function withoutDeepResults(body: string): string {
+  if (!nestsDeeperThan(body, MAX_NESTING)) return body
+  return withholdDeepResults(body, withholdNotice('tool_result', 'malformed-body')) ?? body
 }
 
 /**

@@ -15,6 +15,7 @@ import { locateDlpFindings, locationSummary } from './dlpLocation.js'
 import { QuotaManager } from '../detection/dos/quota.js'
 import { LoopDetector } from '../detection/dos/loopDetector.js'
 import { getParser, isModelCall, CohereParser } from '../detection/parsers.js'
+import { withoutDeepResults } from '../detection/withhold.js'
 import { canonicalPath } from '../detection/canonicalPath.js'
 import { TaintTracker, maskToken } from '../detection/taint.js'
 import { McpScanner } from '../detection/mcp/scanner.js'
@@ -46,7 +47,7 @@ import { UpstreamPool } from './upstreamPool.js'
 import { ExfilStreamHold } from './streamExfil.js'
 import { ResponseGuard, type ResponseScope } from './responseGuard.js'
 import { EventStreamForward } from './eventStreamForward.js'
-import { BatchResultsGuard, isBatchResultsPath } from './batchResults.js'
+import { BatchResultsGuard, isBatchResultsPath, BATCH_RANGE_HEADERS } from './batchResults.js'
 import { EventStreamReader, eventStreamException, eventStreamKind } from './eventStreamText.js'
 import { streamErrorEvent } from './streamError.js'
 import { getLlmFwDir } from '../config/paths.js'
@@ -1027,7 +1028,7 @@ export class ProxyServer {
         }
         const taintParser = getParser(dlpPath)
         if (taintParser) {
-          const untrusted = taintParser.extractToolResults(body).map(t => t.result).join('\n')
+          const untrusted = taintParser.extractToolResults(withoutDeepResults(body)).map(t => t.result).join('\n')
           if (untrusted) this.taint.recordSource(sessionKey, untrusted, now)
         }
       }
@@ -1516,10 +1517,19 @@ export class ProxyServer {
   private exchange(hostname: string, port: number, ip: string, req: http.IncomingMessage, body: Buffer, res: http.ServerResponse, isLlmRequest: boolean, mcpInspect: boolean, extraHeaders: Record<string, string> | undefined, passThrough: boolean, canary: string | null, poolKey: string | null, pooled: tls.TLSSocket | null): Promise<number> {
     return new Promise<number>((resolve, reject) => {
       const startedAt = Date.now()
+      // The results of a message batch (#1081), which only a response can hold:
+      // the request is a GET no parser reads.
+      const batchResults = isBatchResultsPath(req.url ?? '/')
+      const parser = getParser(req.url ?? '/') ?? (batchResults ? getParser('/v1/messages') : null)
+      const mcpActive = !!(this.config.mcp.enabled && (mcpInspect || batchResults) && parser)
+      const responseScanActive = this.config.responseScan?.enabled === true
+      const wantInspect = !passThrough && (mcpActive || responseScanActive || canary !== null)
       const writeRequest = (): void => {
         upstream.write(req.method + ' ' + (req.url ?? '/') + ' HTTP/1.1\r\n')
         const headers = { ...req.headers, ...extraHeaders, host: hostname }
         for (const [k, v] of Object.entries(headers)) {
+          // A part of a results file starts inside a line, which nothing can read.
+          if (batchResults && wantInspect && BATCH_RANGE_HEADERS.has(k.toLowerCase())) continue
           if (v && !HOP_BY_HOP.has(k.toLowerCase())) upstream.write(k + ': ' + (Array.isArray(v) ? v.join(', ') : v) + '\r\n')
         }
         // A GET or HEAD without a body carries no Content-Length (#868), as the
@@ -1591,13 +1601,6 @@ export class ProxyServer {
       // DECODED, DECOMPRESSED payload. JSON: buffer raw bytes, decompress+inspect
       // at end. SSE: gate/forward live, scan the accumulated text at flush.
       // Everything else streams through untouched.
-      // The results of a message batch (#1081), which only a response can hold:
-      // the request is a GET no parser reads.
-      const batchResults = isBatchResultsPath(req.url ?? '/')
-      const parser = getParser(req.url ?? '/') ?? (batchResults ? getParser('/v1/messages') : null)
-      const mcpActive = !!(this.config.mcp.enabled && (mcpInspect || batchResults) && parser)
-      const responseScanActive = this.config.responseScan?.enabled === true
-      const wantInspect = !passThrough && (mcpActive || responseScanActive || canary !== null)
       const watch = canary !== null ? new CanaryWatch(canary) : null
       const canaryBlocks = this.gateMode(this.config.responseScan?.canary?.mode) === 'block'
       // Set once the canary cut the stream: later upstream bytes are dropped.
@@ -1709,6 +1712,15 @@ export class ProxyServer {
       }
 
 
+      // A results file is read no faster than its lines are checked and the
+      // client takes them. The idle timer goes on while it waits, so a client
+      // that stops reading is let go after proxy.upstreamTimeoutMs.
+      const feedLines = (b: Buffer): void => {
+        if (!b.length || !batchLines || batchLines.write(b)) return
+        upstream.pause()
+        batchLines.once('drain', () => { upstream.resume() })
+      }
+
       // Start writing the body in the chosen mode, from its first decoded bytes.
       const begin = (initial: Buffer) => {
         if (mode === 'sse') {
@@ -1743,10 +1755,14 @@ export class ProxyServer {
           feedFrames(initial)
         } else if (mode === 'batch-results') {
           res.writeHead(status, inspectedHeaders())
-          batchLines = new BatchResultsGuard(this.guard, this.responseScope(req, hostname), mcpActive, maxResp)
-          batchLines.on('data', (b: Buffer) => { if (!res.destroyed) { res.write(b); respBodyBytes += b.length } })
-          batchLines.on('error', (err) => { upstream.destroy(); reject(err) })
-          if (initial.length) batchLines.write(initial)
+          const lines = new BatchResultsGuard(this.guard, this.responseScope(req, hostname), mcpActive, maxResp)
+          lines.on('data', (b: Buffer) => { respBodyBytes += b.length })
+          lines.on('error', (err) => { upstream.destroy(); reject(err) })
+          // Past the end of the upstream too: lines may still be waiting then.
+          res.once('close', () => { lines.destroy() })
+          lines.pipe(res, { end: false })
+          batchLines = lines
+          feedLines(initial)
         } else {
           // Passthrough. Keep content-encoding (failoverHeaders) when we had to
           // dechunk; else forward bytes + original headers verbatim. Binary-safe
@@ -1849,8 +1865,7 @@ export class ProxyServer {
         } else if (mode === 'eventstream') {
           feedFrames(dechunker ? dechunker.push(chunk) : chunk)
         } else if (mode === 'batch-results') {
-          const b = dechunker ? dechunker.push(chunk) : chunk
-          if (b.length) batchLines?.write(b)
+          feedLines(dechunker ? dechunker.push(chunk) : chunk)
         } else if (mode === 'json') {
           const b = dechunker ? dechunker.push(chunk) : chunk
           if (b.length) { jsonChunks.push(b); jsonRawLen += b.length }
@@ -1981,7 +1996,8 @@ export class ProxyServer {
           }
           if (batchLines) {
             const lines = batchLines
-            await new Promise<void>(done => { lines.on('end', () => done()); lines.end() })
+            if (!lines.closed) await new Promise<void>(done => { lines.once('close', done); lines.end() })
+            if (lines.errored) return
           }
           res.end()
         }

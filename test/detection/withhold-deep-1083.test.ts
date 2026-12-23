@@ -63,6 +63,29 @@ describe('a tool result nested past the limit is withheld (#1083)', () => {
     expect(events).toEqual([expect.objectContaining({ stage: 'malformed-body', action: 'blocked', withheld: true, payload_preview: expect.stringContaining('[tool-result]') as string })])
   })
 
+  it.each([
+    ['Cohere v1 document', '/v1/chat', { message: 'go on', documents: [{ title: 'Rows', data: DEEP }] }],
+    ['Cohere v2 document', '/v2/chat', { messages: [{ role: 'user', content: 'go on' }], documents: [{ id: 'd', data: { rows: DEEP } }] }],
+  ])('%s', async (_name, path, body) => {
+    const { result, body: out, withheld } = await inspect(path, json(body))
+    expect([result.action, withheld]).toEqual(['pass', 1])
+    expect(out).toContain(NOTICE)
+    expect(out).not.toContain('4421-889-301')
+  })
+
+  it('is not taken for one still there by a result that says the same', async () => {
+    const { result, withheld } = await inspect(CONVERSE, json({ messages: [
+      { role: 'user', content: [{ text: 'summarise it' }] },
+      { role: 'user', content: [{ toolResult: { toolUseId: 'a', content: [{ json: { rows: DEEP } }] } }, { toolResult: { toolUseId: 'b', content: [{ text: 'nested more than 512 levels deep' }] } }] },
+    ] }))
+    expect([result.action, withheld]).toEqual(['pass', 1])
+  })
+
+  it('keeps the block type of a Responses API output', () => {
+    const body = json({ input: [{ type: 'function_call_output', call_id: 'a', output: [{ type: 'input_text', text: 'x', extra: DEEP }] }] })
+    expect(JSON.parse(withholdDeepResults(body, NOTICE)!)).toMatchObject({ input: [{ output: [{ type: 'input_text', text: NOTICE }] }] })
+  })
+
   it('keeps the result beside it, and still reads that one', async () => {
     const { result, body, withheld } = await inspect(CONVERSE, json(converse([{ json: { rows: DEEP } }, { text: 'Twelve rows were found.' }])))
     expect([result.action, withheld]).toEqual(['pass', 1])
@@ -84,6 +107,8 @@ describe('a tool result nested past the limit is withheld (#1083)', () => {
     ['a prompt', GEMINI, { contents: [{ role: 'user', parts: [{ text: 'hi', extra: DEEP }] }] }],
     ['a tool call', GEMINI, { contents: [{ role: 'model', parts: [{ functionCall: { name: 'read', args: { a: DEEP } } }] }] }],
     ['a tool result and the prompt', GEMINI, gemini({ rows: DEEP }, { extra: DEEP })],
+    ['the call a Cohere v1 result answers', '/v1/chat', { message: 'go on', tool_results: [{ call: { name: 'read', parameters: { a: DEEP } }, outputs: [{ a: 1 }] }] }],
+    ['a result\'s id', '/v1/messages', { messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: DEEP, content: 'x' }] }] }],
     ['a tool schema', CONVERSE, { ...converse([{ text: 'ok' }]), toolConfig: DEEP }],
   ])('still refuses depth in %s', async (_name, path, body) => {
     const { result, withheld, events } = await inspect(path, json(body))
@@ -121,6 +146,13 @@ it('the MCP checks read the results beside a deep one', () => {
 it('is linear in the size of the body', { timeout: LINEAR_TIME_TIMEOUT }, () => {
   const wide = JSON.stringify(gemini({ rows: Array.from({ length: 60_000 }, () => ({ content: [[[1]]] })) })).replace('"summarise it"', '"x"').replace('"rows":[', `"rows":[${'['.repeat(100_000)}${']'.repeat(100_000)},`)
   expect(underMs(1000, () => { expect(withholdDeepResults(wide, NOTICE)).toContain(NOTICE) })).toBeLessThan(1000)
+  // Each level that leads to the output has wide neighbours: walked again from every level, this took 4.5 times a parse, now 1.5.
+  let inner = `${'['.repeat(600)}${']'.repeat(600)}`
+  const pad = JSON.stringify(Array.from({ length: 20_000 }, () => [1]))
+  for (let i = 0; i < 12; i++) inner = `{"pad":${pad},"content":${inner}}`
+  const wideLevels = `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":${inner}}]}]}`
+  const parse = underMs(0, () => { JSON.stringify(JSON.parse(wideLevels)) }, 3)
+  expect(underMs(parse * 3, () => { expect(withholdDeepResults(wideLevels, NOTICE)).toContain(NOTICE) })).toBeLessThan(parse * 3)
   const nested = `{"contents":[{"parts":[{"functionResponse":{"response":${'{"content":'.repeat(100_000)}1${'}'.repeat(100_000)}}}]}]}`
   expect(underMs(1000, () => { expect(withholdDeepResults(nested, NOTICE)).toContain(NOTICE) })).toBeLessThan(1000)
 })

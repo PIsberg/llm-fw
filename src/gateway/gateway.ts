@@ -40,7 +40,7 @@ import { SessionCostGates, type SessionGates } from '../detection/dos/sessionGat
 import { OutputModerationClassifier } from '../detection/outputClassifier.js';
 import { ResponseGuard, type ResponseScope } from '../proxy/responseGuard.js';
 import { inspectUpstreamResponse, type GatewayResponseInspection } from './responseScan.js';
-import { isBatchResultsPath } from '../proxy/batchResults.js';
+import { isBatchResultsPath, BATCH_RANGE_HEADERS } from '../proxy/batchResults.js';
 
 const log = createLogger('gateway');
 
@@ -1068,6 +1068,8 @@ export class GatewayServer {
     for (const [name, value] of Object.entries(extraHeaders ?? {})) {
       if (!GatewayServer.STRIPPED_HEADERS.has(name)) headers[name] = value;
     }
+    // A part of a results file starts inside a line, which nothing can read (#1081).
+    if (inspection && isBatchResultsPath(route.upstreamPath)) for (const name of BATCH_RANGE_HEADERS) delete headers[name];
     headers['host'] = upstreamHostHeader(route.provider);
     if (body.length) headers['content-length'] = String(body.length);
     // Drop the internal credential before it can leave the building. Only when
