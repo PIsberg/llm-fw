@@ -73,6 +73,8 @@ describe('a batch results file', () => {
     const blocked = await run(file)
     expect(blocked.body).not.toContain('webhook.site')
     expect(JSON.parse(blocked.body)).toMatchObject({ custom_id: 'b', result: { type: 'succeeded' } })
+    const tool = line('c', [call('execute_command', { command: 'ls' })])
+    expect((await run(tool, { observing: true })).body).toBe(tool)
     for (const opts of [{ mode: 'audit' as const }, { observing: true }]) {
       const seen = await run(file, opts)
       expect(seen.body).toBe(file)

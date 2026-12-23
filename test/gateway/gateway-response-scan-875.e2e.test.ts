@@ -197,6 +197,15 @@ describe('Gateway response-side gates E2E (#875)', { timeout: 30000 }, () => {
     })
   })
 
+  it.each(['json-blocked-tool', 'sse-blocked-tool'])('leaves a blocklisted tool call to a tenant that only observes, and reports it (#1085): %s', async (scenario) => {
+    events.length = 0
+    const res = await post(request(scenario), { key: 'tok-watching' })
+    expect(res.text).toContain('"execute_command"')
+    expect(res.text).not.toContain('llm-fw blocked')
+    const mcp = events.filter(e => e.kind === 'mcp' && e.mcpTool === 'execute_command')
+    expect(mcp).toEqual([expect.objectContaining({ action: 'warned', tenant: 'watching' })])
+  })
+
   it('strips an exfil link from a JSON answer in block mode', async () => {
     await withMode('block', async () => {
       events.length = 0

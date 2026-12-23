@@ -17,6 +17,10 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 - **The results file of an Anthropic message batch goes through the response-side checks (#1081).** A batch's requests were scanned when it was created, but its answers come later as a JSON Lines file that nothing read, so a blocked tool call or an exfiltration link in one reached the client. The proxy and the gateway now read the file line by line as it streams. A block acts on the one line: a blocked tool call or a link is taken out of it, and an answer that has to be withheld becomes an `errored` result under its own `custom_id`. Every other line keeps its bytes.
 
+### Fixed
+
+- **A gateway tenant that only observes keeps its tool calls (#1085).** With `enforcement: observe` on the tenant and the deployment enforcing, the MCP gate still took blocked tool calls out of the tenant's answers. It now reports them and changes nothing, as the other response checks did.
+
 ## [0.9.11] - 2026-12-23
 
 ### Upgrade notes

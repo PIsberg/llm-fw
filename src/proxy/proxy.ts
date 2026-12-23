@@ -18,8 +18,8 @@ import { getParser, isModelCall, CohereParser } from '../detection/parsers.js'
 import { canonicalPath } from '../detection/canonicalPath.js'
 import { TaintTracker, maskToken } from '../detection/taint.js'
 import { McpScanner } from '../detection/mcp/scanner.js'
-import { createSseGate, SseGate, type ToolDecision } from '../detection/mcp/responseGate.js'
-import { createEventStreamGate, type BinaryGate } from '../detection/mcp/eventStreamGate.js'
+import { SseGate, type ToolDecision } from '../detection/mcp/responseGate.js'
+import { type BinaryGate } from '../detection/mcp/eventStreamGate.js'
 import { ChunkedDecoder } from './dechunk.js'
 import { SandboxDetector } from '../detection/sandbox.js'
 import { StringDecoder } from 'node:string_decoder'
@@ -1712,7 +1712,7 @@ export class ProxyServer {
       // Start writing the body in the chosen mode, from its first decoded bytes.
       const begin = (initial: Buffer) => {
         if (mode === 'sse') {
-          gate = mcpActive ? createSseGate(parser!, this.mcp, req.url ?? '') : null
+          gate = mcpActive ? this.guard.openSseGate(parser!, this.responseScope(req, hostname)) : null
           if (responseScanActive && this.gateMode(this.config.responseScan?.mode) === 'block' && !lineStream) {
             hold = new ExfilStreamHold(text => this.runResponseExfilScan(text, req, hostname, true) !== null)
           }
@@ -1816,7 +1816,7 @@ export class ProxyServer {
           } else if (wantInspect && ctype.includes('application/json')) {
             mode = 'json'
           } else if (esKind) {
-            binGate = mcpActive ? createEventStreamGate(req.url ?? '', this.mcp) : null
+            binGate = mcpActive ? this.guard.openEventStreamGate(this.responseScope(req, hostname)) : null
             esReader = new EventStreamReader(esKind)
             mode = 'eventstream'
           } else if (wantInspect && !compressed && parser instanceof CohereParser && /stream\+json|ndjson/.test(ctype)) {
