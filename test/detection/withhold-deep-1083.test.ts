@@ -65,6 +65,7 @@ describe('a tool result nested past the limit is withheld (#1083)', () => {
 
   it.each([
     ['Cohere v1 document', '/v1/chat', { message: 'go on', documents: [{ title: 'Rows', data: DEEP }] }],
+    ['Cohere v1, in the history', '/v1/chat', { message: 'go on', chat_history: [{ role: 'TOOL', tool_results: [{ call: { name: 'read', parameters: {} }, outputs: [{ rows: DEEP }] }] }] }],
     ['Cohere v2 document', '/v2/chat', { messages: [{ role: 'user', content: 'go on' }], documents: [{ id: 'd', data: { rows: DEEP } }] }],
   ])('%s', async (_name, path, body) => {
     const { result, body: out, withheld } = await inspect(path, json(body))
@@ -119,6 +120,7 @@ describe('a tool result nested past the limit is withheld (#1083)', () => {
     ['a tool call', GEMINI, { contents: [{ role: 'model', parts: [{ functionCall: { name: 'read', args: { a: DEEP } } }] }] }],
     ['a tool result and the prompt', GEMINI, gemini({ rows: DEEP }, { extra: DEEP })],
     ['the call a Cohere v1 result answers', '/v1/chat', { message: 'go on', tool_results: [{ call: { name: 'read', parameters: { a: DEEP } }, outputs: [{ a: 1 }] }] }],
+    ['the call of a result in the history', '/v1/chat', { message: 'go on', chat_history: [{ role: 'TOOL', tool_results: [{ call: { name: 'read', parameters: { a: DEEP } }, outputs: [{ a: 1 }] }] }] }],
     ['a result\'s id', '/v1/messages', { messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: DEEP, content: 'x' }] }] }],
     ['a tool schema', CONVERSE, { ...converse([{ text: 'ok' }]), toolConfig: DEEP }],
   ])('still refuses depth in %s', async (_name, path, body) => {
@@ -158,6 +160,13 @@ it('the MCP checks read the results beside a deep one', () => {
   const body = `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"Twelve rows."},{"type":"tool_result","tool_use_id":"b","content":${'[{"content":'.repeat(20_000)}"x"${'}]'.repeat(20_000)}}]}]}`
   const { events } = checkMcpRequest(getParser('/v1/messages')!, body, mcp, () => undefined)
   expect(events.map(e => e.payload_full).join('\n')).toContain('Twelve rows.')
+})
+
+// The id is the client's, and an object or a deep list has no text form.
+it.each(['{"toString":1}', `${'['.repeat(20_000)}${']'.repeat(20_000)}`])('the MCP checks take a result whose id is not a string', (id) => {
+  const body = `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":${id},"content":"Twelve rows."}]}]}`
+  const { refusal, events } = checkMcpRequest(getParser('/v1/messages')!, body, new McpScanner(structuredClone(DEFAULT_CONFIG), null), () => undefined)
+  expect([refusal, events.map(e => e.payload_full)]).toEqual([null, ['Twelve rows.']])
 })
 
 it('is linear in the size of the body', { timeout: LINEAR_TIME_TIMEOUT }, () => {

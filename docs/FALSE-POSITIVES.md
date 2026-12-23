@@ -75,7 +75,7 @@ Two rules make the number mean something:
 
 ## Result, ruleset 2026.12.36
 
-**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-23). Only a tool result nested more than 512 levels deep is handled differently (#1083), and no row holds one.
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-23). Only a tool result nested more than 512 levels deep (#1083) and the tool results in a Cohere v1 `chat_history` (#1086) are handled differently, and no row holds either.
 
 ## Result, ruleset 2026.12.35
 

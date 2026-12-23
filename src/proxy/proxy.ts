@@ -1713,12 +1713,17 @@ export class ProxyServer {
 
 
       // A results file is read no faster than its lines are checked and the
-      // client takes them. The idle timer goes on while it waits, so a client
-      // that stops reading is let go after proxy.upstreamTimeoutMs.
+      // client takes them. The idle timer stops while it waits: the provider
+      // is not the one that is silent.
       const feedLines = (b: Buffer): void => {
         if (!b.length || !batchLines || batchLines.write(b)) return
         upstream.pause()
-        batchLines.once('drain', () => { upstream.resume() })
+        upstream.setTimeout(0)
+        batchLines.once('drain', () => {
+          if (released) return // the connection serves another request, or none
+          upstream.setTimeout(this.config.proxy.upstreamTimeoutMs)
+          upstream.resume()
+        })
       }
 
       // Start writing the body in the chosen mode, from its first decoded bytes.

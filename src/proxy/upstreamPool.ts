@@ -61,6 +61,9 @@ export class UpstreamPool {
     socket.on('end', drop)
     socket.on('close', drop)
     socket.on('error', drop)
+    // Paused, by backpressure on the response it carried, it would watch
+    // nothing here and never deliver the next answer (#1081).
+    socket.resume()
     socket.unref()
     this.watchers.set(socket, { timer, drop })
     list.push(socket)

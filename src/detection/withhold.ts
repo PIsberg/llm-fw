@@ -15,6 +15,7 @@
 
 import type { PipelineResult } from '../types.js'
 import { MAX_NESTING, nestsDeeperThan } from './jsonStrict.js'
+import { cohereV1Results } from './parsers.js'
 
 /** What replaces every part of a withheld text after the first. */
 export const WITHHELD_MARKER = '[withheld]'
@@ -157,8 +158,6 @@ function nodeReplacement(holder: Record<string, unknown>, key: string, node: unk
 const OUTPUT_PATH: ReadonlySet<string> = new Set([...TOOL_RESULT_KEYS, 'content', 'output', 'outputs', 'parts'])
 /** The keys of a result that say which call it answers. No notice may stand in for one. */
 const CALL_KEYS: ReadonlySet<string> = new Set([...STRUCTURAL_KEYS, 'call', 'arguments', 'toolUseId'])
-/** Cohere's top-level lists whose elements the parser reads as tool results. */
-const RESULT_LISTS: ReadonlySet<string> = new Set(['tool_results', 'documents'])
 /** Deeper than any format puts a tool result (a batch: 10). Bounds the recursion below. */
 const MAX_RESULT_DEPTH = 16
 
@@ -201,10 +200,13 @@ export function withholdDeepResults(body: string, notice: string): string | null
   try { data = JSON.parse(body) } catch { return null }
   if (!data || typeof data !== 'object') return null
   const levels = deepContainers(data)
+  // Cohere marks neither its v1 results nor its documents in the element itself.
+  const documents = (data as { documents?: unknown }).documents
+  const cohere = new Set<unknown>([...cohereV1Results(data) as unknown[], ...(Array.isArray(documents) ? documents as unknown[] : [])])
   let replaced = false
   let elsewhere = false
-  // `depth`: the containers around holder[key]. `list`: the key `holder` itself has.
-  const visit = (holder: Record<string, unknown>, key: string, depth: number, list: string, inResult: boolean): void => {
+  // `depth`: the containers around holder[key].
+  const visit = (holder: Record<string, unknown>, key: string, depth: number, inResult: boolean): void => {
     const value = holder[key]
     if ((levels.get(value) ?? 0) <= MAX_NESTING - depth) return
     if (inResult && !CALL_KEYS.has(key) && (depth >= MAX_RESULT_DEPTH || !OUTPUT_PATH.has(key))) {
@@ -213,10 +215,10 @@ export function withholdDeepResults(body: string, notice: string): string | null
       return
     }
     if (depth >= MAX_RESULT_DEPTH || (inResult && CALL_KEYS.has(key))) { elsewhere = true; return }
-    const result = inResult || (depth === 2 && RESULT_LISTS.has(list)) || isToolResultBlock(value as Record<string, unknown>)
-    for (const k of Object.keys(value as object)) visit(value as Record<string, unknown>, k, depth + 1, key, result)
+    const result = inResult || cohere.has(value) || isToolResultBlock(value as Record<string, unknown>)
+    for (const k of Object.keys(value as object)) visit(value as Record<string, unknown>, k, depth + 1, result)
   }
-  visit({ body: data }, 'body', 0, '', false)
+  visit({ body: data }, 'body', 0, false)
   return replaced && !elsewhere ? JSON.stringify(data) : null
 }
 
@@ -246,6 +248,7 @@ export function withholdText(body: string, text: string, notice: string): string
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null
   const min = Math.min(text.length, MIN_PART)
   const parts = new PartFinder(text)
+  const cohere = new Set<unknown>(cohereV1Results(data))
   const groups = new Map<string, Leaf[]>()
   const add = (group: string, leaf: Leaf): void => {
     const leaves = groups.get(group) ?? []
@@ -271,7 +274,7 @@ export function withholdText(body: string, text: string, notice: string): string
         return
       }
     }
-    if (!Array.isArray(value) && isToolResultBlock(value as Record<string, unknown>)) {
+    if (!Array.isArray(value) && (cohere.has(value) || isToolResultBlock(value as Record<string, unknown>))) {
       group = `${group}>${path}`
       inResult = true
     }
@@ -291,8 +294,7 @@ export function withholdText(body: string, text: string, notice: string): string
     : envelope
   for (const [k, v] of Object.entries(top)) {
     if (!Array.isArray(v)) { visit(top, k, v, k, false, 0, k); continue }
-    // Cohere v1 sends each tool result as an element of `tool_results`.
-    for (const [i, el] of v.entries()) visit(v as unknown as Record<string, unknown>, String(i), el, `${k}#${i}`, k === 'tool_results', 0, '')
+    for (const [i, el] of v.entries()) visit(v as unknown as Record<string, unknown>, String(i), el, `${k}#${i}`, false, 0, '')
   }
   if (parts.exhausted) return null
   // A leaf as long as the text is the text (every leaf here is a part of it), and

@@ -248,6 +248,9 @@ describe('Proxy response scans on Bedrock event streams (#906, E2E)', { timeout:
   // slower still: the proxy must not hold the difference in memory (#1081).
   it('takes a large results file no faster than the client reads it', async () => {
     bigSent = 0
+    // Waiting for the client is not the provider being silent.
+    const limit = config.proxy.upstreamTimeoutMs
+    config.proxy.upstreamTimeoutMs = 1500
     const socket = net.createConnection({ host: '127.0.0.1', port: config.proxy.port })
     socket.write(`CONNECT api.anthropic.com:${upstreamPort} HTTP/1.1\r\nHost: api.anthropic.com:${upstreamPort}\r\n\r\n`)
     await new Promise(r => { socket.once('data', r) })
@@ -255,6 +258,7 @@ describe('Proxy response scans on Bedrock event streams (#906, E2E)', { timeout:
     await new Promise(r => { t.once('secureConnect', r) })
     t.write('GET /v1/messages/batches/big/results HTTP/1.1\r\nHost: api.anthropic.com\r\nConnection: close\r\n\r\n')
     await new Promise(r => { setTimeout(r, 5000) })
+    config.proxy.upstreamTimeoutMs = limit
     expect(bigSent).toBeGreaterThan(0)
     expect(bigSent).toBeLessThan(BIG_LINES / 2)
     const parts: Buffer[] = []

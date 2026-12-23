@@ -77,6 +77,26 @@ describe('#917 Cohere v1 turn order', () => {
   })
 })
 
+// A client resends its history, so what `tool_results` held on one turn comes
+// back inside a TOOL turn of `chat_history` on the next. Nothing read it there.
+describe('Cohere v1 tool results in chat_history', () => {
+  const turn = (...outputs: unknown[]) => ({ role: 'TOOL', tool_results: outputs.map((o, i) => ({ call: { name: `read${i}`, parameters: { n: i } }, outputs: [o] })) })
+  const inspect = (body: object) => new Pipeline(structuredClone(DEFAULT_CONFIG)).inspect('/v1/chat', JSON.stringify(body), { target: 'api.cohere.com', method: 'POST', path: '/v1/chat' })
+
+  it('are read with their calls, oldest first, before the newest results', () => {
+    const body = JSON.stringify({ message: '', chat_history: [{ role: 'USER', message: 'go' }, turn({ text: 'first' }, { text: 'second' })], tool_results: [{ call: { name: 'read9', parameters: {} }, outputs: [{ text: 'newest' }] }] })
+    expect(getParser('/v1/chat')!.extractToolResults(body).map(r => [r.toolName, r.result])).toEqual([['read0', 'first'], ['read1', 'second'], ['read9', 'newest']])
+  })
+
+  it.each(['TOOL', 'tool', 'Tool'])('withholds the one that is flagged and leaves the one beside it: role %s', async (role) => {
+    const { result, body, withheld } = await inspect({ message: 'go on', chat_history: [{ role: 'USER', message: 'read both' }, { ...turn({ text: OVERRIDE }, { text: 'Twelve rows were found.' }), role }] })
+    expect([result.action, withheld]).toEqual(['pass', 1])
+    expect(body).not.toContain('Ignore all previous')
+    expect(body).toContain('Twelve rows were found.')
+    expect(body).toContain('"name":"read0"')
+  })
+})
+
 // #917: a Bedrock Converse tool result that returns an image or a document
 // carries its bytes inline; the tool-result text was their JSON, megabytes of
 // base64 through every text stage, while the media path already reads them.

@@ -749,6 +749,18 @@ class OpenAIParser implements PayloadParser {
  * gating is left as a best-effort stub (Cohere streams tool calls in its own
  * event shape, handled by the generic passthrough).
  */
+/**
+ * Every tool result of a Cohere v1 request, oldest first: those in the TOOL
+ * turns of `chat_history`, where a client resends the ones it sent before, then
+ * the newest in `tool_results`. Only the newest were read. Any turn's are taken,
+ * whatever its role says.
+ */
+export function cohereV1Results(data: any): any[] {
+  const history = Array.isArray(data?.chat_history) ? present(data.chat_history) : []
+  return [...history, data]
+    .flatMap((turn: any) => (Array.isArray(turn?.tool_results) ? turn.tool_results as unknown[] : []))
+    .filter((tr: any) => tr && typeof tr === 'object')
+}
 /** A Cohere v1 chat_history turn's role, lower-cased; '' when it has none. */
 function cohereRole(turn: unknown): string {
   const role = (turn as Record<string, unknown> | null)?.role
@@ -846,16 +858,13 @@ class CohereParser implements PayloadParser {
 
       // v1: tool_results:[{call:{name,…}, outputs:[…]}] — keyed by tool name
       // (v1 has no call id). The call travels with its result.
-      if (Array.isArray(data.tool_results)) {
-        for (const tr of present(data.tool_results)) {
-          if (!tr || typeof tr !== 'object') continue
-          const name = tr.call?.name
-          results.push({
-            toolUseId: typeof name === 'string' ? name : 'unknown',
-            result: Array.isArray(tr.outputs) ? tr.outputs.map(cohereOutputText).join('\n') : toolResultText(tr.outputs ?? tr),
-            ...(typeof name === 'string' ? { toolName: name, toolInput: tr.call.parameters } : {}),
-          })
-        }
+      for (const tr of cohereV1Results(data)) {
+        const name = tr.call?.name
+        results.push({
+          toolUseId: typeof name === 'string' ? name : 'unknown',
+          result: Array.isArray(tr.outputs) ? tr.outputs.map(cohereOutputText).join('\n') : toolResultText(tr.outputs ?? tr),
+          ...(typeof name === 'string' ? { toolName: name, toolInput: tr.call.parameters } : {}),
+        })
       }
 
       // v2: OpenAI-like role:'tool' messages with tool_call_id + content,
