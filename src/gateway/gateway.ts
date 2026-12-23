@@ -40,6 +40,7 @@ import { SessionCostGates, type SessionGates } from '../detection/dos/sessionGat
 import { OutputModerationClassifier } from '../detection/outputClassifier.js';
 import { ResponseGuard, type ResponseScope } from '../proxy/responseGuard.js';
 import { inspectUpstreamResponse, type GatewayResponseInspection } from './responseScan.js';
+import { isBatchResultsPath, BATCH_RANGE_HEADERS } from '../proxy/batchResults.js';
 
 const log = createLogger('gateway');
 
@@ -504,7 +505,7 @@ export class GatewayServer {
 
   /** What the answer to this request is inspected with, or null when no response-side gate is on. */
   private responseInspection(req: http.IncomingMessage, route: GatewayRoute, tenant: Tenant | null, canaryAdded: string | null): GatewayResponseInspection | null {
-    const parser = getParser(route.upstreamPath);
+    const parser = getParser(route.upstreamPath) ?? (isBatchResultsPath(route.upstreamPath) ? getParser('/v1/messages') : null);
     const mcpActive = this.config.mcp.enabled && parser !== null;
     const scan = this.config.responseScan?.enabled === true;
     if (!mcpActive && !scan && canaryAdded === null) return null;
@@ -1067,6 +1068,8 @@ export class GatewayServer {
     for (const [name, value] of Object.entries(extraHeaders ?? {})) {
       if (!GatewayServer.STRIPPED_HEADERS.has(name)) headers[name] = value;
     }
+    // A part of a results file starts inside a line, which nothing can read (#1081).
+    if (inspection && isBatchResultsPath(route.upstreamPath)) for (const name of BATCH_RANGE_HEADERS) delete headers[name];
     headers['host'] = upstreamHostHeader(route.provider);
     if (body.length) headers['content-length'] = String(body.length);
     // Drop the internal credential before it can leave the building. Only when

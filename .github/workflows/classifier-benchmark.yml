@@ -54,6 +54,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.hf-model-cache
           key: llm-fw-model-classifier-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: llm-fw-model-classifier-${{ runner.os }}-
 
       # stdout carries only the JSON; progress goes to stderr.
       - name: Run the classifier preset over every split

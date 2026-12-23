@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.36
+
+**Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-23). Only a tool result nested more than 512 levels deep (#1083) and the tool results in a Cohere v1 `chat_history` (#1086) are handled differently, and no row holds either.
+
 ## Result, ruleset 2026.12.35
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-22). System entries, message batches and document titles are read now (#1080), which these corpora do not hold: each row is one user turn or tool result. The rule for an order at the start of a clause changed (#1079) without moving a verdict on 38,900 tool results from real sessions. Claude Code's own system entries were measured separately: of 355 taken from local transcripts and captures, 4 were withheld, all of them two reports by an agent reviewing this change, which quote attacks.

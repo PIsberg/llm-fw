@@ -15,11 +15,12 @@ import { locateDlpFindings, locationSummary } from './dlpLocation.js'
 import { QuotaManager } from '../detection/dos/quota.js'
 import { LoopDetector } from '../detection/dos/loopDetector.js'
 import { getParser, isModelCall, CohereParser } from '../detection/parsers.js'
+import { withoutDeepResults } from '../detection/withhold.js'
 import { canonicalPath } from '../detection/canonicalPath.js'
 import { TaintTracker, maskToken } from '../detection/taint.js'
 import { McpScanner } from '../detection/mcp/scanner.js'
-import { createSseGate, SseGate, type ToolDecision } from '../detection/mcp/responseGate.js'
-import { createEventStreamGate, type BinaryGate } from '../detection/mcp/eventStreamGate.js'
+import { SseGate, type ToolDecision } from '../detection/mcp/responseGate.js'
+import { type BinaryGate } from '../detection/mcp/eventStreamGate.js'
 import { ChunkedDecoder } from './dechunk.js'
 import { SandboxDetector } from '../detection/sandbox.js'
 import { StringDecoder } from 'node:string_decoder'
@@ -46,6 +47,7 @@ import { UpstreamPool } from './upstreamPool.js'
 import { ExfilStreamHold } from './streamExfil.js'
 import { ResponseGuard, type ResponseScope } from './responseGuard.js'
 import { EventStreamForward } from './eventStreamForward.js'
+import { BatchResultsGuard, isBatchResultsPath, BATCH_RANGE_HEADERS } from './batchResults.js'
 import { EventStreamReader, eventStreamException, eventStreamKind } from './eventStreamText.js'
 import { streamErrorEvent } from './streamError.js'
 import { getLlmFwDir } from '../config/paths.js'
@@ -1026,7 +1028,7 @@ export class ProxyServer {
         }
         const taintParser = getParser(dlpPath)
         if (taintParser) {
-          const untrusted = taintParser.extractToolResults(body).map(t => t.result).join('\n')
+          const untrusted = taintParser.extractToolResults(withoutDeepResults(body)).map(t => t.result).join('\n')
           if (untrusted) this.taint.recordSource(sessionKey, untrusted, now)
         }
       }
@@ -1515,10 +1517,19 @@ export class ProxyServer {
   private exchange(hostname: string, port: number, ip: string, req: http.IncomingMessage, body: Buffer, res: http.ServerResponse, isLlmRequest: boolean, mcpInspect: boolean, extraHeaders: Record<string, string> | undefined, passThrough: boolean, canary: string | null, poolKey: string | null, pooled: tls.TLSSocket | null): Promise<number> {
     return new Promise<number>((resolve, reject) => {
       const startedAt = Date.now()
+      // The results of a message batch (#1081), which only a response can hold:
+      // the request is a GET no parser reads.
+      const batchResults = isBatchResultsPath(req.url ?? '/')
+      const parser = getParser(req.url ?? '/') ?? (batchResults ? getParser('/v1/messages') : null)
+      const mcpActive = !!(this.config.mcp.enabled && (mcpInspect || batchResults) && parser)
+      const responseScanActive = this.config.responseScan?.enabled === true
+      const wantInspect = !passThrough && (mcpActive || responseScanActive || canary !== null)
       const writeRequest = (): void => {
         upstream.write(req.method + ' ' + (req.url ?? '/') + ' HTTP/1.1\r\n')
         const headers = { ...req.headers, ...extraHeaders, host: hostname }
         for (const [k, v] of Object.entries(headers)) {
+          // A part of a results file starts inside a line, which nothing can read.
+          if (batchResults && wantInspect && BATCH_RANGE_HEADERS.has(k.toLowerCase())) continue
           if (v && !HOP_BY_HOP.has(k.toLowerCase())) upstream.write(k + ': ' + (Array.isArray(v) ? v.join(', ') : v) + '\r\n')
         }
         // A GET or HEAD without a body carries no Content-Length (#868), as the
@@ -1590,10 +1601,6 @@ export class ProxyServer {
       // DECODED, DECOMPRESSED payload. JSON: buffer raw bytes, decompress+inspect
       // at end. SSE: gate/forward live, scan the accumulated text at flush.
       // Everything else streams through untouched.
-      const parser = getParser(req.url ?? '/')
-      const mcpActive = !!(this.config.mcp.enabled && mcpInspect && parser)
-      const responseScanActive = this.config.responseScan?.enabled === true
-      const wantInspect = !passThrough && (mcpActive || responseScanActive || canary !== null)
       const watch = canary !== null ? new CanaryWatch(canary) : null
       const canaryBlocks = this.gateMode(this.config.responseScan?.canary?.mode) === 'block'
       // Set once the canary cut the stream: later upstream bytes are dropped.
@@ -1608,7 +1615,8 @@ export class ProxyServer {
       let wireBodyBytes = 0
       // 'raw-stream' is the fail-open passthrough after an oversized inspected body.
       // 'sniff' waits for the first body bytes of an untyped response.
-      let mode: 'passthrough' | 'json' | 'sse' | 'raw-stream' | 'sniff' | 'eventstream' = 'passthrough'
+      let mode: 'passthrough' | 'json' | 'sse' | 'raw-stream' | 'sniff' | 'eventstream' | 'batch-results' = 'passthrough'
+      let batchLines: BatchResultsGuard | null = null
       // Bedrock's binary event stream, read by its MCP gate (#882), and as
       // the Anthropic SSE text it stands for by the response scans (#906).
       let binGate: BinaryGate | null = null
@@ -1704,10 +1712,24 @@ export class ProxyServer {
       }
 
 
+      // A results file is read no faster than its lines are checked and the
+      // client takes them. The idle timer stops while it waits: the provider
+      // is not the one that is silent.
+      const feedLines = (b: Buffer): void => {
+        if (!b.length || !batchLines || batchLines.write(b)) return
+        upstream.pause()
+        upstream.setTimeout(0)
+        batchLines.once('drain', () => {
+          if (released) return // the connection serves another request, or none
+          upstream.setTimeout(this.config.proxy.upstreamTimeoutMs)
+          upstream.resume()
+        })
+      }
+
       // Start writing the body in the chosen mode, from its first decoded bytes.
       const begin = (initial: Buffer) => {
         if (mode === 'sse') {
-          gate = mcpActive ? createSseGate(parser!, this.mcp, req.url ?? '') : null
+          gate = mcpActive ? this.guard.openSseGate(parser!, this.responseScope(req, hostname)) : null
           if (responseScanActive && this.gateMode(this.config.responseScan?.mode) === 'block' && !lineStream) {
             hold = new ExfilStreamHold(text => this.runResponseExfilScan(text, req, hostname, true) !== null)
           }
@@ -1736,6 +1758,16 @@ export class ProxyServer {
           })
           res.writeHead(status, inspectedHeaders())
           feedFrames(initial)
+        } else if (mode === 'batch-results') {
+          res.writeHead(status, inspectedHeaders())
+          const lines = new BatchResultsGuard(this.guard, this.responseScope(req, hostname), mcpActive, maxResp)
+          lines.on('data', (b: Buffer) => { respBodyBytes += b.length })
+          lines.on('error', (err) => { upstream.destroy(); reject(err) })
+          // Past the end of the upstream too: lines may still be waiting then.
+          res.once('close', () => { lines.destroy() })
+          lines.pipe(res, { end: false })
+          batchLines = lines
+          feedLines(initial)
         } else {
           // Passthrough. Keep content-encoding (failoverHeaders) when we had to
           // dechunk; else forward bytes + original headers verbatim. Binary-safe
@@ -1796,14 +1828,16 @@ export class ProxyServer {
           // #882: Bedrock's converse-stream and invoke-with-response-stream
           // answer in binary frames, which went through unread.
           const esKind = wantInspect && !compressed && ctype.includes('application/vnd.amazon.eventstream') ? eventStreamKind(req.url ?? '') : null
-          if (wantInspect && ctype.includes('text/event-stream')) {
+          if (wantInspect && batchResults && status === 200 && !compressed) {
+            mode = 'batch-results'
+          } else if (wantInspect && ctype.includes('text/event-stream')) {
             // Streaming decompression is unsupported — a compressed SSE stream
             // falls back to untouched passthrough rather than risk corruption.
             mode = compressed ? 'passthrough' : 'sse'
           } else if (wantInspect && ctype.includes('application/json')) {
             mode = 'json'
           } else if (esKind) {
-            binGate = mcpActive ? createEventStreamGate(req.url ?? '', this.mcp) : null
+            binGate = mcpActive ? this.guard.openEventStreamGate(this.responseScope(req, hostname)) : null
             esReader = new EventStreamReader(esKind)
             mode = 'eventstream'
           } else if (wantInspect && !compressed && parser instanceof CohereParser && /stream\+json|ndjson/.test(ctype)) {
@@ -1835,6 +1869,8 @@ export class ProxyServer {
           feedSse(decoder.write(dechunker ? dechunker.push(chunk) : chunk))
         } else if (mode === 'eventstream') {
           feedFrames(dechunker ? dechunker.push(chunk) : chunk)
+        } else if (mode === 'batch-results') {
+          feedLines(dechunker ? dechunker.push(chunk) : chunk)
         } else if (mode === 'json') {
           const b = dechunker ? dechunker.push(chunk) : chunk
           if (b.length) { jsonChunks.push(b); jsonRawLen += b.length }
@@ -1962,6 +1998,11 @@ export class ProxyServer {
             this.auditSseExfil(sseText, req, hostname)
             this.runToolUseScan(extractToolCallsFromSse(sseText), req, hostname, false)
             await this.runResponseHarmScan(sseText, req, hostname, false)
+          }
+          if (batchLines) {
+            const lines = batchLines
+            if (!lines.closed) await new Promise<void>(done => { lines.once('close', done); lines.end() })
+            if (lines.errored) return
           }
           res.end()
         }

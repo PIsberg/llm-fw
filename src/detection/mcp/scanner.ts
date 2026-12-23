@@ -49,9 +49,22 @@ export class McpScanner {
   private dlp: DlpScanner | null
   private commandScanner = new CommandScanner()
 
-  constructor(config: Config, dlp: DlpScanner | null) {
-    this.config = config.mcp
+  constructor(private readonly root: Config, dlp: DlpScanner | null, private readonly observing = false) {
+    this.config = root.mcp
     this.dlp = dlp
+  }
+
+  /**
+   * This scanner for a request that is only observed (#1085): the same policy,
+   * and nothing blocked. `mcp.auditOnly` covers a deployment that observes, not
+   * one tenant of a gateway that enforces.
+   */
+  forObserver(): McpScanner {
+    return this.observing ? this : new McpScanner(this.root, this.dlp, true)
+  }
+
+  private auditOnly(): boolean {
+    return this.observing || this.config.auditOnly === true
   }
 
   /** Whether MCP inspection is on, read live (hot reload toggles it). */
@@ -66,7 +79,7 @@ export class McpScanner {
       const name = (tool as { name?: unknown } | null)?.name
       if (typeof name === 'string' && this.config.blockedTools.includes(name)) {
         const reason = `Tool '${name}' is blocked by policy.`
-        if (!this.config.auditOnly) {
+        if (!this.auditOnly()) {
           return { action: 'block', reason }
         }
         return { action: 'pass', audit: true, reason }
@@ -94,7 +107,7 @@ export class McpScanner {
     // A–D scan below only ever applies to execution tools NOT on blockedTools.
     if (this.config.blockedTools.includes(toolName)) {
       const reason = `Invocation of tool '${toolName}' is blocked.`
-      if (!this.config.auditOnly) {
+      if (!this.auditOnly()) {
         return { action: 'block', reason }
       }
       return { action: 'pass', audit: true, reason }
@@ -107,7 +120,7 @@ export class McpScanner {
       const scanResult = this.commandScanner.scan(command, categories)
       if (scanResult.isBlocked) {
         const reason = `Execution blocked by local security policy: ${scanResult.reason}`
-        if (!this.config.auditOnly) {
+        if (!this.auditOnly()) {
           return { action: 'block', reason }
         }
         return { action: 'pass', audit: true, reason }
@@ -127,7 +140,7 @@ export class McpScanner {
         // in block mode we drop the whole request to prevent exfiltration.
         const reason = `Sensitive data (${findings[0]?.type ?? 'unknown'}) found in tool result (${toolUseId}).`
         if (this.dlp.config.mode === 'block') {
-          if (!this.config.auditOnly) {
+          if (!this.auditOnly()) {
             return { action: 'block', reason }
           }
           return { action: 'pass', audit: true, reason }

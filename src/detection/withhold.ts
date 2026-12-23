@@ -14,6 +14,8 @@
 // is still there, so a shape this does not reach fails closed.
 
 import type { PipelineResult } from '../types.js'
+import { MAX_NESTING, nestsDeeperThan } from './jsonStrict.js'
+import { cohereV1Results } from './parsers.js'
 
 /** What replaces every part of a withheld text after the first. */
 export const WITHHELD_MARKER = '[withheld]'
@@ -137,15 +139,93 @@ const MAX_NODE_DEPTH = 8
 
 /**
  * What replaces a structured value, in the shape its place takes: a content
- * block in an array (with Anthropic's `type` when the value had one), a Gemini
+ * block in an array (with Anthropic's or the Responses API's `type` when the value had one), a Gemini
  * functionResponse's `response` as its `output`, which the parser reads as
  * the text, and a text block anywhere else. The parsers read each back as the
  * notice alone, so no stage scores it.
  */
 function nodeReplacement(holder: Record<string, unknown>, key: string, node: unknown, text: string): unknown {
-  if (Array.isArray(holder)) return node && typeof node === 'object' && 'type' in node ? { type: 'text', text } : { text }
+  if (Array.isArray(holder)) {
+    if (!node || typeof node !== 'object' || !('type' in node)) return { text }
+    // Never coerced: the value is the client's, and String() of an object can throw.
+    return { type: typeof node.type === 'string' && node.type.startsWith('input_') ? 'input_text' : 'text', text }
+  }
   if (key === 'response') return { output: text }
   return { text }
+}
+
+/** The keys that lead to a tool result's output, in every format; a value under any other key is output or an odd field, and goes whole. */
+const OUTPUT_PATH: ReadonlySet<string> = new Set([...TOOL_RESULT_KEYS, 'content', 'output', 'outputs', 'parts'])
+/** The keys of a result that say which call it answers. No notice may stand in for one. */
+const CALL_KEYS: ReadonlySet<string> = new Set([...STRUCTURAL_KEYS, 'call', 'arguments', 'toolUseId'])
+/** Deeper than any format puts a tool result (a batch: 10). Bounds the recursion below. */
+const MAX_RESULT_DEPTH = 16
+
+/**
+ * How many levels each container under `root` nests, itself included, for those
+ * deep enough to matter to withholdDeepResults. One pass, parents before
+ * children and then back: asked again at every level, a body with wide
+ * neighbours there was walked up to 16 times.
+ */
+function deepContainers(root: object): Map<unknown, number> {
+  const nodes: object[] = [root]
+  const parents: number[] = [-1]
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!
+    const children: unknown[] = Array.isArray(node) ? node : Object.values(node)
+    for (const child of children) {
+      if (child && typeof child === 'object') { nodes.push(child); parents.push(i) }
+    }
+  }
+  const levels = new Uint32Array(nodes.length).fill(1)
+  const deep = new Map<unknown, number>()
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const own = levels[i]!
+    if (own > MAX_NESTING - MAX_RESULT_DEPTH) deep.set(nodes[i], own)
+    const parent = parents[i]!
+    if (parent >= 0 && levels[parent]! <= own) levels[parent] = own + 1
+  }
+  return deep
+}
+
+/**
+ * `body` with `notice` in place of each part of a tool result that takes it
+ * past MAX_NESTING (#1083). An agent resends its history, so refusing for one
+ * refused the rest of the session. Null when nothing was replaced, or when the
+ * body nests too deep somewhere else, which no notice may stand in for: a
+ * prompt, a tool call or a schema.
+ */
+export function withholdDeepResults(body: string, notice: string): string | null {
+  let data: unknown
+  try { data = JSON.parse(body) } catch { return null }
+  if (!data || typeof data !== 'object') return null
+  const levels = deepContainers(data)
+  // Cohere marks neither its v1 results nor its documents in the element itself.
+  const documents = (data as { documents?: unknown }).documents
+  const cohere = new Set<unknown>([...cohereV1Results(data) as unknown[], ...(Array.isArray(documents) ? documents as unknown[] : [])])
+  let replaced = false
+  let elsewhere = false
+  // `depth`: the containers around holder[key].
+  const visit = (holder: Record<string, unknown>, key: string, depth: number, inResult: boolean): void => {
+    const value = holder[key]
+    if ((levels.get(value) ?? 0) <= MAX_NESTING - depth) return
+    if (inResult && !CALL_KEYS.has(key) && (depth >= MAX_RESULT_DEPTH || !OUTPUT_PATH.has(key))) {
+      holder[key] = nodeReplacement(holder, key, value, notice)
+      replaced = true
+      return
+    }
+    if (depth >= MAX_RESULT_DEPTH || (inResult && CALL_KEYS.has(key))) { elsewhere = true; return }
+    const result = inResult || cohere.has(value) || isToolResultBlock(value as Record<string, unknown>)
+    for (const k of Object.keys(value as object)) visit(value as Record<string, unknown>, k, depth + 1, result)
+  }
+  visit({ body: data }, 'body', 0, false)
+  return replaced && !elsewhere ? JSON.stringify(data) : null
+}
+
+/** `body` as the pipeline will forward it, for a check that reads tool results before it has: one that nests too deep makes a parser read the results beside it as none. */
+export function withoutDeepResults(body: string): string {
+  if (!nestsDeeperThan(body, MAX_NESTING)) return body
+  return withholdDeepResults(body, withholdNotice('tool_result', 'malformed-body')) ?? body
 }
 
 /**
@@ -168,6 +248,7 @@ export function withholdText(body: string, text: string, notice: string): string
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null
   const min = Math.min(text.length, MIN_PART)
   const parts = new PartFinder(text)
+  const cohere = new Set<unknown>(cohereV1Results(data))
   const groups = new Map<string, Leaf[]>()
   const add = (group: string, leaf: Leaf): void => {
     const leaves = groups.get(group) ?? []
@@ -193,7 +274,7 @@ export function withholdText(body: string, text: string, notice: string): string
         return
       }
     }
-    if (!Array.isArray(value) && isToolResultBlock(value as Record<string, unknown>)) {
+    if (!Array.isArray(value) && (cohere.has(value) || isToolResultBlock(value as Record<string, unknown>))) {
       group = `${group}>${path}`
       inResult = true
     }
@@ -213,8 +294,7 @@ export function withholdText(body: string, text: string, notice: string): string
     : envelope
   for (const [k, v] of Object.entries(top)) {
     if (!Array.isArray(v)) { visit(top, k, v, k, false, 0, k); continue }
-    // Cohere v1 sends each tool result as an element of `tool_results`.
-    for (const [i, el] of v.entries()) visit(v as unknown as Record<string, unknown>, String(i), el, `${k}#${i}`, k === 'tool_results', 0, '')
+    for (const [i, el] of v.entries()) visit(v as unknown as Record<string, unknown>, String(i), el, `${k}#${i}`, false, 0, '')
   }
   if (parts.exhausted) return null
   // A leaf as long as the text is the text (every leaf here is a part of it), and

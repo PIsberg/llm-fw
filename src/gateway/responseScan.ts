@@ -7,6 +7,7 @@ import type { ResponseGuard, ResponseScope } from '../proxy/responseGuard.js'
 import { ExfilStreamHold } from '../proxy/streamExfil.js'
 import { streamErrorEvent } from '../proxy/streamError.js'
 import { decodeContentEncoding } from '../proxy/contentEncoding.js'
+import { BatchResultsGuard, isBatchResultsPath } from '../proxy/batchResults.js'
 import { EventStreamReader, eventStreamException, eventStreamKind, type EventStreamKind } from '../proxy/eventStreamText.js'
 import { EventStreamForward } from '../proxy/eventStreamForward.js'
 import { extractToolCallsFromSse } from '../detection/toolUseScan.js'
@@ -72,6 +73,8 @@ interface Answer {
  * - Bedrock's binary event stream (`converse-stream`,
  *   `invoke-with-response-stream`): whole frames, through the MCP gate and the
  *   frame hold, ended with an exception frame when cut.
+ * - The results file of a message batch (#1081): line by line, whatever its
+ *   Content-Type; block mode acts on the line.
  * - No Content-Type on an LLM path: SSE when the body opens with an SSE field,
  *   JSON when with `{` or `[`, else as it came (the proxy's sniff).
  *
@@ -88,6 +91,7 @@ export function inspectUpstreamResponse(upRes: http.IncomingMessage, res: http.S
   // Typed SSE and JSON are watched for the canary by guardCanary, which picks
   // its mode from the Content-Type; a sniffed answer has none, so it is
   // watched here (security review of #973).
+  if (!compressed && answer.status === 200 && isBatchResultsPath(ins.scope.path)) return deliverBatchResults(answer, res, ins)
   if (ctype.includes('application/json')) return deliverJson(answer, res, ins, cenc, false)
   if (compressed) return null
   if (ctype.includes('text/event-stream')) return deliverSse(answer, res, ins, false, false)
@@ -177,6 +181,21 @@ function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayRespo
       if (!res.writableEnded) res.destroy()
       resolve()
     })
+  })
+}
+
+function deliverBatchResults(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection): Promise<void> {
+  const { body } = answer
+  return new Promise<void>((resolve, reject) => {
+    res.writeHead(answer.status, headersOf(answer.headers, true))
+    const lines = new BatchResultsGuard(ins.guard, ins.scope, ins.mcpActive, ins.maxBytes)
+    lines.on('error', reject)
+    lines.on('end', () => resolve())
+    body.on('error', () => {
+      if (!res.writableEnded) res.destroy()
+      resolve()
+    })
+    body.pipe(lines).pipe(res)
   })
 }
 

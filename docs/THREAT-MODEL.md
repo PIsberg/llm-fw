@@ -127,7 +127,8 @@ first, so the boundary is the set of fields llm-fw extracts:
   key, is refused with stage `malformed-body`, since a provider might read
   what `JSON.parse` did not (`src/detection/jsonStrict.ts`). So is one nested
   more than 512 levels deep, which a parser could run out of stack on and
-  read as empty.
+  read as empty. If only tool results go that deep, those parts are withheld
+  instead.
 - **Paths are matched canonically.** `/v1//messages` and `/v1/%6Dessages` are
   the Messages API (`src/detection/canonicalPath.ts`).
 - **Compressed bodies are decoded first**, and refused when undecodable
@@ -182,9 +183,6 @@ Each is a decision, with the reason, rather than an oversight:
 
 - **Response-side inspection fails open** on a response too large or
   undecodable to read: it is defence in depth behind the request side.
-- **The results file of an Anthropic message batch is not read.** The requests of
-  a batch are scanned when it is created; a tool call the model wrote in one
-  reaches the client without the response-side checks (#1081).
 - **A spent embedding budget warns rather than refuses**: the heuristic stage
   still read every byte, and refusing would break a long session resumed
   after a restart.

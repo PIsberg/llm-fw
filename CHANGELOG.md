@@ -9,6 +9,20 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ## [Unreleased]
 
+### Changed
+
+- **A tool result nested more than 512 levels deep is withheld instead of refusing the request (ruleset 2026.12.36, #1083).** An agent resends its history, so one such result refused every later request of the session. The part that is too deep is now replaced by the usual notice and the rest is scanned; a Cohere document counts as a tool result here too. Depth anywhere else, in a prompt, a tool call or a schema, still refuses, and so does `onBlock: refuse`.
+
+### Security
+
+- **Cohere v1 tool results in `chat_history` are scanned (ruleset 2026.12.36, #1086).** Only the newest results, in `tool_results`, were read. One that was withheld there reached the model on the next request, when the client resent it in the history. Every turn's results are now read, and a flagged one is withheld on its own.
+- **The results file of an Anthropic message batch goes through the response-side checks (#1081).** A batch's requests were scanned when it was created, but its answers come later as a JSON Lines file that nothing read, so a blocked tool call or an exfiltration link in one reached the client. The proxy and the gateway now read the file line by line as it streams. A block acts on the one line: a blocked tool call or a link is taken out of it, and an answer that has to be withheld becomes an `errored` result under its own `custom_id`. Every other line keeps its bytes. A `Range` header on that request is dropped, so the file arrives whole and can be read.
+
+### Fixed
+
+- **CI finds the embedding model again after a version bump.** Its cache was keyed on `package-lock.json` alone, so every release branch downloaded 746 MB again and failed when Hugging Face was down. Each cache step now falls back to the newest copy.
+- **A gateway tenant that only observes keeps its tool calls (#1085).** With `enforcement: observe` on the tenant and the deployment enforcing, the MCP gate still took blocked tool calls out of the tenant's answers. It now reports them and changes nothing, as the other response checks did.
+
 ## [0.9.11] - 2026-12-23
 
 ### Upgrade notes

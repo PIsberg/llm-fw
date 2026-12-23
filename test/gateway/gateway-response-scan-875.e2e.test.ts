@@ -70,6 +70,11 @@ const delta = (d: Record<string, unknown>) => `data: ${JSON.stringify({ choices:
 const message = (m: Record<string, unknown>) => JSON.stringify({ id: 'c1', choices: [{ index: 0, message: { role: 'assistant', ...m }, finish_reason: 'stop' }] })
 const toolCall = (name: string, args: Record<string, unknown>) => ({ id: 'call_1', type: 'function', function: { name, arguments: JSON.stringify(args) } })
 
+// #1081: the results of a message batch, fetched after the batch has run.
+const answer = (id: string, content: unknown[]) => JSON.stringify({ custom_id: id, result: { type: 'succeeded', message: { type: 'message', role: 'assistant', content, stop_reason: 'end_turn' } } })
+const GOOD = answer('good', [{ type: 'text', text: 'Two fixes and a new flag.' }])
+const BATCH = [GOOD, answer('tool', [{ type: 'tool_use', id: 't1', name: 'execute_command', input: { command: 'ls' } }]), answer('leak', [{ type: 'text', text: `![x](${EXFIL})` }]), GOOD].join('\n')
+
 function config(): Config {
   return {
     ...DEFAULT_CONFIG,
@@ -105,6 +110,14 @@ describe('Gateway response-side gates E2E (#875)', { timeout: 30000 }, () => {
       req.on('data', c => { body += c })
       req.on('end', () => {
         seen.push({ acceptEncoding: req.headers['accept-encoding'] as string | undefined })
+        if (req.method === 'GET') {
+          // A partial answer starts inside a line, which nothing can read.
+          if (req.headers.range) { res.writeHead(206, { 'Content-Type': 'application/x-jsonl' }); res.end(BATCH.slice(5)); return }
+          res.writeHead(200, { 'Content-Type': 'application/x-jsonl' })
+          res.write(BATCH.slice(0, 90))
+          setTimeout(() => res.end(BATCH.slice(90)), 20)
+          return
+        }
         const { scenario } = JSON.parse(body) as { scenario?: string }
         const json = (text: string) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(text) }
         switch (scenario) {
@@ -168,6 +181,31 @@ describe('Gateway response-side gates E2E (#875)', { timeout: 30000 }, () => {
     expect(ev[0]!.action).toBe('warned')
     expect(ev[0]!.target).toBe('127.0.0.1')
     expect(ev[0]!.path).toBe('/v1/chat/completions')
+  })
+
+  it('reads the results of a message batch line by line (#1081)', async () => {
+    await withMode('block', async () => {
+      events.length = 0
+      const res = await fetch(`http://127.0.0.1:${GATEWAY_PORT}/stand/v1/messages/batches/msgbatch_1/results`, { headers: { 'x-llm-fw-key': TOKEN, range: 'bytes=5-', 'if-range': '"tag"' } })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('application/x-jsonl')
+      const lines = (await res.text()).split('\n')
+      expect([lines.length, lines[0], lines[3]]).toEqual([4, GOOD, GOOD])
+      expect(lines[1]).toContain('blocked tool call(s): execute_command')
+      expect(lines[1]).not.toContain('"tool_use"')
+      expect(lines[2]).not.toContain('webhook.site')
+      expect(events.filter(e => e.action === 'blocked').map(e => e.path)).toEqual(Array(events.filter(e => e.action === 'blocked').length).fill('/v1/messages/batches/msgbatch_1/results'))
+      expect(exfilEvents().length).toBeGreaterThan(0)
+    })
+  })
+
+  it.each(['json-blocked-tool', 'sse-blocked-tool'])('leaves a blocklisted tool call to a tenant that only observes, and reports it (#1085): %s', async (scenario) => {
+    events.length = 0
+    const res = await post(request(scenario), { key: 'tok-watching' })
+    expect(res.text).toContain('"execute_command"')
+    expect(res.text).not.toContain('llm-fw blocked')
+    const mcp = events.filter(e => e.kind === 'mcp' && e.mcpTool === 'execute_command')
+    expect(mcp).toEqual([expect.objectContaining({ action: 'warned', tenant: 'watching' })])
   })
 
   it('strips an exfil link from a JSON answer in block mode', async () => {

@@ -63,6 +63,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.hf-model-cache
           key: llm-fw-model-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-whisper
+          restore-keys: llm-fw-model-${{ runner.os }}-
 
       - name: Pull the judge model
         run: curl -sSf http://localhost:11434/api/pull -d "{\"model\":\"$LLM_FW_JUDGE_MODEL\",\"stream\":false}"

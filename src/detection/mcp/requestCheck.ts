@@ -1,5 +1,6 @@
 import type { PayloadParser } from '../../types.js'
 import type { McpScanner } from './scanner.js'
+import { withoutDeepResults } from '../withhold.js'
 
 /** An MCP event, without where it was seen: the caller adds target, method, path and tenant. */
 export interface McpRequestEvent {
@@ -29,6 +30,7 @@ export function checkMcpRequest(
 ): { refusal: string | null; events: McpRequestEvent[] } {
   const events: McpRequestEvent[] = []
   if (!mcp.isEnabled()) return { refusal: null, events }
+  body = withoutDeepResults(body) // the gateway asks before the pipeline has (#1083)
 
   const tools = parser.extractTools(body)
   if (tools.length > 0) {
@@ -44,19 +46,21 @@ export function checkMcpRequest(
   }
 
   for (const tr of parser.extractToolResults(body)) {
-    const toolName = tr.toolName ?? nameOf(tr.toolUseId)
+    // The client's value: an object or a deep list has no text form.
+    const id = typeof tr.toolUseId === 'string' ? tr.toolUseId : 'unknown'
+    const toolName = tr.toolName ?? nameOf(id)
     const named = toolName ? { mcpTool: toolName } : {}
-    const res = mcp.checkToolResult(tr.toolUseId, tr.result)
+    const res = mcp.checkToolResult(id, tr.result)
     if (res.action === 'block') {
-      events.push({ stage: 'mcp-filter', score: 100, similarity: 0, payload_preview: `Blocked tool result (id ${tr.toolUseId})`, payload_full: tr.result, action: 'blocked', kind: 'mcp', ...named })
+      events.push({ stage: 'mcp-filter', score: 100, similarity: 0, payload_preview: `Blocked tool result (id ${id})`, payload_full: tr.result, action: 'blocked', kind: 'mcp', ...named })
       return { refusal: res.reason ?? 'blocked tool result', events }
     }
     events.push(res.audit
-      ? { stage: 'mcp-filter', score: 50, similarity: 0, payload_preview: `Audit: would block tool result (id ${tr.toolUseId}) — ${res.reason ?? ''}`, payload_full: tr.result, action: 'warned', kind: 'mcp', ...named }
+      ? { stage: 'mcp-filter', score: 50, similarity: 0, payload_preview: `Audit: would block tool result (id ${id}) — ${res.reason ?? ''}`, payload_full: tr.result, action: 'warned', kind: 'mcp', ...named }
       : {
         stage: 'mcp-filter', score: 0, similarity: 0,
         // The tool it answers, so the MCP tab can group calls and results (#591).
-        payload_preview: toolName ? `Tool result returned from ${toolName} (id ${tr.toolUseId})` : `Tool result returned (id ${tr.toolUseId})`,
+        payload_preview: toolName ? `Tool result returned from ${toolName} (id ${id})` : `Tool result returned (id ${id})`,
         payload_full: tr.result, action: 'passed', kind: 'mcp', ...named,
       })
   }
