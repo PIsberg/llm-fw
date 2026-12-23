@@ -22,7 +22,13 @@ describe('model caches in CI', () => {
     expect(keys.length).toBeGreaterThanOrEqual(9)
   })
 
-  it.each(keys)('$at falls back to the newest cache of the same model', ({ key, restore }) => {
+  // The job that packs what npm publishes takes no cache by prefix, which any
+  // workflow on main can write. main's CI has filled the exact key by then.
+  it('the release takes the exact key only', () => {
+    expect(keys.filter(k => k.at.startsWith('release.yml')).map(k => k.restore)).toEqual([undefined])
+  })
+
+  it.each(keys.filter(k => !k.at.startsWith('release.yml')))('$at falls back to the newest cache of the same model', ({ key, restore }) => {
     expect(restore).toBe(key.slice(0, key.indexOf('${{ hashFiles')))
     expect(restore).toMatch(/runner\.os \}\}-$/)
   })
