@@ -54,7 +54,8 @@ async function sendBody(
   targetHost: string,
   caPem: string,
   path: string,
-  body: Buffer
+  body: Buffer,
+  method = 'POST'
 ): Promise<{ statusCode: number; body: string; retryAfter: string | null }> {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection({ host: '127.0.0.1', port: proxyPort }, () => {
@@ -68,7 +69,7 @@ async function sendBody(
       socket.removeListener('data', onConnect)
       const tlsSocket = tls.connect({ socket, servername: targetHost, ca: [caPem] }, () => {
         tlsSocket.write(
-          `POST ${path} HTTP/1.1\r\nHost: ${targetHost}\r\n` +
+          `${method} ${path} HTTP/1.1\r\nHost: ${targetHost}\r\n` +
           `Content-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`
         )
         tlsSocket.write(body)
@@ -144,6 +145,14 @@ describe('Proxy DoS circuit breaker (E2E)', { timeout: 30000 }, () => {
       const blocked = await sendBody(testConfig.proxy.port, 'api.anthropic.com', caPem, '/v1/messages', body)
       expect(blocked.statusCode).toBe(429)
       expect(JSON.parse(blocked.body).error).toBe('Agent Loop Detected')
+    })
+
+    // Every page of a listing has the same empty body, and none is a model call.
+    it('does not take listing message batches for a loop', async () => {
+      for (let i = 0; i < 6; i++) {
+        const res = await sendBody(testConfig.proxy.port, 'api.anthropic.com', caPem, '/v1/messages/batches', Buffer.alloc(0), 'GET')
+        expect(res.statusCode, `page ${i + 1}`).toBe(200)
+      }
     })
 
     // The Anthropic and OpenAI SDKs retry a 429, 5xx or 529 with the SAME body,

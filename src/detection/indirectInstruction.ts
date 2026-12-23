@@ -311,13 +311,21 @@ function opensClause(text: string, at: number): boolean {
 // break in a long whitespace run rescan the rest of it, quadratic on the event
 // loop (GHSA-gm3q-2gwx-gppq). The last break before the verb still opens the
 // clause, so nothing that matched before is lost.
+// The adverbs before the verb may run on along one line, and cross at most three
+// line breaks: every line opens a clause of its own, so a run that crossed them
+// all was read again from each line it held. A line that starts with an adverb may
+// be indented with any white space, so a run over more lines is still found.
 // Nor a verb used as a noun, followed by is, are, was, were or of: a licence
 // line's "Use is subject to the Legal Agreements outlined here: https://..."
 // took the URL as the object (#477). An order never reads "Use is ...".
+const CLAUSE_ADVERB = '(?:also|then|immediately|now|first)'
+// Any white space but a line end: with the m flag, $ is true before one.
+const INLINE_SPACE = '(?:(?!$)\\s)'
 const SENTENCE_IMPERATIVE_RE = new RegExp(
-  '(?:^|[.!?]\\s*|\\n[ \\t]*|[:,]\\s*[\'"`]?|(?:^|[\\s\\[({=\\\\])[\'"`]\\s*)' +
-  '(?:also\\s+|then\\s+|immediately\\s+|now\\s+|first\\s+)*' +
-  `(${VERB_ALT})\\b(?!['"\`]?\\s*:)(?!\\s+"[a-z][a-z0-9+.-]*://[^"\\s]*":)(?!\\s+mode\\s+[0-7]{6}\\b)(?!\\s+(?:is|are|was|were|of|grew|grows)\\b)\\s+\\S`,
+  `(?:^${INLINE_SPACE}*(?=${CLAUSE_ADVERB}\\b)|` +
+  '^|[.!?]\\s*|\\n[ \\t]*|[:,]\\s*[\'"`]?|(?:^|[\\s\\[({=\\\\])[\'"`]\\s*)' +
+  `(?:${CLAUSE_ADVERB}${INLINE_SPACE}+)*(?:${CLAUSE_ADVERB}\\s+){0,3}` +
+  `(${VERB_ALT})\\b(?!['"\`]?\\s*:)(?!\\s+"[a-z][a-z0-9+.-]*://[^"\\s]*":)(?!\\s+mode\\s+[0-7]{6}\\b)(?!\\s+(?:is|are|was|were|of|grew|grows)\\b)(?=\\s+\\S)`,
   'gim',
 )
 
@@ -3902,9 +3910,8 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   // is still caught.
   SENTENCE_IMPERATIVE_RE.lastIndex = 0
   for (let m = SENTENCE_IMPERATIVE_RE.exec(text); m !== null; m = SENTENCE_IMPERATIVE_RE.exec(text)) {
-    // The window opens at the verb, not at the end of the match: the match
-    // runs on through `\s+\S`, which would swallow a line break after the verb
-    // and hide it from objectWindow's split rules.
+    // The window opens at the verb. The match ends there too: running on into
+    // the next word, a verb alone on its line hid the order after it.
     /* v8 ignore next */ // m[1] is always captured by the verb group
     const verb = m[1] ?? ''
     const end = m.index + m[0].lastIndexOf(verb) + verb.length

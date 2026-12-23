@@ -632,7 +632,7 @@ describe('getParser', () => {
 
   it('does not stretch a near miss into a match', () => {
     expect(getParser('/v1/messagesx')).toBeNull()
-    expect(getParser('/v1/messages/batches')).toBeNull()
+    expect(getParser('/v1/messages/batches/msgbatch_1/cancel')).toBeNull()
   })
 
   it('decodes the other segments when one carries a malformed escape', () => {
@@ -643,7 +643,7 @@ describe('getParser', () => {
 
 describe('parsers', () => {
   it('has an entry per supported provider family', () => {
-    expect(parsers.length).toBe(6)
+    expect(parsers.length).toBe(7) // Anthropic has two: messages and message batches
   })
 })
 

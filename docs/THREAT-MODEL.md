@@ -125,7 +125,9 @@ first, so the boundary is the set of fields llm-fw extracts:
 
 - **Bodies must parse exactly.** A body that is not valid JSON, or repeats a
   key, is refused with stage `malformed-body`, since a provider might read
-  what `JSON.parse` did not (`src/detection/jsonStrict.ts`).
+  what `JSON.parse` did not (`src/detection/jsonStrict.ts`). So is one nested
+  more than 512 levels deep, which a parser could run out of stack on and
+  read as empty.
 - **Paths are matched canonically.** `/v1//messages` and `/v1/%6Dessages` are
   the Messages API (`src/detection/canonicalPath.ts`).
 - **Compressed bodies are decoded first**, and refused when undecodable
@@ -144,6 +146,8 @@ first, so the boundary is the set of fields llm-fw extracts:
 Surfaces carry different trust. The system prompt and tool definitions are
 developer-authored: the system prompt is not scanned unless
 `detection.scanSystemPrompt` is on (agent memory spliced into it still is),
+an Anthropic `role: "system"` entry among the messages is read as a prompt, and
+a subagent's report in one also as tool output,
 and tool definitions skip the embedding check. Tool output, documents and
 memory are third-party. Every scanned surface blocks by default. Two opt-ins trade
 recall for fewer false positives: `detection.surfaces.prompt.wordingAction:
@@ -178,6 +182,9 @@ Each is a decision, with the reason, rather than an oversight:
 
 - **Response-side inspection fails open** on a response too large or
   undecodable to read: it is defence in depth behind the request side.
+- **The results file of an Anthropic message batch is not read.** The requests of
+  a batch are scanned when it is created; a tool call the model wrote in one
+  reaches the client without the response-side checks (#1081).
 - **A spent embedding budget warns rather than refuses**: the heuristic stage
   still read every byte, and refusing would break a long session resumed
   after a restart.

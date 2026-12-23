@@ -76,8 +76,9 @@ interface Answer {
  *   JSON when with `{` or `[`, else as it came (the proxy's sniff).
  *
  * Returns a promise that settles once the response is written when it took the
- * response over, or null to leave it to be piped as before: a compressed
- * stream (the gateway asked for none), anything else.
+ * response over (rejected when that failed, for the caller to end it), or null
+ * to leave it to be piped as before: a compressed stream (the gateway asked
+ * for none), anything else.
  */
 export function inspectUpstreamResponse(upRes: http.IncomingMessage, res: http.ServerResponse, ins: GatewayResponseInspection): Promise<void> | null {
   const ctype = String(upRes.headers['content-type'] ?? '').toLowerCase()
@@ -97,6 +98,26 @@ export function inspectUpstreamResponse(upRes: http.IncomingMessage, res: http.S
   return null
 }
 
+/**
+ * Stream handlers whose error rejects the promise the gateway waits on, which
+ * then fails this response and nothing else. Thrown from a `data` or `end`
+ * listener it would be an uncaught exception, on which `start` ends the
+ * process, and every other client's request with it. After one error nothing
+ * more is handled: a gate that failed halfway must not forward the rest.
+ */
+function containment(reject: (err: unknown) => void): <A extends unknown[]>(handle: (...args: A) => void) => (...args: A) => void {
+  let failed = false
+  return handle => (...args) => {
+    if (failed) return
+    try {
+      handle(...args)
+    } catch (err) {
+      failed = true
+      reject(err)
+    }
+  }
+}
+
 /** Records a canary leak once; true when the answer is to be withheld or cut. */
 function leakOnce(ins: GatewayResponseInspection): () => boolean {
   let leaked = false
@@ -112,11 +133,12 @@ const CANARY_WITHHELD = JSON.stringify({ error: 'llm-fw withheld this response: 
 /** `watchCanary`: check the body for the canary, for an answer guardCanary cannot see. */
 function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, cenc: string, watchCanary: boolean): Promise<void> {
   const { body, status } = answer
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
+    const contained = containment(reject)
     const chunks: Buffer[] = []
     let size = 0
     let overflow = false
-    body.on('data', (chunk: Buffer) => {
+    body.on('data', contained((chunk: Buffer) => {
       if (overflow) return
       size += chunk.length
       if (size <= ins.maxBytes) { chunks.push(chunk); return }
@@ -128,8 +150,8 @@ function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayRespo
       res.write(chunk)
       chunks.length = 0
       body.pipe(res)
-    })
-    body.on('end', () => {
+    }))
+    body.on('end', contained(() => {
       if (overflow) { resolve(); return }
       const raw = Buffer.concat(chunks)
       let text: string
@@ -149,16 +171,8 @@ function deliverJson(answer: Answer, res: http.ServerResponse, ins: GatewayRespo
         resolve()
         return
       }
-      ins.guard.deliverInspectedJson(text, status, headersOf(answer.headers, true), ins.scope, res, ins.parser, ins.mcpActive).then(
-        () => resolve(),
-        (err: unknown) => {
-          log.error(`response inspection failed for ${ins.scope.target}${ins.scope.path}: ${(err as Error)?.message ?? String(err)}`)
-          if (res.headersSent) res.destroy()
-          else { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'response inspection failed' })) }
-          resolve()
-        },
-      )
-    })
+      ins.guard.deliverInspectedJson(text, status, headersOf(answer.headers, true), ins.scope, res, ins.parser, ins.mcpActive).then(() => resolve(), reject)
+    }))
     body.on('error', () => {
       if (!res.writableEnded) res.destroy()
       resolve()
@@ -189,7 +203,8 @@ function endAfterAudit(ins: GatewayResponseInspection, sseText: string, res: htt
  */
 function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, lineStream: boolean, watchCanary: boolean): Promise<void> {
   const { body } = answer
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
+    const contained = containment(reject)
     const { guard, scope } = ins
     const gate = ins.mcpActive && ins.parser ? guard.openSseGate(ins.parser, scope) : null
     const hold = ins.holdExfil && !lineStream ? new ExfilStreamHold(text => guard.runResponseExfilScan(text, scope, true) !== null) : null
@@ -228,8 +243,8 @@ function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayRespon
       forward(out)
     }
 
-    body.on('data', (chunk: Buffer) => feed(decoder.write(chunk)))
-    body.on('end', () => {
+    body.on('data', contained((chunk: Buffer) => feed(decoder.write(chunk))))
+    body.on('end', contained(() => {
       if (cut) return
       feed(decoder.end())
       if (cut) return
@@ -248,7 +263,7 @@ function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayRespon
         if (tail.forward) res.write(tail.forward)
       }
       endAfterAudit(ins, sseText, res, resolve)
-    })
+    }))
     // What reached the client still gets its audit.
     body.on('error', () => {
       if (!cut) void auditStream(ins, sseText).catch(() => undefined)
@@ -260,7 +275,8 @@ function deliverSse(answer: Answer, res: http.ServerResponse, ins: GatewayRespon
 
 function deliverEventStream(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection, kind: EventStreamKind): Promise<void> {
   const { body } = answer
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
+    const contained = containment(reject)
     const { guard, scope } = ins
     let sseText = ''
     let cut = false
@@ -286,7 +302,7 @@ function deliverEventStream(answer: Answer, res: http.ServerResponse, ins: Gatew
       res.end(eventStreamException(message))
       resolve()
     }
-    body.on('data', (chunk: Buffer) => {
+    body.on('data', contained((chunk: Buffer) => {
       if (cut) return
       const stop = forward.push(chunk)
       if (!stop) return
@@ -298,13 +314,13 @@ function deliverEventStream(answer: Answer, res: http.ServerResponse, ins: Gatew
       } else {
         cutStream(EXFIL_CUT)
       }
-    })
-    body.on('end', () => {
+    }))
+    body.on('end', contained(() => {
       if (cut) return
       if (watch?.flush() && leak()) { cutStream(CANARY_CUT); return }
       if (forward.finish()) { cutStream(EXFIL_CUT); return }
       endAfterAudit(ins, sseText, res, resolve)
-    })
+    }))
     body.on('error', () => {
       if (!cut) void auditStream(ins, sseText).catch(() => undefined)
       if (!res.writableEnded) res.destroy()
@@ -320,7 +336,8 @@ function deliverEventStream(answer: Answer, res: http.ServerResponse, ins: Gatew
  */
 function sniff(answer: Answer, res: http.ServerResponse, ins: GatewayResponseInspection): Promise<void> {
   const upRes = answer.body
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
+    const contained = containment(reject)
     let buf: Buffer = Buffer.alloc(0)
     const decide = (ended: boolean): void => {
       upRes.off('data', onData)
@@ -337,20 +354,23 @@ function sniff(answer: Answer, res: http.ServerResponse, ins: GatewayResponseIns
       }
       // The bytes read so far, then the rest, as one body.
       const rest = new PassThrough()
+      // Heard even when the deliverer fails before it listens: an 'error'
+      // nobody listens for is thrown.
+      rest.on('error', () => undefined)
       rest.write(buf)
       if (ended) rest.end()
       else upRes.pipe(rest)
       upRes.on('error', (err) => rest.destroy(err))
       const next = { ...answer, body: rest }
-      void (mode === 'json' ? deliverJson(next, res, ins, '', true) : deliverSse(next, res, ins, false, true)).then(resolve)
+      void (mode === 'json' ? deliverJson(next, res, ins, '', true) : deliverSse(next, res, ins, false, true)).then(resolve, reject)
     }
-    const onData = (chunk: Buffer): void => {
+    const onData = contained((chunk: Buffer): void => {
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
       const head = buf.subarray(0, 256).toString('latin1').trimStart()
       if (head === '' && buf.length < 256) return
       decide(false)
-    }
-    const onEnd = (): void => decide(true)
+    })
+    const onEnd = contained((): void => decide(true))
     upRes.on('data', onData)
     upRes.on('end', onEnd)
     upRes.on('error', () => {

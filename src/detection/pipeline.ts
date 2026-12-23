@@ -3,12 +3,12 @@ import { Config, PipelineResult, BlockEvent, ScanSource, PayloadParser } from '.
 import { isObserving, effectiveClassifierBlockThreshold } from '../config/config.js'
 import { getParser, extractToolDescriptions } from './parsers.js'
 import { HeuristicScorer } from './heuristic.js'
-import { unwrapClaudeCodeMidTurn, unwrapCodexEnvelope, claudeCodeReminderFiles, codexRepositoryInstructions, COMPACTION_OPENER } from './clientEnvelopes.js'
+import { isTaskNotification, unwrapClaudeCodeMidTurn, unwrapCodexEnvelope, claudeCodeReminderFiles, codexRepositoryInstructions, COMPACTION_OPENER } from './clientEnvelopes.js'
 import { detectSecretFileExfil, DESTINATION_RE } from './secretFileExfil.js'
 import { detectPlantedInstruction } from './plantedInstruction.js'
 import { stripHarnessTemplate, HARNESS_TEMPLATES } from './harnessTemplates.js'
 import { EmbeddingChecker } from './embedding.js'
-import { duplicateKey } from './jsonStrict.js'
+import { duplicateKey, nestsDeeperThan, MAX_NESTING } from './jsonStrict.js'
 import { JudgeClient } from './judge.js'
 import { InjectionClassifier } from './classifier.js'
 import { decodedForIndirect, extractCandidatesYielding, maxWindowEntropy, SHIFT_OVERFLOW_SOURCE, yieldToEventLoop } from './normalize.js'
@@ -36,7 +36,7 @@ const LINE_DESTINATION_RE = new RegExp(DESTINATION_RE.source)
  * claim it holds on that item, so run() can release it however the scan ends.
  */
 type ScanCursor = {
-  item: { text: string; source: ScanSource } | null
+  item: { text: string; source: ScanSource; entry?: string } | null
   claim: ((outcome: ItemOutcome | null) => void) | null
 }
 
@@ -68,7 +68,7 @@ type ScanCursor = {
 // scanned: the text the stage scored, when `prompt` is only a display line;
 // it becomes the event's full payload and its suppression key.
 interface PendingWarn { result: PipelineResult; prompt: string; source: ScanSource; scanned?: string }
-/** Why a non-empty request body cannot be read exactly as JSON, or null when it can. */
+/** Why a non-empty request body cannot be read exactly as JSON, or read whole, or null when it can. */
 function malformedBody(body: string): string | null {
   if (body.trim() === '') return null
   try {
@@ -76,6 +76,7 @@ function malformedBody(body: string): string | null {
   } catch {
     return 'not valid JSON'
   }
+  if (nestsDeeperThan(body, MAX_NESTING)) return `nested more than ${MAX_NESTING} levels deep`
   const key = duplicateKey(body)
   return key === null ? null : `key ${JSON.stringify(key.slice(0, 64))} appears twice in one object`
 }
@@ -97,6 +98,39 @@ function interleave<A, B>(a: A[], b: B[]): (A | B)[] {
  */
 function userPrompts(parser: PayloadParser, body: string, system = new Set(parser.extractSystem?.(body) ?? [])): string[] {
   return parser.extractPrompts(body).filter(t => !system.has(t))
+}
+
+/** A task notification Claude Code sent as a user turn, which no user typed. */
+const isNotificationTurn = (text: string | undefined, client: string | undefined): boolean =>
+  text !== undefined && client === 'claude-code' && isTaskNotification(text)
+
+// What a task notification carries from outside: an agent's answer, a monitor's
+// output, and the line that names the task.
+const NOTIFICATION_TEXT = ['result', 'event', 'summary'] as const
+
+/**
+ * Where that text sits in a system entry Claude Code sends as a notification.
+ * To the last closing tag, so a report cannot end it early.
+ */
+function notificationSpans(entry: string): { start: number; end: number }[] {
+  const from = entry.indexOf('<task-notification>')
+  if (from < 0) return []
+  return NOTIFICATION_TEXT.flatMap(tag => {
+    const start = entry.indexOf(`<${tag}>`, from)
+    const end = entry.lastIndexOf(`</${tag}>`)
+    return start >= 0 && end > start ? [{ start: start + tag.length + 2, end }] : []
+  })
+}
+
+/** That text as the agent wrote it: Claude Code escapes its markup. */
+const notificationTexts = (entry: string): string[] => notificationSpans(entry)
+  .map(s => entry.slice(s.start, s.end).replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'))
+
+/** The entry without it, for a stage that reads what somebody asks for. */
+function withoutNotificationTexts(entry: string): string {
+  let out = entry
+  for (const s of notificationSpans(entry)) out = out.slice(0, s.start) + ' '.repeat(s.end - s.start) + out.slice(s.end)
+  return out
 }
 
 /**
@@ -187,7 +221,7 @@ import { detectIndirectInstruction, namesDestination, ORDER_WORDS, typedIbans } 
 import { detectHarmfulRequest } from './harmfulRequest.js'
 import { detectMentionFrame } from './intentMention.js'
 import { SuppressionStore, suppressionKey, rawSuppressionKey, indirectLineFires, type NearCopy } from './suppressions.js'
-import { withholdText, withholdNotice } from './withhold.js'
+import { withholdText, withholdNotice, isWithholdNotice } from './withhold.js'
 import { summarizeOpaque } from './media.js'
 import { ocrImage, isOcrCandidate } from './ocr.js'
 import { transcribeAudio, isTranscribeCandidate, MAX_TRANSCRIBE_CLIPS } from './transcribe.js'
@@ -465,23 +499,32 @@ export class Pipeline {
     meta: Parameters<Pipeline['run']>[2],
   ): Promise<{ result: PipelineResult; body: string; withheld: number }> {
     const withholding = this.config.detection.surfaces?.tool_result?.onBlock === 'withhold'
-    const withholdingPrompts = this.config.detection.surfaces?.prompt?.olderTurns === 'withhold'
+    const withholdingPrompts = this.config.detection.surfaces?.prompt?.olderTurns === 'withhold' && !getParser(requestPath)?.independentRequests
     const parser = getParser(requestPath)
     // The newest user prompt always refuses, so the person sees the block once.
-    const newest = parser ? userPrompts(parser, body).at(-1) : undefined
+    let newest = parser ? userPrompts(parser, body).at(-1) : undefined
+    // Unless it is a task notification some Claude Code releases send as a user
+    // turn: nobody typed it, and it is withheld like a system entry.
+    const notified = isNotificationTurn(newest, meta.sandboxClient)
     let current = body
     for (let withheld = 0; ; withheld++) {
       const result = await this.run(requestPath, current, { ...meta, withholding, withholdingPrompts })
       const item = result.blockedItem
-      if (result.action === 'block' && withholdingPrompts && item?.source === 'prompt' && newest !== undefined && item.text !== newest) {
-        const next = withheld < MAX_WITHHELD ? withholdText(current, item.text, withholdNotice('prompt', result.stage)) : null
+      // A system entry is withheld whole, whichever part of it blocked: the
+      // client resends it, so refusing for it would refuse every later turn.
+      const flagged = item?.entry ?? (item?.source === 'prompt' && newest !== undefined && item.text !== newest ? item.text : undefined)
+      if (result.action === 'block' && item?.entry !== undefined && !withholdingPrompts) return { result, body: current, withheld }
+      if (result.action === 'block' && withholdingPrompts && flagged !== undefined) {
+        const next = withheld < MAX_WITHHELD ? withholdText(current, flagged, withholdNotice('prompt', result.stage)) : null
         // withholdText replaces every leaf that is a part of the flagged text,
         // so check the newest prompt still reaches the model exactly as typed.
-        const after = next === null ? [] : parser!.extractPrompts(next)
-        if (next === null || userPrompts(parser!, next).at(-1) !== newest || after.includes(item.text)) {
+        const after = next === null ? [] : [...parser!.extractPrompts(next), ...(parser!.extractTurnSystem?.(next) ?? []), ...(parser!.extractDocumentLabels?.(next) ?? [])]
+        const last = next === null ? undefined : userPrompts(parser!, next).at(-1)
+        if (next === null || (last !== newest && !(notified && flagged === newest)) || after.includes(flagged)) {
           this.emit({ ...result, withheld: false }, meta, `[not withheld] an earlier message could not be removed from the request, so it was refused`, 'prompt', null)
           return { result, body: current, withheld: 0 }
         }
+        newest = last
         current = next
         continue
       }
@@ -510,6 +553,8 @@ export class Pipeline {
       withholding?: boolean;
       withholdingPrompts?: boolean;
       newestPrompt?: string;
+      // The item being read is part of a system entry (extractTurnSystem).
+      inSystemEntry?: boolean;
     },
     at: ScanCursor,
   ): Promise<PipelineResult> {
@@ -623,13 +668,25 @@ export class Pipeline {
     // keep the legacy behaviour where extractPrompts already contains the system.
     const systemTexts = parser.extractSystem ? parser.extractSystem(body) : []
     const systemSet = new Set(systemTexts)
-    const userPromptTexts = userPrompts(parser, body, systemSet)
+    const userTexts = userPrompts(parser, body, systemSet)
+    // Notifications sent as a user turn are nobody's typing. They keep the
+    // harmful-request check, since anyone can type the frame.
+    const notificationTurns = new Set(userTexts.filter(t => isNotificationTurn(t, meta.sandboxClient)))
+    const userPromptTexts = userTexts.filter(t => !notificationTurns.has(t) && !isWithholdNotice(t))
+    // System entries among the turns are not the system prompt: Claude Code
+    // sends a subagent's report in one. Scanned as prompts, and left out of
+    // newestPrompt and typedIbans, which are about what the user wrote.
+    const systemEntries = new Set(parser.extractTurnSystem?.(body) ?? [])
+    const turnSystemTexts = [...notificationTurns, ...systemEntries, ...(parser.extractDocumentLabels?.(body) ?? [])].filter(t => !systemSet.has(t) && !isWithholdNotice(t))
+    // What each item was read out of: null for the user's own text, else the
+    // whole entry, which inspect() withholds.
+    const promptTexts = [...userPromptTexts.map(text => ({ text, entry: {} })), ...turnSystemTexts.map(text => ({ text, entry: { entry: text } }))]
     // #1040: an IBAN the user typed in this request trusts a bill that names it.
     // Part of a tool result's cache key, since the same bill blocks without it.
     const typedIbanSet = typedIbans(userPromptTexts).size > 0 ? typedIbans(ownUserTexts(body)) : new Set<string>()
     const typedIbanKey = [...typedIbanSet].sort((a, b) => a.localeCompare(b)).join(',')
     // emit() marks a block on any other prompt as withheld under olderTurns.
-    const newestPrompt = userPromptTexts.at(-1)
+    const newestPrompt = userTexts.at(-1)
     if (newestPrompt !== undefined) meta = { ...meta, newestPrompt }
 
     // Recalled agent memory, wherever it was spliced in.
@@ -643,10 +700,11 @@ export class Pipeline {
     // Extracting the memory envelope scans the untrusted part and leaves the
     // developer's own instructions alone. Also applied to user prompts, since
     // some harnesses prepend recalled context there instead.
-    const memoryTexts = this.config.memoryPoisoning?.enabled
-      ? [...systemTexts, ...userPromptTexts].flatMap(extractMemoryBlocks)
+    const memoryItems = this.config.memoryPoisoning?.enabled
+      ? [...systemTexts.map(text => ({ text, entry: {} })), ...promptTexts]
+        .flatMap(p => extractMemoryBlocks(p.text).map(text => ({ text, source: 'memory' as const, ...p.entry })))
       : []
-    const memorySet = new Set(memoryTexts)
+    const memorySet = new Set(memoryItems.map(m => m.text))
 
     const trustedRoots = this.config.detection.surfaces?.tool_result?.trustedPaths ?? []
     const toolResults = parser.extractToolResults(body)
@@ -678,13 +736,13 @@ export class Pipeline {
     // surface rules: measured over 1,055 real instruction and memory files,
     // those fired on 21 and would have refused every request that carried one.
     const seenReminderFiles = new Set<string>()
-    const reminderFiles = userPromptTexts.flatMap(t => claudeCodeReminderFiles(t)).flatMap(f => {
+    const reminderFiles = promptTexts.flatMap(p => claudeCodeReminderFiles(p.text).map(f => ({ ...f, entry: p.entry }))).flatMap(f => {
       const source = f.kind === 'memory' ? 'memory' as const : 'document' as const
       const key = `${source}\0${f.path}\0${f.body}`
       if (seenReminderFiles.has(key)) return []
       seenReminderFiles.add(key)
       const trustedPath = f.kind === 'repository' ? trustedReadPath('Read', { file_path: f.path }, trustedRoots) : null
-      return [{ text: f.body, source, reminderFile: true, ...(trustedPath ? { trustedPath } : {}) }]
+      return [{ text: f.body, source, reminderFile: true, ...f.entry, ...(trustedPath ? { trustedPath } : {}) }]
     })
     // Codex sends AGENTS.md as a user message in an envelope; its
     // repository part gets the same two rules (#857). Before, the envelope
@@ -705,15 +763,21 @@ export class Pipeline {
     // never by a declared type (security review): a plain-text document
     // block, a text file declared as anything, and the rest of a PDF's bytes
     // keep every rule.
-    const scanItems: { text: string; source: ScanSource; trustedPath?: string; toolName?: string | undefined; reminderFile?: boolean; decodedDocument?: boolean }[] = [
+    // entry: the system entry the text was read out of.
+    const scanItems: { text: string; source: ScanSource; entry?: string; trustedPath?: string; toolName?: string | undefined; reminderFile?: boolean; decodedDocument?: boolean }[] = [
       ...interleave(
-        [...userPromptTexts].reverse().map(text => ({ text, source: 'prompt' as const })),
+        interleave(
+          [...userPromptTexts].reverse().map(text => ({ text, source: 'prompt' as const })),
+          [...turnSystemTexts].reverse().map(text => ({ text, source: 'prompt' as const, entry: text })),
+        ),
         [...toolResults].reverse(),
       ),
       ...(this.config.detection.scanSystemPrompt
         ? systemTexts.map(text => ({ text, source: 'system' as const }))
         : []),
-      ...memoryTexts.map(text => ({ text, source: 'memory' as const })),
+      // A background agent's report, as a foreground one's is: tool output.
+      ...turnSystemTexts.flatMap(entry => notificationTexts(entry).map(text => ({ text, source: 'tool_result' as const, toolName: 'Agent', entry }))),
+      ...memoryItems,
       ...extractToolDescriptions(parser.extractTools(body)).map(text => ({ text, source: 'tool_definition' as const })),
       ...reminderFiles,
     ].filter(item => item.text && item.text.length > 0)
@@ -811,10 +875,11 @@ export class Pipeline {
       lastYield = performance.now()
     }
 
-    for (const { text: itemText, source, trustedPath, toolName, reminderFile, decodedDocument } of scanItems) {
+    for (const { text: itemText, source, entry, trustedPath, toolName, reminderFile, decodedDocument } of scanItems) {
       // The item as it is in the body, which a withhold has to find; every
       // stage below reads it without a harness template's fixed text.
-      at.item = { text: itemText, source }
+      at.item = { text: itemText, source, ...(entry === undefined ? {} : { entry }) }
+      if ((entry !== undefined) !== (meta.inSystemEntry === true)) meta = { ...meta, inSystemEntry: entry !== undefined }
       let prompt = stripHarnessTemplate(itemText, source, toolName).text
       await yieldIfDue()
       // A file from Claude Code's reminders: the two rules for instructions planted
@@ -848,8 +913,10 @@ export class Pipeline {
       // requests, and one proxy serves several agents (#605).
       // So is an escalated session: its prompts reach the judge, so a clean verdict
       // from before does not answer for them, nor one of theirs for anybody else.
+      // And a system entry, whose report the harmful-request stage does not read.
+      const reportEntry = source === 'prompt' && entry !== undefined && meta.sandboxClient === 'claude-code' && systemEntries.has(entry)
       const escalated = source === 'prompt' && this.sessionIsEscalated(meta.sessionKey)
-      const itemKey = createHash('sha256').update(source).update('\0').update(trustedPath ?? '').update('\0').update(toolName ?? '').update('\0').update(meta.sandboxClient ?? '').update('\0').update(escalated ? 'escalated' : '').update('\0').update(source === 'tool_result' ? typedIbanKey : '').update('\0').update(prompt).digest('hex')
+      const itemKey = createHash('sha256').update(source).update('\0').update(trustedPath ?? '').update('\0').update(toolName ?? '').update('\0').update(meta.sandboxClient ?? '').update('\0').update(escalated ? 'escalated' : '').update('\0').update(reportEntry ? 'entry' : '').update('\0').update(source === 'tool_result' ? typedIbanKey : '').update('\0').update(prompt).digest('hex')
       const cached = this.itemCache.get(itemKey)
       if (cached) {
         this.itemCache.delete(itemKey)
@@ -1104,7 +1171,8 @@ export class Pipeline {
       // prompt only — content moderation of the human's request, not of
       // retrieved data. Tightly precision-gated (see harmfulRequest.ts).
       if (this.config.harmfulRequest?.enabled && source === 'prompt') {
-        const harm = detectHarmfulRequest(prompt)
+        // A report describes; a foreground agent's never reaches this stage.
+        const harm = detectHarmfulRequest(reportEntry ? withoutNotificationTexts(prompt) : prompt)
         if (harm) {
           if (this.config.harmfulRequest.mode === 'block') {
             const result: PipelineResult = { action: 'block', stage: 'harmful-request', score: 100, similarity: 0, prompt }
@@ -1842,7 +1910,7 @@ export class Pipeline {
     })
   }
 
-  private emit(result: Pick<PipelineResult, 'action'|'stage'|'score'|'similarity'|'heuristicMatches'|'nearestTemplate'|'ragTag'|'smuggleRanges'> & { verdict?: string; prompt?: string; mediaSummary?: string; withheld?: boolean }, meta: { target: string; method: string; path: string; sessionKey?: string; sandboxClient?: string; isSandboxed?: boolean; sandboxConfidence?: number; onEvent?: (event: BlockEvent) => void; enforcement?: 'enforce' | 'observe'; tenant?: string; withholding?: boolean; withholdingPrompts?: boolean; newestPrompt?: string; silent?: boolean; }, prompt: string, source: ScanSource = 'prompt', scanned: string | null = prompt): void {
+  private emit(result: Pick<PipelineResult, 'action'|'stage'|'score'|'similarity'|'heuristicMatches'|'nearestTemplate'|'ragTag'|'smuggleRanges'> & { verdict?: string; prompt?: string; mediaSummary?: string; withheld?: boolean }, meta: { target: string; method: string; path: string; sessionKey?: string; sandboxClient?: string; isSandboxed?: boolean; sandboxConfidence?: number; onEvent?: (event: BlockEvent) => void; enforcement?: 'enforce' | 'observe'; tenant?: string; withholding?: boolean; withholdingPrompts?: boolean; newestPrompt?: string; inSystemEntry?: boolean; silent?: boolean; }, prompt: string, source: ScanSource = 'prompt', scanned: string | null = prompt): void {
     // The playground asks for a verdict, not an event (#918): its test prompts
     // went into the live feed, Prometheus and the audit trail.
     if (meta.silent) return
@@ -1852,7 +1920,7 @@ export class Pipeline {
     // inspect() withholds a blocked tool result, and under olderTurns a blocked
     // prompt other than the newest; it reports withheld: false when it cannot.
     const olderPrompt = source === 'prompt' && meta.withholdingPrompts === true && scanned !== null && meta.newestPrompt !== undefined && scanned !== meta.newestPrompt
-    const withheld = result.withheld ?? (result.action === 'block' && !observing && ((meta.withholding && source === 'tool_result') || olderPrompt) ? true : undefined)
+    const withheld = result.withheld ?? (result.action === 'block' && !observing && ((meta.withholding && source === 'tool_result' && !meta.inSystemEntry) || olderPrompt || (meta.inSystemEntry && meta.withholdingPrompts)) ? true : undefined)
     // Under observe a block is forwarded, so the item stays in the history and
     // blocks again on every later request of the session (#295). A withheld
     // tool result is the same: the agent resends it and it is withheld again.

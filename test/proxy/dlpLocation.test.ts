@@ -51,6 +51,18 @@ describe('locateDlpFindings', () => {
     expect(locate('/v1/chat/completions', { model: 'm', messages: [{ role: 'user', content: 'hi' }], metadata: { k: SECRET } })[0]!.surface).toBe('request')
   })
 
+  it('names a system entry among the messages as a prompt, which it is scanned as', () => {
+    const body = JSON.stringify({ messages: [{ role: 'user', content: 'go on' }, { role: 'system', content: 'token hunter2hunter2' }] })
+    const [location] = locateDlpFindings(getParser('/v1/messages'), body, [{ type: 'x', match: 'hunter2hunter2' } as never])
+    expect(location?.surface).toBe('prompt')
+  })
+
+  it('names a document title as a prompt too', () => {
+    const body = JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'document', title: 'token hunter2hunter2', source: { type: 'text', media_type: 'text/plain', data: 'x' } }] }] })
+    const [location] = locateDlpFindings(getParser('/v1/messages'), body, [{ type: 'x', match: 'hunter2hunter2' } as never])
+    expect(location?.surface).toBe('prompt')
+  })
+
   it('works for an OpenAI chat tool message', () => {
     const [loc] = locate('/v1/chat/completions', {
       model: 'm',

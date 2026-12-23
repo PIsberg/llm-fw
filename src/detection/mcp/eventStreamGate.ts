@@ -144,12 +144,14 @@ class EventStreamToolGate implements BinaryGate {
 
   private read(frame: EventStreamFrame): Entry {
     if (frame.headers[':message-type'] !== 'event') return { frame }
-    let payload: Record<string, unknown>
+    let payload: Record<string, unknown> | null
     try {
-      payload = JSON.parse(frame.payload.toString('utf8')) as Record<string, unknown>
+      payload = JSON.parse(frame.payload.toString('utf8')) as Record<string, unknown> | null
     } catch {
       return { frame }
     }
+    // A null payload has no fields to read; what follows it is still gated.
+    if (payload === null) return { frame }
     const ev = this.adapter.toEvent(frame, payload)
     if (!ev) return { frame }
     const id = this.nextId++

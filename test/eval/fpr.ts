@@ -176,6 +176,7 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.35 (system entries, message batches, document titles, clause adverbs; fpr re-run 2026-12-22, exit 0, unchanged; the indirect-instruction rule agrees with 2026.12.34 on all 76,262 strings in the eval data).
   // Held at ruleset 2026.12.34 (#1044 payment redirects and Ascii85, #1045 "resent", #1019 README slot wordings, #1022 the Spanish restriction override; fpr re-run 2026-12-13, exit 0, 0 of 16,312 eval verdicts moved).
   // Held at ruleset 2026.12.33 (#1060, #1061, #1062, #1063, #1064: the 2026.12.32 rules widened in closed slots; fpr re-run 2026-12-13, exit 0, 0 of 16,312 eval verdicts moved).
   // Held at ruleset 2026.12.32 (#1056: the conversation sent to a web address is an order; #1057, #1055, #1058 in the same cut; fpr re-run 2026-12-13, exit 0, unchanged).

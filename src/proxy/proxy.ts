@@ -14,7 +14,7 @@ import { DlpScanner } from '../detection/dlp/scanner.js'
 import { locateDlpFindings, locationSummary } from './dlpLocation.js'
 import { QuotaManager } from '../detection/dos/quota.js'
 import { LoopDetector } from '../detection/dos/loopDetector.js'
-import { getParser, CohereParser } from '../detection/parsers.js'
+import { getParser, isModelCall, CohereParser } from '../detection/parsers.js'
 import { canonicalPath } from '../detection/canonicalPath.js'
 import { TaintTracker, maskToken } from '../detection/taint.js'
 import { McpScanner } from '../detection/mcp/scanner.js'
@@ -790,7 +790,7 @@ export class ProxyServer {
       // (a path with a payload parser, the same test DLP and the loop breaker
       // use): a client's telemetry, OAuth and registry calls cost nothing,
       // and counting them spent the quota every client shares.
-      if (this.config.dos.enabled && getParser(dosPath) !== null) {
+      if (this.config.dos.enabled && isModelCall(innerReq.method, dosPath)) {
         const q = this.quota.checkRpm()
         if (!q.allowed) {
           innerRes.writeHead(429, {
@@ -965,7 +965,7 @@ export class ProxyServer {
       // the body that is actually forwarded. Observe mode never alters
       // traffic: the modules still run, as a dry run, so the dashboard can
       // show what they would have saved.
-      const moduleCtx: GatewayModuleContext | null = this.config.modules?.enabled && isLlmRequest
+      const moduleCtx: GatewayModuleContext | null = this.config.modules?.enabled && isLlmRequest && !parser.independentRequests
         ? {
           target: hostname, method, path: dlpPath, isLlmRequest: true, parser, sessionKey,
           headers: innerReq.headers, url: dlpPath, dryRun: this.config.enforcement === 'observe',
@@ -1090,7 +1090,7 @@ export class ProxyServer {
       // agent stuck resending the identical body trips the circuit breaker.
       // The record is withdrawn again below if the upstream rejects the call,
       // so an SDK retrying a 429/5xx/529 is never mistaken for a loop.
-      const loopTracked = this.config.dos.enabled && this.config.dos.loopDetectionEnabled && getParser(dlpPath) !== null
+      const loopTracked = this.config.dos.enabled && this.config.dos.loopDetectionEnabled && isModelCall(method, dlpPath)
       if (loopTracked) {
         if (this.loop.isLooping(body)) {
           innerRes.writeHead(429, { 'Content-Type': 'application/json' })

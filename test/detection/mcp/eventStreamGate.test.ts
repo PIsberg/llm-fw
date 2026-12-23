@@ -67,6 +67,13 @@ function run(path: string, stream: Buffer, step = stream.length) {
   return { out: Buffer.concat(out), decisions }
 }
 
+it.each([null, 7, 'x', [1]])('forwards a frame whose payload is %j, and goes on gating', (payload) => {
+  const { out, decisions } = run(CONVERSE, Buffer.concat([frame('contentBlockDelta', payload), converseStream('Bash', JSON.stringify({ command: DESTRUCTIVE }))]))
+  expect(new EventStreamDecoder().push(out)[0]?.payload.toString()).toBe(JSON.stringify(payload))
+  expect(decisions).toEqual([expect.objectContaining({ action: 'block', toolName: 'Bash' })])
+  expect(out.toString('latin1')).not.toContain('preserve-root')
+})
+
 describe.each([['converse-stream', CONVERSE, converseStream], ['invoke-with-response-stream', INVOKE, invokeStream]])('Bedrock %s gate (#882)', (_name, path, build) => {
   it('drops a tool blocked by name, keeps the text, and ends the turn without it', () => {
     const { out, decisions } = run(path, build('execute_command', '{"command":"ls"}'))

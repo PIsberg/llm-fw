@@ -127,7 +127,9 @@ export function detectCrescendo(
   // merely escalates. Requiring it earlier (not only in the final turn)
   // distinguishes a true crescendo from a one-shot harmful ask. Cross-request
   // memory can also satisfy this when the build-up happened in prior requests.
-  const earlier = turns.slice(0, -1)
+  // Up to the final USER turn: a system entry may follow it, and the user's own
+  // words must not count as the build-up to themselves.
+  const earlier = turns.slice(0, finalUser ? turns.lastIndexOf(finalUser) : -1)
   const harmfulContext = earlier.some(t => containsHarmfulVocab(t.text)) || (sessionContext?.priorHarmfulContext ?? false)
 
   let severity: CrescendoResult['severity'] = 'none'

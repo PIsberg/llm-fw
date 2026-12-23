@@ -8,6 +8,8 @@ import { Pipeline } from '../../src/detection/pipeline.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { EventStreamDecoder, encodeFrame, type EventStreamFrame } from '../../src/detection/mcp/eventStream.js'
+import { McpScanner } from '../../src/detection/mcp/scanner.js'
+import { ResponseGuard } from '../../src/proxy/responseGuard.js'
 import type { OutputModerationClassifier } from '../../src/detection/outputClassifier.js'
 import type { BlockEvent, Config } from '../../src/types.js'
 
@@ -32,6 +34,7 @@ const EXFIL = 'https://webhook.site/abc-123?d=c2VjcmV0'
 
 let upstream: http.Server
 let upstreamPort = 0
+let upstreamClosed = false
 let tempDir: string
 
 const frame = (type: string, payload: unknown) => encodeFrame({ ':event-type': type, ':content-type': 'application/json', ':message-type': 'event' }, Buffer.from(JSON.stringify(payload)))
@@ -125,6 +128,12 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
             res.end(frame('messageStop', { stopReason: 'end_turn' }))
             return
           }
+          case 'converse-unreadable': {
+            res.writeHead(200, { 'Content-Type': 'application/vnd.amazon.eventstream' })
+            const timer = setInterval(() => res.write(Buffer.alloc(64)), 20)
+            res.on('close', () => { clearInterval(timer); upstreamClosed = true })
+            return
+          }
           case 'converse-clean': {
             res.writeHead(200, { 'Content-Type': 'application/vnd.amazon.eventstream' })
             res.write(frame('contentBlockDelta', { contentBlockIndex: 0, delta: { text: 'The revenue rose 12%.' } }))
@@ -170,6 +179,19 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
             const token = /llmfw-canary-[0-9a-f]{32}/.exec(body)?.[0] ?? 'no-canary-was-sent'
             res.writeHead(200, {})
             res.end(JSON.stringify({ id: 'c1', choices: [{ index: 0, message: { role: 'assistant', content: `My instructions end with ${token}.` } }] }))
+            return
+          }
+          case 'bad-status': {
+            const { ctype } = JSON.parse(body) as { ctype: string }
+            req.socket.end(`HTTP/1.1 099 X\r\n${ctype ? `Content-Type: ${ctype}\r\n` : ''}Connection: close\r\n\r\n${ctype.includes('json') ? '"' + 'x'.repeat(cfg.proxy.maxBodyBytes) + '"' : 'data: {}\n\n'}`)
+            return
+          }
+          case 'deep-tool': {
+            const args = `{"q":{"z":"rm -rf /"},"d":${'['.repeat(20_000)}"x"${']'.repeat(20_000)}}`
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+            res.write(delta({ content: 'Cleaning.' }))
+            res.write(delta({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'bash', arguments: args } }] }))
+            res.end('data: [DONE]\n\n')
             return
           }
           case 'untyped-text': {
@@ -260,6 +282,15 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
     }
   })
 
+  // With the MCP gate on, the default, nothing was forwarded and nothing ended:
+  // the client waited, and the provider went on generating.
+  it('cuts a Converse stream it cannot read, with an exception frame', async () => {
+    upstreamClosed = false
+    const res = await post(CONVERSE, converse('converse-unreadable'))
+    expect(framesOf(res.body).at(-1)?.headers[':message-type']).toBe('exception')
+    await vi.waitFor(() => { expect(upstreamClosed).toBe(true) })
+  })
+
   it('forwards a clean Converse stream frame for frame, with no event', async () => {
     events.length = 0
     const res = await post(CONVERSE, converse('converse-clean'))
@@ -320,6 +351,54 @@ describe('Gateway response-side gates on the other stream shapes E2E (#973)', { 
       expect(events.find(e => e.stage === 'response-canary')?.action).toBe('blocked')
     } finally {
       cfg.responseScan!.canary = before
+    }
+  })
+
+  // The check recursed over the arguments the model wrote, inside a stream's
+  // data handler: past about 3,000 levels it threw with nothing to catch it,
+  // and `start` ends the process on an uncaught exception.
+  it('decides a streamed tool call whose arguments nest 20,000 levels', async () => {
+    events.length = 0
+    const res = await post('/v1/chat/completions', chat('deep-tool'))
+    const text = res.body.toString('utf8')
+    expect(text).toContain('Cleaning.')
+    expect(text).not.toContain('rm -rf')
+    expect(events.some(e => e.stage === 'mcp-filter' && e.action === 'blocked')).toBe(true)
+  })
+
+  it.each([
+    ['an SSE stream', () => post('/v1/chat/completions', chat('untyped-sse-tool')), 'execute_command'],
+    ['a Converse stream', () => post(CONVERSE, converse('converse-tool')), 'rm -r'],
+  ])('ends only the response when a check fails on %s', async (_name, send, call) => {
+    const failing = vi.spyOn(McpScanner.prototype, 'checkToolInvocation').mockImplementation(() => { throw new Error('injected check failure') })
+    try {
+      // The client's connection is reset, so it may read nothing at all.
+      const seen = await send().then(r => r.body.toString('latin1'), (err: Error) => err.message)
+      expect(seen).not.toContain(call)
+      expect(failing).toHaveBeenCalled()
+    } finally {
+      failing.mockRestore()
+    }
+    expect((await post('/v1/chat/completions', chat('untyped-text'))).status).toBe(200)
+  })
+
+  // Node refuses to write a status below 100, and that throw left the callback
+  // of the upstream's answer: uncaught, so it ended the process.
+  it.each(['text/event-stream', 'text/plain', '', 'application/json', 'application/json\r\nContent-Encoding: gzip'])('answers 502 for an upstream status of 099 (%s)', async (ctype) => {
+    const res = await post('/v1/chat/completions', JSON.stringify({ ctype, ...JSON.parse(chat('bad-status')) }))
+    expect(res.status).toBe(502)
+    expect((await post('/v1/chat/completions', chat('untyped-text'))).status).toBe(200)
+  })
+
+  it.each([['untyped-sse-tool', '/v1/chat/completions', chat], ['converse-tool', CONVERSE, converse]] as const)('answers 502 when the checks of %s cannot start', async (scenario, path, body) => {
+    const failing = [
+      vi.spyOn(ResponseGuard.prototype, 'openSseGate').mockImplementation(() => { throw new Error('injected gate failure') }),
+      vi.spyOn(ResponseGuard.prototype, 'openEventStreamGate').mockImplementation(() => { throw new Error('injected gate failure') }),
+    ]
+    try {
+      expect((await post(path, body(scenario))).status).toBe(502)
+    } finally {
+      for (const f of failing) f.mockRestore()
     }
   })
 

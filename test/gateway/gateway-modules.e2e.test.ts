@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
 import http from 'node:http'
 import fs from 'node:fs'
 import { join } from 'node:path'
@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { GatewayServer } from '../../src/gateway/gateway.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
 import { createDashboardServer } from '../../src/dashboard/server.js'
+import { ResponseGuard } from '../../src/proxy/responseGuard.js'
 import { ModuleManager } from '../../src/modules/registry.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import type { Config } from '../../src/types.js'
@@ -335,6 +336,43 @@ def calculate(x):
       expect(second.body).toBe(first.body)
       expect(second.headers['x-llm-fw-cache']).toBe('hit')
       expect(first.headers['x-llm-fw-cache']).toBeUndefined()
+    } finally {
+      config.modules!.responseCache!.enabled = false
+    }
+  })
+
+  it('ends the response when a stored answer fails its checks after the headers went out', async () => {
+    config.modules!.responseCache!.enabled = true
+    const failing = vi.spyOn(ResponseGuard.prototype, 'replayStoredResponse').mockImplementation(async (_stored, _scope, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('data: {}\n\n')
+      throw new Error('injected replay failure')
+    })
+    try {
+      const payload = JSON.stringify({ model: 'test', messages: [{ role: 'user', content: 'cache me for a failure' }] })
+      await reqHttp(GATEWAY_PORT, 'POST', '/v1/chat/completions', payload, { 'x-llm-fw-key': TOKEN })
+      const ended = await Promise.race([
+        reqHttp(GATEWAY_PORT, 'POST', '/v1/chat/completions', payload, { 'x-llm-fw-key': TOKEN }).then(() => 'answered', () => 'reset'),
+        new Promise(resolve => setTimeout(() => resolve('hung'), 3000)),
+      ])
+      expect(failing).toHaveBeenCalled()
+      expect(ended).toBe('reset')
+    } finally {
+      failing.mockRestore()
+      config.modules!.responseCache!.enabled = false
+    }
+  })
+
+  // Each POST creates a batch, and the status in a listing changes.
+  it('never answers a message batch request from the cache', async () => {
+    config.modules!.responseCache!.enabled = true
+    try {
+      calls = []
+      const payload = JSON.stringify({ requests: [{ custom_id: 'a', params: { model: 'test', max_tokens: 5, messages: [{ role: 'user', content: 'batch me please' }] } }] })
+      for (const [method, body] of [['POST', payload], ['POST', payload], ['GET', undefined], ['GET', undefined]] as const) {
+        expect((await reqHttp(GATEWAY_PORT, method, '/testprovider/v1/messages/batches', body, { 'x-llm-fw-key': TOKEN })).status).toBe(200)
+      }
+      expect(calls).toHaveLength(4)
     } finally {
       config.modules!.responseCache!.enabled = false
     }

@@ -10,7 +10,7 @@ import { SuppressionStore } from '../detection/suppressions.js';
 import { EventBus } from '../dashboard/eventBus.js';
 import { MetricsRegistry } from '../dashboard/metrics.js';
 import { DlpScanner } from '../detection/dlp/scanner.js';
-import { getParser } from '../detection/parsers.js';
+import { getParser, isModelCall } from '../detection/parsers.js';
 import { SandboxDetector } from '../detection/sandbox.js';
 import { explainBlock, explainGate } from '../detection/explain.js';
 import { resolveAuthPolicy, authorizeClient, credentialFromAuthHeader, generateToken, tokenMatches, type AuthPolicy } from '../auth.js';
@@ -247,6 +247,12 @@ export class GatewayServer {
     res.end(JSON.stringify(body));
   }
 
+  /** A 502 while one can still be sent, else a closed connection: json() alone left the client waiting. */
+  private fail(res: http.ServerResponse, body: unknown): void {
+    if (res.headersSent) res.destroy();
+    else this.json(res, 502, body);
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     try {
       const url = new URL(req.url ?? '/', 'https://gateway.local');
@@ -321,7 +327,7 @@ export class GatewayServer {
       // The proxy's cost gates, per tenant or address (#912): the request
       // rate and the token budget, before the body is read. Model calls only,
       // as on the proxy.
-      const costed = this.config.dos.enabled && getParser(route.upstreamPath) !== null;
+      const costed = this.config.dos.enabled && isModelCall(req.method, route.upstreamPath);
       const gates = costed ? this.gatesFor(req, tenant) : null;
       if (gates) {
         const refusal = this.checkCost(gates, route, req.method ?? 'POST', tenant);
@@ -435,7 +441,7 @@ export class GatewayServer {
       if (moduleCtx && response) this.modules.observeResponse(sent, moduleCtx, response);
     } catch (err) {
       log.error(`${req.method} ${urlForLog(req.url)} — ${(err as Error)?.message ?? String(err)}`);
-      this.json(res, 502, { error: 'gateway error' });
+      this.fail(res, { error: 'gateway error' });
     }
   }
 
@@ -857,7 +863,7 @@ export class GatewayServer {
 
     // The loop detector, per tenant or address (#912), on the text DLP
     // left: an agent resending the identical body trips it.
-    if (this.config.dos.enabled && this.config.dos.loopDetectionEnabled && getParser(path) !== null) {
+    if (this.config.dos.enabled && this.config.dos.loopDetectionEnabled && isModelCall(req.method, path)) {
       const detector = this.gatesFor(req, tenant).loop;
       if (detector.isLooping(text)) {
         // A digest, not the body: a gateway's events are read by its
@@ -978,7 +984,7 @@ export class GatewayServer {
   /** What the module pipeline sees of a request; null when modules do not run on it. */
   private moduleContext(req: http.IncomingMessage, route: GatewayRoute, tenant: Tenant | null): GatewayModuleContext | null {
     const parser = getParser(route.upstreamPath);
-    if (!this.config.modules?.enabled || parser === null) return null;
+    if (!this.config.modules?.enabled || parser === null || parser.independentRequests) return null;
     return {
       target: route.provider.host,
       method: req.method ?? 'POST',
@@ -1013,6 +1019,33 @@ export class GatewayServer {
     'proxy-connection', 'proxy-authorization', 'proxy-authenticate',
     'host', 'content-length', 'x-llm-fw-key',
   ]);
+
+  /**
+   * Hand the provider's answer to the client. Never rejects: it runs from the
+   * callback of the upstream's response, where anything thrown (a check that
+   * fails, a status Node will not write) would end the process. An error ends
+   * this answer, and the upstream with it.
+   */
+  private async deliver(upRes: http.IncomingMessage, res: http.ServerResponse, route: GatewayRoute, inspection: GatewayResponseInspection | null): Promise<void> {
+    try {
+      const inspected = inspection ? inspectUpstreamResponse(upRes, res, inspection) : null;
+      if (inspected) { await inspected; return; }
+      const done = new Promise<void>((resolve) => {
+        upRes.on('end', () => resolve());
+        upRes.on('error', () => { res.destroy(); resolve(); });
+      });
+      res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+      // Piped, not buffered: a streaming completion must reach the client
+      // token by token, exactly as the provider emitted it.
+      upRes.pipe(res);
+      await done;
+    } catch (err) {
+      log.error(`response from ${route.provider.host}${route.upstreamPath} failed: ${(err as Error)?.message ?? String(err)}`);
+      upRes.on('error', () => undefined); // the abort below, if nothing listens yet
+      this.fail(res, { error: 'response inspection failed' });
+      upRes.destroy();
+    }
+  }
 
   private async forward(
     req: http.IncomingMessage,
@@ -1083,14 +1116,7 @@ export class GatewayServer {
         },
         (upRes) => {
           answered = true;
-          const inspected = inspection ? inspectUpstreamResponse(upRes, res, inspection) : null;
-          if (inspected) { void inspected.then(() => resolve()); return; }
-          res.writeHead(upRes.statusCode ?? 502, upRes.headers);
-          // Piped, not buffered: a streaming completion must reach the client
-          // token by token, exactly as the provider emitted it.
-          upRes.pipe(res);
-          upRes.on('end', () => resolve());
-          upRes.on('error', () => { res.destroy(); resolve(); });
+          void this.deliver(upRes, res, route, inspection ?? null).then(resolve);
         },
       );
       // Once the client has the response headers, a 504 or 502 can no longer
