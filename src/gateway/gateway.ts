@@ -6,6 +6,7 @@ import { Pipeline } from '../detection/pipeline.js';
 import { decodeContentEncoding, UnsupportedEncoding } from '../proxy/contentEncoding.js';
 import { isTokenCountRequest } from '../proxy/tokenCount.js';
 import { bodyCap, decodeCap } from '../proxy/bodyCap.js';
+import { idleOnlyWhileRead, limitClientStall } from '../proxy/clientStall.js';
 import { SuppressionStore } from '../detection/suppressions.js';
 import { EventBus } from '../dashboard/eventBus.js';
 import { MetricsRegistry } from '../dashboard/metrics.js';
@@ -1119,6 +1120,12 @@ export class GatewayServer {
         },
         (upRes) => {
           answered = true;
+          // A client that stops reading pauses the provider's connection,
+          // which must not count as the provider's silence (#1087).
+          idleOnlyWhileRead(upRes, this.config.proxy.upstreamTimeoutMs);
+          limitClientStall(res, this.config.proxy.upstreamTimeoutMs, (ms) => {
+            log.warn(`client took nothing of the answer from ${route.provider.host} for ${ms}ms: closed`);
+          });
           void this.deliver(upRes, res, route, inspection ?? null).then(resolve);
         },
       );

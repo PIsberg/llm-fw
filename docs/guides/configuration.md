@@ -581,6 +581,12 @@ with what it rewrites and what to watch for, is in
 [Token savings](token-savings.md). The design is in
 [SPEC-modules.md](../specs/SPEC-modules.md).
 
+**Silent connections.** `proxy.upstreamTimeoutMs` (2 minutes by default) ends
+a request whose provider sends nothing for that long, on the proxy and the
+gateway. A client that stops reading a large answer does not count against the
+provider. It has five times that limit (10 minutes): one that takes nothing for
+so long while data waits for it is closed, and its provider connection with it.
+
 **Upstream keep-alive.** By default the forward proxy opens a new connection
 to the provider for every request and asks it to close after the answer, which
 costs a TCP and a TLS round trip each time: about 50 ms to api.anthropic.com

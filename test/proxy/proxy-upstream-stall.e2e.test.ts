@@ -11,6 +11,7 @@ import { EventBus } from '../../src/dashboard/eventBus.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { UpstreamResolver } from '../../src/proxy/upstream.js'
 import { CertFactory } from '../../src/proxy/certs.js'
+import { CLIENT_STALL_FACTOR } from '../../src/proxy/clientStall.js'
 import { issueUpstreamCert, trustCA } from './lib/tls-trust.js'
 
 /**
@@ -35,9 +36,13 @@ const HOST = 'api.anthropic.com'
 const PROXY_PORT = 18_293
 const UPSTREAM_TIMEOUT_MS = 300
 const HUNG_AFTER_MS = 5_000
+/** Far more than the socket buffers on the way to a client hold. */
+const LARGE = 48 * 1024 * 1024
+const BATCH_LINE = JSON.stringify({ custom_id: 'r', result: { type: 'succeeded', message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(4000) }] } } }) + '\n'
 
 type Behaviour = 'stall-after-headers' | 'stall-before-headers' | 'reset-after-headers' | 'stall-json-after-headers' | 'stall-handshake'
   | 'close-before-answering' | 'short-plain-body' | 'complete-plain-body' | 'long-generation' | 'slow-buffered-json'
+  | 'large-plain-body' | 'large-batch-results'
 let behaviour: Behaviour = 'stall-after-headers'
 let upstreamClosed: Promise<boolean> = Promise.resolve(false)
 
@@ -123,6 +128,23 @@ describe('Proxy: an upstream that stalls or dies (#531, proxy half)', { timeout:
             at += 4
             if (at >= body.length) { clearInterval(beat); res.end() }
           }, UPSTREAM_TIMEOUT_MS / 3)
+          return
+        }
+        if (behaviour === 'large-plain-body' || behaviour === 'large-batch-results') {
+          upstreamClosed = new Promise(r => res.once('close', () => r(true)))
+          const unit = behaviour === 'large-plain-body' ? 'x'.repeat(4096) : BATCH_LINE
+          const chunk = Buffer.from(unit.repeat(16))
+          const size = Math.ceil(LARGE / chunk.length) * chunk.length
+          res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': String(size) })
+          let sent = 0
+          const next = (): void => {
+            while (sent < size) {
+              sent += chunk.length
+              if (!res.write(chunk)) { res.once('drain', next); return }
+            }
+            res.end()
+          }
+          next()
           return
         }
         if (behaviour === 'complete-plain-body') {
@@ -328,6 +350,41 @@ describe('Proxy: an upstream that stalls or dies (#531, proxy half)', { timeout:
     expect(seen.status).toBe(200)
     expect(seen.clean).toBe(true)
     expect(seen.text).toContain('whole')
+  })
+
+  /** Reads the first bytes of a large answer, takes nothing for `pauseMs`, then reads what is left. */
+  const readSlowly = async (path: string, pauseMs: number): Promise<{ bytes: number; endedAfter: number }> => {
+    const socket = await tunnel()
+    const started = Date.now()
+    return new Promise(resolve => {
+      let bytes = 0
+      const secure = tls.connect({ socket, servername: HOST, ca: [caPem] }, () => {
+        secure.write(`GET ${path} HTTP/1.1\r\nHost: ${HOST}\r\nConnection: close\r\n\r\n`)
+      })
+      secure.once('data', () => { secure.pause(); setTimeout(() => secure.resume(), pauseMs) })
+      secure.on('data', (c: Buffer) => { bytes += c.length })
+      secure.on('error', () => {})
+      secure.on('close', () => resolve({ bytes, endedAfter: Date.now() - started }))
+    })
+  }
+
+  // The answer had been written in full, so the client counted as silent.
+  it('keeps the rest of a finished answer for a client that stopped reading for a while (#1087)', async () => {
+    behaviour = 'large-plain-body'
+    const seen = await readSlowly('/v1/files/f/content', UPSTREAM_TIMEOUT_MS * 2.5)
+    expect(seen.bytes).toBeGreaterThan(LARGE)
+  })
+
+  it('closes the provider of a batch results file whose client never reads again (#1087)', async () => {
+    behaviour = 'large-batch-results'
+    upstreamClosed = new Promise(() => {})
+    const started = Date.now()
+    const client = readSlowly('/v1/messages/batches/b/results', UPSTREAM_TIMEOUT_MS * CLIENT_STALL_FACTOR * 3)
+    await new Promise(r => setTimeout(r, 200)) // the request has reached the provider
+    const closed = await Promise.race([upstreamClosed, new Promise<boolean>(r => setTimeout(() => r(false), 3500))])
+    expect(closed).toBe(true)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(UPSTREAM_TIMEOUT_MS * CLIENT_STALL_FACTOR * 0.9)
+    expect((await client).bytes).toBeLessThan(LARGE)
   })
 
   it('still answers when the upstream stalls before any headers', async () => {

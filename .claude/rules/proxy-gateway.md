@@ -118,6 +118,14 @@ Rules that must not regress:
   `proxy.upstreamTimeoutMs` (`closeSilentClients`): the inner server only receives
   handed-over connections, so its own header and request timeouts never start. A
   client waiting for its answer stays open. Same test file.
+- A client that stops reading its answer is not a silent provider (#1087,
+  `src/proxy/clientStall.ts`, both surfaces): the provider's idle timer stops
+  while its connection is paused for the client (`idleOnlyWhileRead`; the
+  proxy's `feedLines`), and a client that takes nothing for
+  `CLIENT_STALL_FACTOR` (5) times `proxy.upstreamTimeoutMs` while bytes wait
+  for it is closed (`limitClientStall`). Pinned by
+  `test/gateway/gateway-client-stall-1087.e2e.test.ts` and
+  `test/proxy/proxy-upstream-stall.e2e.test.ts`.
 - Detection runs once, on the complete buffered body. Do not bring back a
   per-chunk "partial" scan: it cannot tell a user prompt from the system
   prompt or a tool result, so it refused requests the full scan passes
