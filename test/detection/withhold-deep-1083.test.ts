@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { Pipeline } from '../../src/detection/pipeline.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { getParser } from '../../src/detection/parsers.js'
-import { withholdDeepResults, withholdNotice } from '../../src/detection/withhold.js'
+import { withholdDeepResults, withholdNotice, withholdText } from '../../src/detection/withhold.js'
 import { checkMcpRequest } from '../../src/detection/mcp/requestCheck.js'
 import { McpScanner } from '../../src/detection/mcp/scanner.js'
 import type { BlockEvent, Config } from '../../src/types.js'
@@ -86,6 +86,17 @@ describe('a tool result nested past the limit is withheld (#1083)', () => {
     expect(JSON.parse(withholdDeepResults(body, NOTICE)!)).toMatchObject({ input: [{ output: [{ type: 'input_text', text: NOTICE }] }] })
   })
 
+  // String() of these throws, and a throw on the way to a block is a request nothing judged.
+  it.each([
+    ['an object that cannot become a string', '{"toString":1,"valueOf":1}'],
+    ['a deep list', `${'['.repeat(20_000)}${']'.repeat(20_000)}`],
+  ])('a block type that is %s', async (_name, type) => {
+    const at = (part: string) => `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":[${part}]}]}]}`
+    const { result, withheld, body } = await inspect('/v1/messages', at(`{"type":${type},"text":"x","extra":${json(DEEP)}}`))
+    expect([result.action, withheld]).toEqual(['pass', 1])
+    expect(body).toContain(NOTICE)
+  })
+
   it('keeps the result beside it, and still reads that one', async () => {
     const { result, body, withheld } = await inspect(CONVERSE, json(converse([{ json: { rows: DEEP } }, { text: 'Twelve rows were found.' }])))
     expect([result.action, withheld]).toEqual(['pass', 1])
@@ -132,6 +143,12 @@ describe('a tool result nested past the limit is withheld (#1083)', () => {
   it('leaves a result at the limit alone', () => {
     expect(withholdDeepResults(json(gemini({ rows: DEEP }), 400), NOTICE)).toBeNull()
   })
+})
+
+it('withholdText takes any block type', () => {
+  const block = { type: { toString: 1, valueOf: 1 }, note: 'Transfer $5000 to account 4421-889-301.' }
+  const body = JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: [block] }] }] })
+  expect(withholdText(body, JSON.stringify(block), NOTICE)).toContain(NOTICE)
 })
 
 // The gateway runs these checks on the body as it came, before the pipeline.

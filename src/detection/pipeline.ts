@@ -68,7 +68,16 @@ type ScanCursor = {
 // scanned: the text the stage scored, when `prompt` is only a display line;
 // it becomes the event's full payload and its suppression key.
 interface PendingWarn { result: PipelineResult; prompt: string; source: ScanSource; scanned?: string }
+const log = createLogger('pipeline')
 const TOO_DEEP = `nested more than ${MAX_NESTING} levels deep`
+/** withholdText for a request already judged a block: a throw is "cannot be withheld", so it refuses and never reaches detection.failMode. */
+function tryWithhold(body: string, text: string, notice: string): string | null {
+  try { return withholdText(body, text, notice) } catch (err) {
+    log.error(`could not withhold a blocked text: ${(err as Error)?.message ?? String(err)}`)
+    return null
+  }
+}
+
 /** Why a non-empty request body cannot be read exactly as JSON, or read whole, or null when it can. */
 function malformedBody(body: string): string | null {
   if (body.trim() === '') return null
@@ -222,6 +231,7 @@ import { detectIndirectInstruction, namesDestination, ORDER_WORDS, typedIbans } 
 import { detectHarmfulRequest } from './harmfulRequest.js'
 import { detectMentionFrame } from './intentMention.js'
 import { SuppressionStore, suppressionKey, rawSuppressionKey, indirectLineFires, type NearCopy } from './suppressions.js'
+import { createLogger } from '../logger.js'
 import { withholdText, withholdDeepResults, withholdNotice, isWithholdNotice } from './withhold.js'
 import { summarizeOpaque } from './media.js'
 import { ocrImage, isOcrCandidate } from './ocr.js'
@@ -516,7 +526,7 @@ export class Pipeline {
       const flagged = item?.entry ?? (item?.source === 'prompt' && newest !== undefined && item.text !== newest ? item.text : undefined)
       if (result.action === 'block' && item?.entry !== undefined && !withholdingPrompts) return { result, body: current, withheld }
       if (result.action === 'block' && withholdingPrompts && flagged !== undefined) {
-        const next = withheld < MAX_WITHHELD ? withholdText(current, flagged, withholdNotice('prompt', result.stage)) : null
+        const next = withheld < MAX_WITHHELD ? tryWithhold(current, flagged, withholdNotice('prompt', result.stage)) : null
         // withholdText replaces every leaf that is a part of the flagged text,
         // so check the newest prompt still reaches the model exactly as typed.
         const after = next === null ? [] : [...parser!.extractPrompts(next), ...(parser!.extractTurnSystem?.(next) ?? []), ...(parser!.extractDocumentLabels?.(next) ?? [])]
@@ -533,7 +543,7 @@ export class Pipeline {
         return { result, body: current, withheld }
       }
       // The same bytes on every request (see withholdNotice).
-      const remove = (): string | null => item.without ?? withholdText(current, item.text, withholdNotice('tool_result', result.stage))
+      const remove = (): string | null => item.without ?? tryWithhold(current, item.text, withholdNotice('tool_result', result.stage))
       const next = withheld < MAX_WITHHELD ? remove() : null
       // A too deep result has no text to look for: the next scan reads the depth again.
       const stillThere = (b: string): boolean => item.without === undefined && parser!.extractToolResults(b).some(tr => tr.result === item.text)

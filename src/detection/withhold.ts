@@ -146,7 +146,8 @@ const MAX_NODE_DEPTH = 8
 function nodeReplacement(holder: Record<string, unknown>, key: string, node: unknown, text: string): unknown {
   if (Array.isArray(holder)) {
     if (!node || typeof node !== 'object' || !('type' in node)) return { text }
-    return { type: String(node.type).startsWith('input_') ? 'input_text' : 'text', text }
+    // Never coerced: the value is the client's, and String() of an object can throw.
+    return { type: typeof node.type === 'string' && node.type.startsWith('input_') ? 'input_text' : 'text', text }
   }
   if (key === 'response') return { output: text }
   return { text }
