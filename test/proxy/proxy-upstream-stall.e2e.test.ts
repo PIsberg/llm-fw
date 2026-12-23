@@ -379,9 +379,9 @@ describe('Proxy: an upstream that stalls or dies (#531, proxy half)', { timeout:
     behaviour = 'large-batch-results'
     upstreamClosed = new Promise(() => {})
     const started = Date.now()
-    const client = readSlowly('/v1/messages/batches/b/results', UPSTREAM_TIMEOUT_MS * CLIENT_STALL_FACTOR * 3)
+    const client = readSlowly('/v1/messages/batches/b/results', UPSTREAM_TIMEOUT_MS * CLIENT_STALL_FACTOR * 4)
     await new Promise(r => setTimeout(r, 200)) // the request has reached the provider
-    const closed = await Promise.race([upstreamClosed, new Promise<boolean>(r => setTimeout(() => r(false), 3500))])
+    const closed = await Promise.race([upstreamClosed, new Promise<boolean>(r => setTimeout(() => r(false), UPSTREAM_TIMEOUT_MS * CLIENT_STALL_FACTOR * 3.4))])
     expect(closed).toBe(true)
     expect(Date.now() - started).toBeGreaterThanOrEqual(UPSTREAM_TIMEOUT_MS * CLIENT_STALL_FACTOR * 0.9)
     expect((await client).bytes).toBeLessThan(LARGE)

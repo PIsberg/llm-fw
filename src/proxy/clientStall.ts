@@ -9,14 +9,22 @@ import type http from 'node:http'
  * its own, longer, since a script may well work for minutes between two reads.
  */
 
-/** A client that takes nothing for this many times `upstreamTimeoutMs` is closed. */
+/**
+ * A client that takes nothing is closed after this many times
+ * `upstreamTimeoutMs`, or up to twice that: see limitClientStall.
+ */
 export const CLIENT_STALL_FACTOR = 5
 
 /**
  * Close `res` when its client has taken nothing for the limit while bytes wait
- * for it. The socket's own timer does the counting: Node starts it again on a
- * write and whenever part of a pending write has gone out, so a slow client
- * that keeps reading stays, and so does one that waits for a silent provider.
+ * for it. A client that waits for a silent provider stays. The socket's own
+ * timer does the counting, which has two consequences:
+ *
+ * - Node starts it again, once and unannounced, when less is queued than the
+ *   last write held, so the limit falls between one and two times its value.
+ * - Progress inside one write is not seen over TLS or on Windows, and Node
+ *   merges a backlog into one write. A client that reads without a pause is
+ *   closed all the same when a single such write takes longer than the limit.
  */
 export function limitClientStall(res: http.ServerResponse, upstreamTimeoutMs: number, onStall: (waitedMs: number) => void): void {
   if (upstreamTimeoutMs <= 0) return

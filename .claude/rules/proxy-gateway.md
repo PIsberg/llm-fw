@@ -122,8 +122,8 @@ Rules that must not regress:
   `src/proxy/clientStall.ts`, both surfaces): the provider's idle timer stops
   while its connection is paused for the client (`idleOnlyWhileRead`; the
   proxy's `feedLines`), and a client that takes nothing for
-  `CLIENT_STALL_FACTOR` (5) times `proxy.upstreamTimeoutMs` while bytes wait
-  for it is closed (`limitClientStall`). Pinned by
+  `CLIENT_STALL_FACTOR` (5) times `proxy.upstreamTimeoutMs`, up to twice that, while
+  bytes wait for it is closed (`limitClientStall`). Pinned by
   `test/gateway/gateway-client-stall-1087.e2e.test.ts` and
   `test/proxy/proxy-upstream-stall.e2e.test.ts`.
 - Detection runs once, on the complete buffered body. Do not bring back a

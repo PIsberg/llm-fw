@@ -15,7 +15,7 @@ import type { Config } from '../../src/types.js'
  * provider's connection then, whose idle timer went on running and ended the
  * answer as if the provider had gone silent. The timer now stops while the
  * answer waits on the client, and a client that takes nothing for
- * CLIENT_STALL_FACTOR times that limit is closed.
+ * at least CLIENT_STALL_FACTOR times that limit is closed.
  */
 
 vi.spyOn(Pipeline.prototype, 'init').mockResolvedValue(undefined)
@@ -29,6 +29,10 @@ const TOKEN = 'client-stall-token'
 const GATEWAY_PORT = 18_297
 const UPSTREAM_TIMEOUT_MS = 400
 const STALL_MS = UPSTREAM_TIMEOUT_MS * CLIENT_STALL_FACTOR
+/** The limit falls between STALL_MS and twice that (clientStall.ts), so a client is closed by now. */
+const STALLED_BY_MS = STALL_MS * 3
+/** Later still: a client that is not closed by the limit is caught, not cut by the provider's own timer. */
+const AWAY_MS = STALL_MS * 3.5
 /** Far more than the socket buffers on the way hold, so the provider is paused. */
 const SIZE = 48 * 1024 * 1024
 
@@ -149,9 +153,9 @@ describe('Gateway: a client that stops reading its answer (#1087)', { timeout: 4
     kind = k
     neverEnds = true
     const started = Date.now()
-    const client = slowClient(STALL_MS * 1.75)
+    const client = slowClient(AWAY_MS)
     await new Promise(r => setTimeout(r, 200)) // the request has reached the provider
-    const gone = await Promise.race([providerGone, new Promise<number>(r => setTimeout(() => r(0), 7_000))])
+    const gone = await Promise.race([providerGone, new Promise<number>(r => setTimeout(() => r(0), STALLED_BY_MS))])
     expect(gone).toBeGreaterThan(0)
     expect(gone - started).toBeGreaterThanOrEqual(STALL_MS * 0.9)
     expect((await client).outcome).toBe('aborted')
@@ -162,7 +166,7 @@ describe('Gateway: a client that stops reading its answer (#1087)', { timeout: 4
   it('drops a finished stream its client never reads', async () => {
     kind = 'sse'
     neverEnds = false
-    const seen = await slowClient(STALL_MS * 2)
+    const seen = await slowClient(AWAY_MS)
     expect(seen.outcome).toBe('aborted')
     expect(seen.bytes).toBeLessThan(SIZE)
   })
