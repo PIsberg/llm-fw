@@ -48,6 +48,7 @@ import { ExfilStreamHold } from './streamExfil.js'
 import { ResponseGuard, type ResponseScope } from './responseGuard.js'
 import { EventStreamForward } from './eventStreamForward.js'
 import { BatchResultsGuard, isBatchResultsPath, BATCH_RANGE_HEADERS } from './batchResults.js'
+import { limitClientStall } from './clientStall.js'
 import { EventStreamReader, eventStreamException, eventStreamKind } from './eventStreamText.js'
 import { streamErrorEvent } from './streamError.js'
 import { getLlmFwDir } from '../config/paths.js'
@@ -92,14 +93,21 @@ function endFailedResponse(res: http.ServerResponse): void {
  * but holds its socket and whatever body arrived. The server's own header and
  * request timeouts never run here: they start on 'listening', and this server only
  * ever receives connections handed to it. A client waiting for its answer is
- * silent too, and that wait is the upstream timer's to bound, so it stays open.
+ * silent too, and that wait is the upstream timer's to bound, so it stays open;
+ * one that has stopped reading its answer gets the longer limit of
+ * limitClientStall (#1087).
  */
 function closeSilentClients(server: http.Server, idleMs: number): void {
   if (idleMs <= 0) return
   let active: { req: http.IncomingMessage; res: http.ServerResponse } | null = null
-  server.on('request', (req, res) => { active = { req, res } })
+  server.on('request', (req, res) => {
+    active = { req, res }
+    req.once('end', () => {
+      limitClientStall(res, idleMs, (ms) => { log.warn(`client took nothing of its answer for ${ms}ms: closed`) })
+    })
+  })
   server.setTimeout(idleMs, socket => {
-    const waitingForAnswer = active !== null && active.req.complete && !active.res.writableEnded
+    const waitingForAnswer = active !== null && active.req.complete && !active.res.writableFinished
     if (!waitingForAnswer) socket.destroy()
   })
 }

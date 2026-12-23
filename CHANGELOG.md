@@ -21,6 +21,7 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 ### Fixed
 
 - **CI finds the embedding model again after a version bump.** Its cache was keyed on `package-lock.json` alone, so every release branch downloaded 746 MB again and failed when Hugging Face was down. Each cache step now falls back to the newest copy.
+- **A client that pauses while it reads a large answer gets all of it (#1087).** A script that did slow work between two reads lost the rest after `proxy.upstreamTimeoutMs` (2 minutes by default). The gateway took the provider it had paused for a silent one, and the proxy took a client that had not collected a finished answer for a silent one. Neither happens now. A client that takes nothing at all for five to ten times that limit (10 to 20 minutes by default) is closed, and the provider's connection with it; before, a stream or a batch results file waited for it without end.
 - **A gateway tenant that only observes keeps its tool calls (#1085).** With `enforcement: observe` on the tenant and the deployment enforcing, the MCP gate still took blocked tool calls out of the tenant's answers. It now reports them and changes nothing, as the other response checks did.
 
 ## [0.9.11] - 2026-12-23
