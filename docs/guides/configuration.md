@@ -828,7 +828,7 @@ Two neighboring escape hatches are unrelated to pipeline errors: `proxy.bypass` 
 | Situation | What happens | | Where |
 | --- | --- | --- | --- |
 | The detection pipeline throws | Refused with the block status, or forwarded with an `error` event under `failMode: open` | closed by default | `proxy.ts`, `gateway.ts` |
-| A body sent to a parsed endpoint is not valid JSON, repeats a key, or nests more than 512 levels deep | Refused, stage `malformed-body` | closed | `pipeline.ts` |
+| A body sent to a parsed endpoint is not valid JSON, repeats a key, or nests more than 512 levels deep | Refused, stage `malformed-body`; a tool result that nests too deep is withheld instead, under the default `onBlock: withhold` | closed | `pipeline.ts` |
 | A JSON `POST` to an intercepted host on a path no parser reads | Forwarded, with an `unparsed` warn event | open | `proxy.ts` |
 | A request `Content-Encoding` llm-fw cannot decode, or a chain of more than 3 | `415`; a corrupt body `400`; one that expands past `proxy.maxBodyBytes`, or past 128 MiB when that is `0` (#861), `413` | closed | `contentEncoding.ts` |
 | A request body over `proxy.maxBodyBytes` (`0` means no cap, on every path that reads the setting) | `413` | closed | `proxy.ts`, `gateway.ts` |

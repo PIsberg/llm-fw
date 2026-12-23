@@ -9,6 +9,10 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ## [Unreleased]
 
+### Changed
+
+- **A tool result nested more than 512 levels deep is withheld instead of refusing the request (ruleset 2026.12.36, #1083).** An agent resends its history, so one such result refused every later request of the session. The part that is too deep is now replaced by the usual notice and the rest is scanned. Depth anywhere else, in a prompt, a tool call or a schema, still refuses, and so does `onBlock: refuse`.
+
 ## [0.9.11] - 2026-12-23
 
 ### Upgrade notes

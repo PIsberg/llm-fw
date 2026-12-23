@@ -127,7 +127,8 @@ first, so the boundary is the set of fields llm-fw extracts:
   key, is refused with stage `malformed-body`, since a provider might read
   what `JSON.parse` did not (`src/detection/jsonStrict.ts`). So is one nested
   more than 512 levels deep, which a parser could run out of stack on and
-  read as empty.
+  read as empty. If only tool results go that deep, those parts are withheld
+  instead.
 - **Paths are matched canonically.** `/v1//messages` and `/v1/%6Dessages` are
   the Messages API (`src/detection/canonicalPath.ts`).
 - **Compressed bodies are decoded first**, and refused when undecodable

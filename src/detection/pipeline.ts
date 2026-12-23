@@ -68,6 +68,7 @@ type ScanCursor = {
 // scanned: the text the stage scored, when `prompt` is only a display line;
 // it becomes the event's full payload and its suppression key.
 interface PendingWarn { result: PipelineResult; prompt: string; source: ScanSource; scanned?: string }
+const TOO_DEEP = `nested more than ${MAX_NESTING} levels deep`
 /** Why a non-empty request body cannot be read exactly as JSON, or read whole, or null when it can. */
 function malformedBody(body: string): string | null {
   if (body.trim() === '') return null
@@ -76,9 +77,9 @@ function malformedBody(body: string): string | null {
   } catch {
     return 'not valid JSON'
   }
-  if (nestsDeeperThan(body, MAX_NESTING)) return `nested more than ${MAX_NESTING} levels deep`
   const key = duplicateKey(body)
-  return key === null ? null : `key ${JSON.stringify(key.slice(0, 64))} appears twice in one object`
+  if (key !== null) return `key ${JSON.stringify(key.slice(0, 64))} appears twice in one object`
+  return nestsDeeperThan(body, MAX_NESTING) ? TOO_DEEP : null
 }
 
 /** a[0], b[0], a[1], b[1], ..., then whatever is left of the longer list. */
@@ -221,7 +222,7 @@ import { detectIndirectInstruction, namesDestination, ORDER_WORDS, typedIbans } 
 import { detectHarmfulRequest } from './harmfulRequest.js'
 import { detectMentionFrame } from './intentMention.js'
 import { SuppressionStore, suppressionKey, rawSuppressionKey, indirectLineFires, type NearCopy } from './suppressions.js'
-import { withholdText, withholdNotice, isWithholdNotice } from './withhold.js'
+import { withholdText, withholdDeepResults, withholdNotice, isWithholdNotice } from './withhold.js'
 import { summarizeOpaque } from './media.js'
 import { ocrImage, isOcrCandidate } from './ocr.js'
 import { transcribeAudio, isTranscribeCandidate, MAX_TRANSCRIBE_CLIPS } from './transcribe.js'
@@ -532,7 +533,9 @@ export class Pipeline {
         return { result, body: current, withheld }
       }
       // The same bytes on every request (see withholdNotice).
-      const next = withheld < MAX_WITHHELD ? withholdText(current, item.text, withholdNotice('tool_result', result.stage)) : null
+      const notice = withholdNotice('tool_result', result.stage)
+      const remove = (): string | null => (result.stage === 'malformed-body' ? withholdDeepResults(current, notice) : withholdText(current, item.text, notice))
+      const next = withheld < MAX_WITHHELD ? remove() : null
       if (next === null || !parser || parser.extractToolResults(next).some(tr => tr.result === item.text)) {
         this.emit({ ...result, withheld: false }, meta, `[not withheld] tool output could not be removed from the request, so it was refused`, 'tool_result', null)
         return { result, body: current, withheld: 0 }
@@ -570,6 +573,12 @@ export class Pipeline {
     const malformed = malformedBody(body)
     if (malformed) {
       const result: PipelineResult = { action: 'block', stage: 'malformed-body', score: 100, similarity: 0 }
+      // Depth inside a tool result only: inspect() withholds that result (#1083).
+      if (malformed === TOO_DEEP && meta.withholding && withholdDeepResults(body, '') !== null) {
+        at.item = { text: TOO_DEEP, source: 'tool_result' }
+        this.emit(result, meta, `tool output ${TOO_DEEP}`, 'tool_result', null)
+        return result
+      }
       this.emit(result, meta, `request body refused: ${malformed}`, 'document', null)
       return result
     }

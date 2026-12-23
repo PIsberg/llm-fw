@@ -14,6 +14,7 @@
 // is still there, so a shape this does not reach fails closed.
 
 import type { PipelineResult } from '../types.js'
+import { MAX_NESTING } from './jsonStrict.js'
 
 /** What replaces every part of a withheld text after the first. */
 export const WITHHELD_MARKER = '[withheld]'
@@ -146,6 +147,52 @@ function nodeReplacement(holder: Record<string, unknown>, key: string, node: unk
   if (Array.isArray(holder)) return node && typeof node === 'object' && 'type' in node ? { type: 'text', text } : { text }
   if (key === 'response') return { output: text }
   return { text }
+}
+
+/** Whether `value` nests more than `levels` containers deep, itself included. Its own stack, since recursion is what such a value exhausts. */
+function nestsPast(value: unknown, levels: number): boolean {
+  const stack: [node: unknown, level: number][] = [[value, 1]]
+  for (let top = stack.pop(); top; top = stack.pop()) {
+    const [node, level] = top
+    if (!node || typeof node !== 'object') continue
+    if (level > levels) return true
+    for (const child of Object.values(node)) if (child && typeof child === 'object') stack.push([child, level + 1])
+  }
+  return false
+}
+
+/** The keys that lead to a tool result's output, in every format; a value under any other key is output or an odd field, and goes whole. */
+const OUTPUT_PATH: ReadonlySet<string> = new Set([...TOOL_RESULT_KEYS, 'content', 'output', 'outputs', 'parts'])
+/** Deeper than any format puts a tool result (a batch: 10). Bounds the recursion below. */
+const MAX_RESULT_DEPTH = 16
+
+/**
+ * `body` with `notice` in place of each part of a tool result that takes it
+ * past MAX_NESTING (#1083). An agent resends its history, so refusing for one
+ * refused the rest of the session. Null when nothing was replaced, or when the
+ * body nests too deep somewhere else, which no notice may stand in for: a
+ * prompt, a tool call or a schema.
+ */
+export function withholdDeepResults(body: string, notice: string): string | null {
+  let data: unknown
+  try { data = JSON.parse(body) } catch { return null }
+  let replaced = false
+  // `depth`: the containers around holder[key]. `list`: the key `holder` itself has.
+  const visit = (holder: Record<string, unknown>, key: string, depth: number, list: string, inResult: boolean): void => {
+    const value = holder[key]
+    if (!value || typeof value !== 'object' || !nestsPast(value, MAX_NESTING - depth)) return
+    if (inResult && (depth >= MAX_RESULT_DEPTH || !OUTPUT_PATH.has(key))) {
+      holder[key] = nodeReplacement(holder, key, value, notice)
+      replaced = true
+      return
+    }
+    if (depth >= MAX_RESULT_DEPTH) return
+    // Cohere v1 sends each tool result as an element of `tool_results`.
+    const result = inResult || list === 'tool_results' || isToolResultBlock(value as Record<string, unknown>)
+    for (const k of Object.keys(value)) visit(value as Record<string, unknown>, k, depth + 1, key, result)
+  }
+  visit({ body: data }, 'body', 0, '', false)
+  return replaced && !nestsPast(data, MAX_NESTING) ? JSON.stringify(data) : null
 }
 
 /**
