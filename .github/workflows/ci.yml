@@ -90,6 +90,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.hf-model-cache
           key: llm-fw-model-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-whisper
+          restore-keys: llm-fw-model-${{ runner.os }}-
 
       # test/modules/leanCtx.real.test.ts runs the lean-ctx module against
       # the real lean-ctx and skips where none is installed. Pinned by version
@@ -176,6 +177,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.hf-model-cache
           key: llm-fw-model-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-whisper
+          restore-keys: llm-fw-model-${{ runner.os }}-
 
       - name: Run E2E tests
         run: npm run test:e2e
@@ -217,6 +219,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.hf-model-cache
           key: llm-fw-model-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-whisper
+          restore-keys: llm-fw-model-${{ runner.os }}-
 
       - name: Pack, install with --ignore-scripts, and scan
         env:
@@ -341,6 +344,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.hf-model-cache
           key: llm-fw-model-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-whisper
+          restore-keys: llm-fw-model-${{ runner.os }}-
 
       - name: Scenario A — Performance (benign-only stress, small CI values)
         run: npm run test:load:perf

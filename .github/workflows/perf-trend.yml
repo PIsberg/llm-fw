@@ -59,6 +59,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.hf-model-cache
           key: llm-fw-model-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-whisper
+          restore-keys: llm-fw-model-${{ runner.os }}-
 
       - name: Fetch trend history
         run: |

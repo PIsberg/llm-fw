@@ -20,6 +20,7 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ### Fixed
 
+- **CI finds the embedding model again after a version bump.** Its cache was keyed on `package-lock.json` alone, so every release branch downloaded 746 MB again and failed when Hugging Face was down. Each cache step now falls back to the newest copy.
 - **A gateway tenant that only observes keeps its tool calls (#1085).** With `enforcement: observe` on the tenant and the deployment enforcing, the MCP gate still took blocked tool calls out of the tenant's answers. It now reports them and changes nothing, as the other response checks did.
 
 ## [0.9.11] - 2026-12-23

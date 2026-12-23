@@ -62,6 +62,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.hf-model-cache
           key: llm-fw-model-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-whisper
+          restore-keys: llm-fw-model-${{ runner.os }}-
 
       # main is branch-protected (pull request + one approving review), so the
       # nightly run cannot commit the trend history back to it. The history
