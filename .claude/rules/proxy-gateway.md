@@ -182,7 +182,10 @@ that needs a changelog entry, not a cleanup.
   whenever a gate is on. Bedrock event streams, Cohere v1 line streams and
   untyped answers are read too (#973): Bedrock frames by `EventStreamForward`
   (`src/proxy/eventStreamForward.ts`), the proxy's own, which also watches the
-  canary there, since `guardCanary` reads SSE and JSON only. Only a compressed
+  canary there, since `guardCanary` reads SSE and JSON only. So is the results
+  file of an Anthropic message batch (#1081), picked by its path: `BatchResultsGuard`
+  (`src/proxy/batchResults.ts`) runs each line through `ResponseGuard.inspectJson`
+  and acts on that line only, never on the file. Only a compressed
   stream passes unread, on both surfaces. Pinned by
   `test/gateway/gateway-response-scan-875.e2e.test.ts` and
   `test/gateway/gateway-response-streams-973.e2e.test.ts`.

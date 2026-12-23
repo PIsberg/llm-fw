@@ -183,9 +183,6 @@ Each is a decision, with the reason, rather than an oversight:
 
 - **Response-side inspection fails open** on a response too large or
   undecodable to read: it is defence in depth behind the request side.
-- **The results file of an Anthropic message batch is not read.** The requests of
-  a batch are scanned when it is created; a tool call the model wrote in one
-  reaches the client without the response-side checks (#1081).
 - **A spent embedding budget warns rather than refuses**: the heuristic stage
   still read every byte, and refusing would break a long session resumed
   after a restart.

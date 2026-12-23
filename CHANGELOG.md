@@ -13,6 +13,10 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 - **A tool result nested more than 512 levels deep is withheld instead of refusing the request (ruleset 2026.12.36, #1083).** An agent resends its history, so one such result refused every later request of the session. The part that is too deep is now replaced by the usual notice and the rest is scanned. Depth anywhere else, in a prompt, a tool call or a schema, still refuses, and so does `onBlock: refuse`.
 
+### Security
+
+- **The results file of an Anthropic message batch goes through the response-side checks (#1081).** A batch's requests were scanned when it was created, but its answers come later as a JSON Lines file that nothing read, so a blocked tool call or an exfiltration link in one reached the client. The proxy and the gateway now read the file line by line as it streams. A block acts on the one line: a blocked tool call or a link is taken out of it, and an answer that has to be withheld becomes an `errored` result under its own `custom_id`. Every other line keeps its bytes.
+
 ## [0.9.11] - 2026-12-23
 
 ### Upgrade notes

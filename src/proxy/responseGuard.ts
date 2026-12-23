@@ -318,12 +318,13 @@ export class ResponseGuard {
   }
 
   /**
-   * A complete, decoded JSON response through the response-side gates: MCP
+   * A complete, decoded JSON answer through the response-side gates: MCP
    * tool-invocation policy (blocked calls rewritten out), the exfil scan
    * (neutralized in block mode), the tool-call argument scan and the harm
-   * scan (either may withhold the body). Returns the bytes written.
+   * scan (either may withhold the body). Returns the body to forward, or what
+   * withheld it.
    */
-  async deliverInspectedJson(text: string, status: number, headers: Record<string, string | string[]>, scope: ResponseScope, res: http.ServerResponse, parser: PayloadParser | null, mcpActive: boolean): Promise<number> {
+  async inspectJson(text: string, scope: ResponseScope, parser: PayloadParser | null, mcpActive: boolean): Promise<{ body: string } | { withheld: { error: string; kind: string } }> {
     let finalBody = text
     if (mcpActive && parser) {
       const { decisions, blockedNames } = inspectJsonResponse(text, parser, this.mcp)
@@ -350,17 +351,28 @@ export class ResponseGuard {
     // output classifier. Buffered body → the classifier layer may block.
     const harmBlock = await this.runResponseHarmScan(finalBody, scope, true)
     if (toolUseBlock || harmBlock) {
-      const errBody = JSON.stringify({
-        error: harmBlock ? 'response blocked by output moderation' : 'response blocked by tool-call exfiltration guard',
-        kind: harmBlock ? 'response-harm' : 'tool-use-exfil',
-      })
+      return {
+        withheld: {
+          error: harmBlock ? 'response blocked by output moderation' : 'response blocked by tool-call exfiltration guard',
+          kind: harmBlock ? 'response-harm' : 'tool-use-exfil',
+        },
+      }
+    }
+    return { body: finalBody }
+  }
+
+  /** A complete, decoded JSON response, delivered as inspectJson() leaves it. Returns the bytes written. */
+  async deliverInspectedJson(text: string, status: number, headers: Record<string, string | string[]>, scope: ResponseScope, res: http.ServerResponse, parser: PayloadParser | null, mcpActive: boolean): Promise<number> {
+    const out = await this.inspectJson(text, scope, parser, mcpActive)
+    if ('withheld' in out) {
+      const errBody = JSON.stringify(out.withheld)
       res.writeHead(this.config.blockStatus ?? 422, { 'Content-Type': 'application/json' })
       res.end(errBody)
       return Buffer.byteLength(errBody)
     }
     res.writeHead(status, headers)
-    res.end(Buffer.from(finalBody, 'utf8'))
-    return Buffer.byteLength(finalBody)
+    res.end(Buffer.from(out.body, 'utf8'))
+    return Buffer.byteLength(out.body)
   }
 
   /**

@@ -40,6 +40,7 @@ import { SessionCostGates, type SessionGates } from '../detection/dos/sessionGat
 import { OutputModerationClassifier } from '../detection/outputClassifier.js';
 import { ResponseGuard, type ResponseScope } from '../proxy/responseGuard.js';
 import { inspectUpstreamResponse, type GatewayResponseInspection } from './responseScan.js';
+import { isBatchResultsPath } from '../proxy/batchResults.js';
 
 const log = createLogger('gateway');
 
@@ -504,7 +505,7 @@ export class GatewayServer {
 
   /** What the answer to this request is inspected with, or null when no response-side gate is on. */
   private responseInspection(req: http.IncomingMessage, route: GatewayRoute, tenant: Tenant | null, canaryAdded: string | null): GatewayResponseInspection | null {
-    const parser = getParser(route.upstreamPath);
+    const parser = getParser(route.upstreamPath) ?? (isBatchResultsPath(route.upstreamPath) ? getParser('/v1/messages') : null);
     const mcpActive = this.config.mcp.enabled && parser !== null;
     const scan = this.config.responseScan?.enabled === true;
     if (!mcpActive && !scan && canaryAdded === null) return null;
