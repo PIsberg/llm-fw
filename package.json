@@ -1,6 +1,6 @@
 {
   "name": "llm-fw",
-  "version": "0.9.10",
+  "version": "0.9.11",
   "description": "Local LLM prompt injection firewall",
   "author": {
     "name": "Peter Isberg",

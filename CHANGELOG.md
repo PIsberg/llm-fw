@@ -9,8 +9,19 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ## [Unreleased]
 
+## [0.9.11] - 2026-12-23
+
+### Upgrade notes
+
+**Upgrade if you use llm-fw 0.9.10 or older.** One crafted tool result could stall every client (#1079), some text in Anthropic requests was never scanned (#1080), and one provider answer could end the gateway process. No setting moved its default. Three things can behave differently.
+
+- **More of an Anthropic request is scanned.** A `role: "system"` entry among the messages, a request in a message batch, and a document's `title` and `context` can now be withheld or refused. If one was harmless, `llm-fw fp unblock <id>` lets that text through.
+- **A request body nested more than 512 levels deep is refused.** No client we know of sends one.
+- **`GET` and `HEAD` requests no longer spend the DoS limits.** See below.
+
 ### Changed
 
+- **A `GET` or `HEAD` on a model endpoint no longer counts toward the request rate, the token budget or the loop detector.** Listing message batches would otherwise have looked like an agent in a loop. Only requests that can run a model count.
 - **The Semgrep lock is at 1.190.0 (#1075).** CI tooling only; nothing here ships. Semgrep 1.190.0 still pins `mcp` 1.29.0 and `wcmatch` 8.x, so the open Dependabot alerts on those two stay (#995).
 
 ### Security
@@ -478,7 +489,8 @@ Detection moves from ruleset 2026.10.124 (0.9.4) to 2026.11.29. Measured row by 
 - **Claude Code's security reviews are no longer refused or warned for their own instructions (ruleset 2026.11.2).** One review prompt opens every request with the same fixed instructions, which name SQL injection, hardcoded passwords and `eval()`, so the harmful-request stage refused every review on that text alone, whatever the diff. The other (the changed files, then the diff) put every review at the embedding warn line, alone or inside Claude Code's session-title request. A user prompt that starts with a registered harness template is now scored without the template's fixed text. The diff and everything else in it are still scored on every stage, so a diff that carries attack text is still refused. Only the exact fixed text is removed: one character different, or a sentence where a slot (one word, or a list of file paths) is, and the prompt is scored whole. What fills a slot is still scored (ruleset 2026.11.5): a slot keeps out spaces, not words, so an override joined with underscores or written in base64 fitted the file-list slot and, in the first version, was removed with the fixed text. Further templates are entries in one list. See [Harness prompt templates](docs/guides/tuning.md#harness-prompt-templates).
 - **Gemini tool outputs held as `{ output }` or `{ error }` are scanned as text (ruleset 2026.11.1, #594).** Gemini CLI and Antigravity send tool results this way. They were read as JSON, so every line break became the two characters `\n` and a rule anchored on a line start never matched (as #292 was for Anthropic). Any other response shape is still scanned as JSON, so no field goes unscanned.
 
-[Unreleased]: https://github.com/PIsberg/llm-fw/compare/v0.9.10...HEAD
+[Unreleased]: https://github.com/PIsberg/llm-fw/compare/v0.9.11...HEAD
+[0.9.11]: https://github.com/PIsberg/llm-fw/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/PIsberg/llm-fw/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/PIsberg/llm-fw/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/PIsberg/llm-fw/compare/v0.9.7...v0.9.8

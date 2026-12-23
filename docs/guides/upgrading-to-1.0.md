@@ -79,6 +79,9 @@ Each can be put back with the setting named.
   (0.9.10): instructions hidden by encoding, payments redirected to a named
   account, a conversation or sensitive data sent to an outside address, and
   text that gives the agent a new role or claims to come from its user.
+- **More of an Anthropic request is scanned** (0.9.11): system entries among the
+  messages, message batches, and a document's title and context.
+- **A request body nested more than 512 levels deep is refused** (0.9.11).
 - **False-positive marks for ASCII smuggling** made before 0.9.5 no longer
   apply; mark the block again.
 
