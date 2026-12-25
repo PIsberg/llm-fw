@@ -230,6 +230,40 @@ test.describe('Modules tab (#341)', () => {
     await expect(page.locator('.module-card[data-module="token-pruner"] .module-card-detail')).toHaveCount(0)
   })
 
+  // Provider Costs shows a table per period. One click from the opened
+  // dashboard (Modules) reaches the most expensive model of the last 7 days.
+  test('001 FR-015 SC-006: shows a module\'s tables with title, columns, rows and notes, escaped', async ({ page }) => {
+    const columns = ['Provider', 'Model', 'Answers', 'Input', 'Cache read', 'Cache write', 'Cache write (long)', 'Output', 'Cost']
+    const dearest = ['Anthropic', 'claude-<b>dear</b>', '3', '1,000', '0', '0', '0', '500', '$12.50']
+    const week = [dearest, ['OpenAI', 'gpt-cheap', '1', '10', '0', '0', '0', '5', '<$0.0001'], ['Total', '', '4', '1,010', '0', '0', '0', '505', '$12.50']]
+    await page.route('**/api/modules', async (route: Route) => {
+      const base = JSON.parse(modulesBody({ saved: 0, original: 0, pct: 0 }))
+      base.modules.push({
+        id: 'provider-costs', name: 'Provider Costs', enabled: true, description: 'What each provider and model costs',
+        totalInvocations: 4, tokensOriginal: 0, tokensPruned: 0, tokensSaved: 0, percentSaved: 0, recentEvents: [], kpis: [],
+        tables: [
+          { title: 'Today', columns, rows: [], notes: ['No answers yet'] },
+          { title: 'Last 7 days', columns, rows: week, notes: ['OpenAI: 2 answers not measured (<i>cut off</i>)'] },
+        ],
+      })
+      await route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(base) })
+    })
+    await page.goto('/')
+    await page.click('button:has-text("Modules")')
+
+    const card = page.locator('.module-card[data-module="provider-costs"]')
+    const table = card.getByRole('table', { name: 'Last 7 days' })
+    await expect(table.getByRole('columnheader')).toHaveText(columns)
+    await expect(table.getByRole('row')).toHaveCount(1 + week.length)
+    for (const [i, cells] of week.entries()) await expect(table.getByRole('row').nth(1 + i).getByRole('cell')).toHaveText(cells)
+    await expect(table.getByRole('cell', { name: 'claude-<b>dear</b>' })).toBeVisible()
+    await expect(card.getByText('Last 7 days', { exact: true })).toBeVisible()
+    await expect(card.getByText('No answers yet', { exact: true })).toBeVisible()
+    await expect(card.getByText('OpenAI: 2 answers not measured (<i>cut off</i>)', { exact: true })).toBeVisible()
+    await expect(card.locator('b, i')).toHaveCount(0)
+    await expect(page.locator('.module-card[data-module="token-pruner"] table')).toHaveCount(0)
+  })
+
   // #354: a module's options are edited on its card and saved together; the
   // server's validation error is shown next to the Save button.
   test('edits a module\'s options on its card and shows the server\'s answer', async ({ page }) => {

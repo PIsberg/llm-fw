@@ -139,6 +139,20 @@ describe('CostLedger: the saved file', () => {
   const opened = () => { const ledger = new CostLedger(); ledger.persistTo(file); return ledger }
   const saved = () => JSON.parse(fs.readFileSync(file, 'utf8')) as { version: number; days: Array<{ day: string; rows: unknown[] }> }
 
+  // A provider's count may be any number; two of these add up to Infinity,
+  // which JSON writes as null.
+  it('001 SC-007: counts too large to add up do not cost the figures around them', () => {
+    const ledger = opened()
+    ledger.add(day(), 'OpenAI', 'gpt-example', ONE, usd(0.5))
+    for (let i = 0; i < 2; i++) ledger.add(day(), 'Custom', 'huge', tokens({ inputTokens: Number.MAX_VALUE, outputTokens: Number.MAX_VALUE }), usd(null))
+    for (let i = 0; i < 2; i++) ledger.add(day(), 'Custom', 'dear', ONE, usd(Number.MAX_VALUE))
+    ledger.flush()
+    const again = opened().days(day())
+    expect(warn).not.toHaveBeenCalled()
+    expect(again[0]!.rows).toContainEqual(row('OpenAI', 'gpt-example'))
+    expect(again).toEqual(ledger.days(day()))
+  })
+
   it('001 FR-018 SC-007: is written at most 5 seconds after a change, however often it changes', () => {
     const ledger = opened()
     ledger.add(day(), 'OpenAI', 'gpt-example', ONE, usd(0.5))

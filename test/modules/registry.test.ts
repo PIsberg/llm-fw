@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { ModuleManager } from '../../src/modules/registry.js'
 import type { GatewayModule, GatewayModuleContext, ModuleTransformResult, ModuleStats } from '../../src/modules/types.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
@@ -374,5 +374,55 @@ describe('ModuleManager.close (#863)', () => {
     mm.register(mod('d', () => { closed.push('d') }) as never)
     expect(() => mm.close()).not.toThrow()
     expect(closed).toEqual(['a', 'd'])
+  })
+})
+
+// An answer the tap could not hand over: too large to keep, or not whole.
+describe('ModuleManager.observeUnread', () => {
+  const ctx: GatewayModuleContext = { target: 'api.openai.com', method: 'POST', path: '/v1/chat/completions', isLlmRequest: true, parser: null }
+  const response = (over: Partial<{ headersSent: boolean; statusCode: number; writableEnded: boolean }> = {}) =>
+    ({ headersSent: true, statusCode: 200, writableEnded: true, ...over })
+  class Unread extends DummyUppercaseModule {
+    observeUnread = vi.fn()
+  }
+  const manage = (...modules: GatewayModule[]) => {
+    const mgr = new ModuleManager(undefined, false)
+    for (const mod of modules) mgr.register(mod)
+    return mgr
+  }
+
+  it.each([
+    [true, 'not readable'],
+    [false, 'cut off'],
+  ])('001 FR-004: tells the modules once why (ended: %s: %s)', (writableEnded, reason) => {
+    const mod = new Unread()
+    manage(mod).observeUnread(ctx, response({ writableEnded }))
+    expect(mod.observeUnread.mock.calls).toEqual([[ctx, reason]])
+  })
+
+  it('001 FR-004: says nothing of an answer that never began or was no success', () => {
+    const mod = new Unread()
+    const mgr = manage(mod)
+    mgr.observeUnread(ctx, response({ headersSent: false, writableEnded: false }))
+    for (const statusCode of [101, 302, 404, 500]) mgr.observeUnread(ctx, response({ statusCode }))
+    expect(mod.observeUnread).not.toHaveBeenCalled()
+    mgr.observeUnread(ctx, response({ statusCode: 201 }))
+    expect(mod.observeUnread).toHaveBeenCalledTimes(1)
+  })
+
+  it('001 FR-001: does not call a module that is off, or one without the hook', () => {
+    const off = new Unread()
+    off.enabled = false
+    expect(() => { manage(off, new DummyUppercaseModule()).observeUnread(ctx, response()) }).not.toThrow()
+    expect(off.observeUnread).not.toHaveBeenCalled()
+  })
+
+  it('001 FR-021: a hook that throws reaches neither the caller nor the next module', () => {
+    const bad = new Unread()
+    bad.observeUnread.mockImplementation(() => { throw new Error('broken') })
+    const next = new Unread()
+    Object.assign(next, { id: 'next' })
+    expect(() => { manage(bad, next).observeUnread(ctx, response()) }).not.toThrow()
+    expect(next.observeUnread).toHaveBeenCalledTimes(1)
   })
 })

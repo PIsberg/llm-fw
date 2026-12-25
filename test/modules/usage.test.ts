@@ -347,3 +347,19 @@ describe('readAnswer: why there is no usage', () => {
     expect(usageOf({ headers: { ...answer.whole.headers, 'content-encoding': 'zstd' }, body: zstd!(answer.whole.body) })).toEqual(answer.usage)
   })
 })
+
+// A provider decides what is in an answer: lines that do not parse must not
+// each cost an exception, on the thread that serves every request.
+describe('readAnswer: an answer of lines that do not parse', () => {
+  const lines = (first: string, line: string) => first + line.repeat(Math.ceil(1024 * 1024 / line.length))
+  it.each([
+    ['one JSON object, then other lines', lines('{}\n', 'x\n')],
+    ['broken objects', lines('{}\n', '{\n')],
+    ['empty data lines', lines('', 'data:\n')],
+    ['data lines with a broken object', lines('', 'data: {\n')],
+  ])('001 SC-005: 1 MB of %s takes less than 50 ms', { timeout: LINEAR_TIME_TIMEOUT }, (_name, text) => {
+    const answer = { headers: { 'content-type': 'text/event-stream' }, body: Buffer.from(text) }
+    expect(read(answer)).toHaveProperty('unmeasured')
+    expect(underMs(50, () => read(answer))).toBeLessThan(50)
+  })
+})
