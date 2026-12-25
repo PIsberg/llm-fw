@@ -150,6 +150,10 @@ export function applyGatewayOverrides(config: Config): void {
  */
 export { lanIPv4 };
 
+export function keepProviderCosts(_modules: ModuleManager, _dir: string, _lifecycle: Lifecycle): void {
+  throw new Error('not implemented');
+}
+
 export async function run(args: string[] = []): Promise<void> {
   const standalone = isStandalone(args);
   // Said before anything binds: the proxy decompresses and TLS-verifies
