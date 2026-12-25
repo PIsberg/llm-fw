@@ -44,6 +44,19 @@ The other cases say, in the same place: `must start with <provider>/<model>`, `u
 | a config file changed while it runs | the change is not applied, the message is logged, the prices in use stay |
 | `POST /api/modules` | 400 with `{"error": "prices: <message>"}`, the prices in use stay |
 
+## The shipped list
+
+Standard rates, by these pages, all readable without a login:
+
+| Provider | Page | Beyond plain rates |
+| --- | --- | --- |
+| OpenAI | https://developers.openai.com/api/docs/pricing.md | second rates above 272,000 tokens (`above=272000`); 30-minute cache writes are `cacheWrite`, 12-hour ones `cacheWriteLong` |
+| Anthropic | https://platform.claude.com/docs/en/about-claude/pricing.md | five-minute cache writes are `cacheWrite`, one-hour ones `cacheWriteLong`; Claude Haiku 5.5 has second rates above 100,000 tokens (`above=100000`) |
+| Google | https://ai.google.dev/gemini-api/docs/pricing.md.txt | `gemini-3.8-flash` and `gemini-3.6-flash` change price on 2027-01-01 (`from=2027-01-01`) |
+| Mistral | https://docs.mistral.ai/inference/pricing.md | |
+| DeepSeek | https://api-docs.deepseek.com/quick_start/pricing | peak hours at a higher price (`tier=peak`, below) |
+| xAI | https://docs.x.ai/developers/pricing.md | second rates from 200,000 tokens (`above=199999`) |
+
 ## Which price an answer gets
 
 1. a user entry for the provider, model and tier;

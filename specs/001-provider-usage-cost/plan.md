@@ -25,7 +25,7 @@ module card, one route and one button.
 **Primary Dependencies**: none new. Reused: `src/proxy/contentEncoding.ts: decodeContentEncoding`,
 `src/detection/mcp/eventStream.ts: EventStreamDecoder`, `src/config/providers.ts: identifyService`
 
-**Storage**: `<LLM_FW_DIR>/provider-costs.json` (data-model.md)
+**Storage**: `<LLM_FW_DIR>/provider-costs.json` (contracts/provider-costs.md, Saved figures)
 
 **Testing**: vitest (unit and e2e configs), Playwright for the card
 

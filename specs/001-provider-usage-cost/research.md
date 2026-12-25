@@ -4,16 +4,8 @@ Usage formats are in contracts/usage-formats.md. This page holds what the plan's
 
 ## R1: Where the published prices are
 
-Read on 2026-12-25. Each page answers without a login, so the list can be redone at any release.
-
-| Provider | Page | What the price entry must express |
-| --- | --- | --- |
-| OpenAI | https://developers.openai.com/api/docs/pricing.md | long-prompt rates above 272,000 tokens; two cache-write lifetimes |
-| Anthropic | https://platform.claude.com/docs/en/about-claude/pricing.md | five-minute and one-hour cache writes; Haiku 5.5 has a second rate above 100,000 tokens |
-| Google | https://ai.google.dev/gemini-api/docs/pricing.md.txt | two Flash models change price on 2027-01-01 (D4) |
-| Mistral | https://docs.mistral.ai/inference/pricing.md | nothing further |
-| DeepSeek | https://api-docs.deepseek.com/quick_start/pricing | peak hours at twice the price (D1) |
-| xAI | https://docs.x.ai/developers/pricing.md | second rate from 200,000 tokens, so `above=199999` |
+The six pages and what each needs of a price entry are in contracts/price-entry.md (The shipped list), read on
+2026-12-25. Each answers without a login, so the list can be redone at any release.
 
 ## R2: One reader for both modules
 

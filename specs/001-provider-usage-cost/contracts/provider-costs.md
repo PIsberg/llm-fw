@@ -43,6 +43,26 @@ per provider and reason, `OpenAI: 2 answers not measured (no usage reported)` (`
 The dashboard shows every table without a further click, and a `Clear figures` button that asks for a
 second click and then sends `DELETE` to `clearPath`.
 
+## Saved figures
+
+`<LLM_FW_DIR>/provider-costs.json`:
+
+```json
+{ "version": 1, "days": [ { "day": "2026-12-25", "rows": [], "unmeasured": [] } ] }
+```
+
+`days` holds the same objects as `days` under API, and no other field (FR-019).
+
+| Rule | Value |
+| --- | --- |
+| Day | the machine's local date when the answer ended |
+| Row | one per provider and model within a day |
+| More than 500 pairs in a day | a new pair is added to the row with provider `other` and model `other` |
+| Model name empty, over 100 characters or with a character FR-020 does not allow | model `other` under its own provider |
+| Age | a day is kept while it is at most 90 days before today, checked when a figure is added, read or loaded |
+| Write | at most 5 seconds after a change and on a normal stop, to a `.tmp` file that is then renamed |
+| Load | a missing file: empty, no warning; anything that does not match this section: empty, one warning, and the next write replaces it |
+
 ## API
 
 Under the dashboard's access rules (token, same origin, JSON content type on `DELETE`).
