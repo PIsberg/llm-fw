@@ -294,13 +294,18 @@ function tryJson(text: string): unknown {
 // how many an answer has: 1 MB of them took over a second.
 const MAX_BROKEN = 100
 
-/** Parses the JSON objects of a stream; past MAX_BROKEN that do not parse, nothing more. */
-function objectParser(): (text: string) => unknown {
-  let broken = 0
-  return text => {
-    if (broken >= MAX_BROKEN || !text.trimStart().startsWith('{')) return undefined
+/** Parses the JSON objects of a stream until MAX_BROKEN have not parsed. */
+class ObjectParser {
+  private broken = 0
+
+  get gaveUp(): boolean {
+    return this.broken >= MAX_BROKEN
+  }
+
+  parse(text: string): unknown {
+    if (this.gaveUp || !text.trimStart().startsWith('{')) return undefined
     const data = tryJson(text)
-    if (data === undefined) broken++
+    if (data === undefined) this.broken++
     return data
   }
 }
@@ -308,13 +313,28 @@ function objectParser(): (text: string) => unknown {
 // Bedrock's streams. Under invoke, each frame holds a base64 JSON object.
 function awsEvents(body: Buffer): AnswerEvents {
   let failed = false
-  const parse = objectParser()
+  const parser = new ObjectParser()
   const events = new EventStreamDecoder().push(body).map(({ headers, payload }) => {
     if (headers[':message-type'] === 'exception' || headers[':message-type'] === 'error') failed = true
-    const data = parse(payload.toString('utf8'))
-    return isObj(data) && typeof data.bytes === 'string' ? parse(Buffer.from(data.bytes, 'base64').toString('utf8')) : data
+    const data = parser.parse(payload.toString('utf8'))
+    return isObj(data) && typeof data.bytes === 'string' ? parser.parse(Buffer.from(data.bytes, 'base64').toString('utf8')) : data
   })
   return { events, stream: true, failed }
+}
+
+// The object a line of a stream holds, after "data:" or by itself. Written to
+// skip every other line without cutting it out: an answer may have a million.
+const DATA_OBJECT = /(?<![^\n])data:[ \t]*(\{[^\n]*)/g
+const LINE_OBJECT = /(?<![^\n])(\{[^\n]*)/g
+
+function lineEvents(text: string, pattern: RegExp): AnswerEvents {
+  const events: unknown[] = []
+  const parser = new ObjectParser()
+  for (const [, object] of text.matchAll(pattern)) {
+    if (parser.gaveUp) break
+    events.push(parser.parse(object!))
+  }
+  return { events, stream: true, failed: false }
 }
 
 // Null when the text is neither JSON, one JSON object per line, nor
@@ -326,14 +346,9 @@ function textEvents(text: string): AnswerEvents | null {
     // Gemini streams a JSON array when it is not asked for server-sent events.
     if (whole !== undefined) return { events: Array.isArray(whole) ? whole : [whole], stream: Array.isArray(whole), failed: false }
     const first = trimmed.slice(0, trimmed.indexOf('\n') + 1)
-    if (!trimmed.startsWith('{') || !isObj(tryJson(first))) return null
-    const objects = trimmed.match(/(?<![^\n])\{[^\n]*/g) ?? []
-    return { events: objects.map(objectParser()), stream: true, failed: false }
+    return trimmed.startsWith('{') && isObj(tryJson(first)) ? lineEvents(trimmed, LINE_OBJECT) : null
   }
-  const data = text.split('\n').filter(line => line.startsWith('data:'))
-  if (data.length === 0) return null
-  const parse = objectParser()
-  return { events: data.map(line => parse(line.slice('data:'.length))), stream: true, failed: false }
+  return /(?<![^\n])data:/.test(text) ? lineEvents(text, DATA_OBJECT) : null
 }
 
 /**
