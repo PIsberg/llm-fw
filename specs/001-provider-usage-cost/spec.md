@@ -138,6 +138,8 @@ script.
 - More than 500 provider and model pairs in one day: the rest are added up under "other", so the totals stay right.
 - An answer that ends after midnight counts on the day it ended, in the machine's local time.
 - The module is switched off and on again: nothing is measured in between and earlier figures stay.
+- DeepSeek charges more in its published peak hours: an answer that ends in them is priced at the peak rate. The Chinese public holidays it exempts are treated as ordinary weekdays, so a cost on those days can be too high.
+- A provider has announced a price change for a coming day: the list can hold both prices, and an answer takes the one in force on the day it ends, in UTC.
 
 ## Requirements *(mandatory)*
 
@@ -151,7 +153,7 @@ script.
   proxy or the gateway, from each of the 15 built-in providers: OpenAI (with Azure OpenAI), Anthropic,
   Google (Gemini, Vertex AI and Cloud Code), Mistral, Groq, OpenRouter, Together, Fireworks, DeepSeek,
   xAI, Perplexity, Cohere, Anyscale, AWS Bedrock and HuggingFace; and from endpoints the user added.
-- **FR-003**: It MUST count uncached input, cache reads, cache writes (short-lived and one-hour apart)
+- **FR-003**: It MUST count uncached input, cache reads, cache writes (short-lived apart from long-lived, an hour or more)
   and output including reasoning, each equal to what the provider reported, and no token twice.
 - **FR-004**: Each successful model answer MUST be counted exactly once, as measured or as unmeasured
   with one reason: "no usage reported", "cut off" or "not readable".
@@ -226,6 +228,8 @@ script.
 - All shipped prices are in US dollars, the currency the six providers publish.
 - Azure OpenAI is priced as OpenAI, and Gemini on Vertex AI as Gemini, unless the user enters another price.
 - One llm-fw installation keeps its own figures; several are not added together.
+- The shipped list holds standard rates. Batch, flex, priority, fast and regional rates have no price until the user adds one.
+- A price without a cache rate charges those tokens at its input rate.
 
 ## Out of Scope
 
@@ -234,3 +238,4 @@ script.
 - Charges that are not per token (web search, images, audio minutes, storage), taxes, credits and discounts.
 - Results collected from a provider's batch service, and live voice sessions.
 - Reading a provider's billing account or invoices.
+- Embedding, reranking, image and audio calls: they add nothing and are not counted as unmeasured.
