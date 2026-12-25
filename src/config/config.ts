@@ -515,6 +515,12 @@ export const DEFAULT_CONFIG: Config = {
     usageMeter: {
       enabled: true,
     },
+    // Counts, names and amounts only. The shipped prices are in
+    // src/modules/priceList.ts; an entry here goes before them.
+    providerCosts: {
+      enabled: true,
+      prices: [],
+    },
     // Stores what people type, so it is opt-in. Memory only, secrets redacted.
     promptMonitor: {
       enabled: false,
@@ -1144,6 +1150,7 @@ const ENV_OVERRIDES: Record<string, (config: Config, value: string) => void> = {
   LLM_FW_CACHE_CONTROL_ENABLED: (c, v) => { if (c.modules?.cacheControl) c.modules.cacheControl.enabled = v === 'true'; },
   LLM_FW_RESPONSE_CACHE_ENABLED: (c, v) => { if (c.modules?.responseCache) c.modules.responseCache.enabled = v === 'true'; },
   LLM_FW_USAGE_METER_ENABLED: (c, v) => { if (c.modules?.usageMeter) c.modules.usageMeter.enabled = v === 'true'; },
+  LLM_FW_PROVIDER_COSTS_ENABLED: (c, v) => { if (c.modules?.providerCosts) c.modules.providerCosts.enabled = v === 'true'; },
   LLM_FW_PROMPT_MONITOR_ENABLED: (c, v) => { if (c.modules?.promptMonitor) c.modules.promptMonitor.enabled = v === 'true'; },
   // Task C5 — config.json hot-reload toggle (see src/config/hotReload.ts).
   LLM_FW_HOT_RELOAD: (c, v) => { c.hotReload = v === 'true'; },

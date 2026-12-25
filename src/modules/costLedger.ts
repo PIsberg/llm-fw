@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { dirname } from 'node:path'
 import { createLogger } from '../logger.js'
 import { MODEL_NAME } from './prices.js'
-import type { UnmeasuredReason, Usage } from './usage.js'
+import { capped, type UnmeasuredReason, type Usage } from './usage.js'
 
 const log = createLogger('provider-costs')
 
@@ -48,20 +48,17 @@ class Figures {
 
   addRow(row: CostRow): void {
     const key = row.provider + '\n' + row.model
-    const sum = this.rows.get(key)
-    if (!sum) {
-      this.rows.set(key, { ...row })
-      return
-    }
-    for (const field of COUNTS) sum[field] += row[field]
-    if (row.cost !== null) sum.cost = (sum.cost ?? 0) + row.cost
+    const sum = this.rows.get(key) ?? { ...row, answers: 0, input: 0, cacheRead: 0, cacheWrite: 0, cacheWriteLong: 0, output: 0, unpricedTokens: 0, cost: null }
+    for (const field of COUNTS) sum[field] = capped(sum[field] + row[field])
+    if (row.cost !== null) sum.cost = capped((sum.cost ?? 0) + row.cost)
     sum.userPrice ||= row.userPrice
+    this.rows.set(key, sum)
   }
 
   addUnmeasured(entry: Unmeasured): void {
     const key = entry.provider + '\n' + entry.reason
     const sum = this.unmeasured.get(key)
-    if (sum) sum.answers += entry.answers
+    if (sum) sum.answers = capped(sum.answers + entry.answers)
     else this.unmeasured.set(key, { ...entry })
   }
 

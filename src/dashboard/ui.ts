@@ -539,6 +539,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   .economy-card .module-card-desc { margin-bottom: 0; }
   .module-card-detail { color: var(--text-2); font-size: 0.78rem; margin-top: 12px; overflow-wrap: anywhere; line-height: 1.5; }
   .module-card-action { margin-top: 12px; display: flex; align-items: center; gap: 10px; }
+  .module-card.has-tables { grid-column: 1 / -1; }
+  .module-table { overflow-x: auto; margin-top: 14px; }
+  .module-table table { width: 100%; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+  .module-table caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  .module-table th, .module-table td { white-space: nowrap; }
+  .module-table-note { color: var(--text-2); font-size: 0.78rem; margin-top: 6px; }
   .module-cards.economy-off .module-card { opacity: 0.5; }
   .module-options { margin-top: 12px; font-size: 0.8rem; }
   .module-options summary { cursor: pointer; color: var(--text-2); font-weight: 500; }
@@ -1552,7 +1558,8 @@ function renderModuleCards(mods) {
   const open = new Set([...box.querySelectorAll('.module-card details[open]')].map(d => d.closest('.module-card').dataset.module));
   box.replaceChildren(...mods.map(m => {
     const card = document.createElement('div');
-    card.className = 'module-card';
+    const tables = Array.isArray(m.tables) ? m.tables : [];
+    card.className = 'module-card' + (tables.length ? ' has-tables' : '');
     card.dataset.module = m.id;
     const kpi = (key, label, value) =>
       '<div><div class="stat-label">' + esc(label) + '</div><div class="module-kpi-value" data-kpi="' + esc(key) + '">' + esc(value) + '</div></div>';
@@ -1564,6 +1571,12 @@ function renderModuleCards(mods) {
         kpi('original', 'Original tokens', Number(m.tokensOriginal || 0).toLocaleString()) +
         kpi('ratio', 'Savings ratio', (m.percentSaved || 0) + '%') +
         kpi('requests', 'Requests examined', Number(m.totalInvocations || 0).toLocaleString());
+    // Figures with a row each (Provider Costs): the module sends every cell as text.
+    const row = (tag, cells) => '<tr>' + cells.map(c => '<' + tag + '>' + esc(c) + '</' + tag + '>').join('') + '</tr>';
+    const tablesHtml = tables.map(t =>
+      '<div class="module-table"><table><caption>' + esc(t.title) + '</caption><thead>' + row('th', t.columns) + '</thead><tbody>' +
+      t.rows.map(cells => row('td', cells)).join('') + '</tbody></table></div>' +
+      t.notes.map(n => '<div class="module-table-note">' + esc(n) + '</div>').join('')).join('');
     // The module's options (#354): one field per option, saved together.
     const options = Array.isArray(m.options) ? m.options : [];
     const field = (o) => {
@@ -1582,7 +1595,8 @@ function renderModuleCards(mods) {
       '<div class="module-card-head"><span class="module-card-name">' + esc(m.name) + '</span>' +
       '<label><input type="checkbox" class="module-switch"' + (m.enabled ? ' checked' : '') + '> Enabled</label></div>' +
       '<div class="module-card-desc">' + esc(m.description || '') + '</div>' +
-      '<div class="module-kpis">' + kpis + '</div>' +
+      (kpis ? '<div class="module-kpis">' + kpis + '</div>' : '') +
+      tablesHtml +
       (m.detail ? '<div class="module-card-detail">' + esc(m.detail) + '</div>' : '') +
       (m.action ? '<div class="module-card-action"><button type="button" class="btn btn-sm module-action">' + esc(m.action.label) + '</button> <span class="module-options-status"></span></div>' : '') +
       optionsHtml;

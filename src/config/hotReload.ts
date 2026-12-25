@@ -255,6 +255,8 @@ const HOT_PATHS: Path[] = [
   ['modules', 'responseCache', 'maxEntries'],
   ['modules', 'responseCache', 'maxEntryBytes'],
   ['modules', 'usageMeter', 'enabled'],
+  ['modules', 'providerCosts', 'enabled'],
+  ['modules', 'providerCosts', 'prices'],
   ['modules', 'promptMonitor', 'enabled'],
   ['modules', 'promptMonitor', 'maxEntries'],
   ['modules', 'promptMonitor', 'maxChars'],

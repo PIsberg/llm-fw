@@ -20,8 +20,10 @@ export interface Usage {
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
+/** `n`, or the largest number whose sums stay exact and finite: JSON has no Infinity. */
+export const capped = (n: number): number => Math.min(n, Number.MAX_SAFE_INTEGER)
 // A count a provider can have meant; undefined for null, a negative and the like.
-const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
+const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? capped(v) : undefined)
 
 // A usage block sits in a response of at most a few megabytes. The capture is
 // capped on the wire, but a compressed body is not capped in what it expands
@@ -288,13 +290,29 @@ function tryJson(text: string): unknown {
   }
 }
 
+// Each event that does not parse costs an exception, and the provider decides
+// how many an answer has: 1 MB of them took over a second.
+const MAX_BROKEN = 100
+
+/** Parses the JSON objects of a stream; past MAX_BROKEN that do not parse, nothing more. */
+function objectParser(): (text: string) => unknown {
+  let broken = 0
+  return text => {
+    if (broken >= MAX_BROKEN || !text.trimStart().startsWith('{')) return undefined
+    const data = tryJson(text)
+    if (data === undefined) broken++
+    return data
+  }
+}
+
 // Bedrock's streams. Under invoke, each frame holds a base64 JSON object.
 function awsEvents(body: Buffer): AnswerEvents {
   let failed = false
+  const parse = objectParser()
   const events = new EventStreamDecoder().push(body).map(({ headers, payload }) => {
     if (headers[':message-type'] === 'exception' || headers[':message-type'] === 'error') failed = true
-    const data = tryJson(payload.toString('utf8'))
-    return isObj(data) && typeof data.bytes === 'string' ? tryJson(Buffer.from(data.bytes, 'base64').toString('utf8')) : data
+    const data = parse(payload.toString('utf8'))
+    return isObj(data) && typeof data.bytes === 'string' ? parse(Buffer.from(data.bytes, 'base64').toString('utf8')) : data
   })
   return { events, stream: true, failed }
 }
@@ -307,12 +325,15 @@ function textEvents(text: string): AnswerEvents | null {
     const whole = tryJson(trimmed)
     // Gemini streams a JSON array when it is not asked for server-sent events.
     if (whole !== undefined) return { events: Array.isArray(whole) ? whole : [whole], stream: Array.isArray(whole), failed: false }
-    const lines = trimmed.split('\n').map(tryJson)
-    return lines.length > 1 && isObj(lines[0]) ? { events: lines, stream: true, failed: false } : null
+    const first = trimmed.slice(0, trimmed.indexOf('\n') + 1)
+    if (!trimmed.startsWith('{') || !isObj(tryJson(first))) return null
+    const objects = trimmed.match(/(?<![^\n])\{[^\n]*/g) ?? []
+    return { events: objects.map(objectParser()), stream: true, failed: false }
   }
   const data = text.split('\n').filter(line => line.startsWith('data:'))
   if (data.length === 0) return null
-  return { events: data.map(line => tryJson(line.slice(5))), stream: true, failed: false }
+  const parse = objectParser()
+  return { events: data.map(line => parse(line.slice('data:'.length))), stream: true, failed: false }
 }
 
 /**

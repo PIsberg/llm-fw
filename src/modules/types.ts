@@ -63,13 +63,16 @@ export interface ModuleStats {
    * target module's id, its switch and options, sent after a second click.
    */
   action?: ModuleAction;
+  /** Tables under the KPIs, for figures with a row each. */
   tables?: ModuleTable[];
 }
 
+/** A table of a module's card, as it is shown: every cell is text. */
 export interface ModuleTable {
   title: string;
   columns: string[];
   rows: string[][];
+  /** Lines under the table. */
   notes: string[];
 }
 
@@ -99,10 +102,15 @@ export interface GatewayModule {
    * every later module and DLP redaction, so it need not match what this
    * module returned; `ctx` is the same object `transformRequest` got for this
    * request, the key to tie the response to state the module kept. Not
-   * called when the response was larger than the capture cap.
+   * called when the response was larger than the capture cap or did not
+   * arrive whole: see observeUnread. The client has the response already.
    */
   observeResponse?(requestBody: string, ctx: GatewayModuleContext, response: CapturedResponse): void;
 
+  /**
+   * Told of a successful answer observeResponse cannot get: one that broke
+   * off or that the client left, or one larger than the capture cap.
+   */
   observeUnread?(ctx: GatewayModuleContext, reason: 'cut off' | 'not readable'): void;
 
   /**
