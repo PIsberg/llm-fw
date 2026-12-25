@@ -685,6 +685,10 @@ export interface PromptMonitorConfig extends ModuleSwitchConfig {
   maxChars: number;
 }
 
+export interface ProviderCostsConfig extends ModuleSwitchConfig {
+  prices: string[];
+}
+
 export interface ResponseCacheConfig extends ModuleSwitchConfig {
   /** Seconds a stored response may be replayed. */
   ttlSeconds: number;

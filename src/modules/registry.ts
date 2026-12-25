@@ -247,6 +247,10 @@ export class ModuleManager {
     }
   }
 
+  observeUnread(_ctx: GatewayModuleContext, _res: { headersSent: boolean; statusCode: number; writableEnded: boolean }): void {
+    throw new Error('not implemented')
+  }
+
   /**
    * The body with what enabled modules restored after detection withheld a
    * tool result, or undefined when none restored anything; the caller scans

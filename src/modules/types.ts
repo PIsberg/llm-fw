@@ -63,6 +63,14 @@ export interface ModuleStats {
    * target module's id, its switch and options, sent after a second click.
    */
   action?: ModuleAction;
+  tables?: ModuleTable[];
+}
+
+export interface ModuleTable {
+  title: string;
+  columns: string[];
+  rows: string[][];
+  notes: string[];
 }
 
 export interface ModuleAction {
@@ -94,6 +102,8 @@ export interface GatewayModule {
    * called when the response was larger than the capture cap.
    */
   observeResponse?(requestBody: string, ctx: GatewayModuleContext, response: CapturedResponse): void;
+
+  observeUnread?(ctx: GatewayModuleContext, reason: 'cut off' | 'not readable'): void;
 
   /**
    * Answer the request without contacting the provider. Asked after
