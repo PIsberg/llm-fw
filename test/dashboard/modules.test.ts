@@ -334,8 +334,7 @@ describe('/api/modules', () => {
 
     it('001 FR-017 FR-018: answers 404 when the module is not there', async () => {
       const without = structuredClone(DEFAULT_CONFIG) as Config
-      delete without.modules!.providerCosts
-      const other = createDashboardServer(without, new EventBus(without.dashboard), undefined as any, undefined, undefined, new ModuleManager(without), LOCAL)
+      const other = createDashboardServer(without, new EventBus(without.dashboard), undefined as any, undefined, undefined, new ModuleManager(without, false), LOCAL)
       await new Promise<void>(resolve => other.listen(0, '127.0.0.1', () => resolve()))
       try {
         const at = (other.address() as { port: number }).port
