@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
 import http from 'node:http'
 import fs from 'node:fs'
 import { join } from 'node:path'
@@ -7,7 +7,9 @@ import { ModuleManager } from '../../src/modules/registry.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { createDashboardServer } from '../../src/dashboard/server.js'
 import { EventBus } from '../../src/dashboard/eventBus.js'
+import type { ProviderCostsModule } from '../../src/modules/builtin/providerCosts.js'
 import type { Config } from '../../src/types.js'
+import { jsonAnswer } from '../modules/fixtures/providerAnswers.js'
 import { LOCAL, LOCAL_AUTH } from './localAuth.js'
 
 function enabledConfig(): Config {
@@ -100,11 +102,11 @@ describe('/api/modules', () => {
   let config: Config
   let mgr: ModuleManager
 
-  function call(method: string, path: string, body?: string): Promise<{ status: number; json: any }> {
+  function call(method: string, path: string, body?: string, { at = port, auth = LOCAL_AUTH as Record<string, string> } = {}): Promise<{ status: number; json: any }> {
     return new Promise((resolve, reject) => {
       const r = http.request({
-        host: '127.0.0.1', port, method, path,
-        headers: { ...LOCAL_AUTH, 'content-type': 'application/json', ...(body ? { 'content-length': String(Buffer.byteLength(body)) } : {}) },
+        host: '127.0.0.1', port: at, method, path,
+        headers: { ...auth, 'content-type': 'application/json', ...(body ? { 'content-length': String(Buffer.byteLength(body)) } : {}) },
       }, res => {
         let data = ''
         res.on('data', c => { data += c })
@@ -236,6 +238,116 @@ describe('/api/modules', () => {
     expect((await call('POST', '/api/modules', JSON.stringify({ id: 'tool-filter' }))).status).toBe(400)
     expect((await call('POST', '/api/modules', JSON.stringify({ id: 'no-such', options: { a: 1 } }))).status).toBe(404)
     expect(config.modules).toEqual(before)
+  })
+
+  describe('Provider Costs', () => {
+    const costs = (from = mgr) => from.getModule('provider-costs') as ProviderCostsModule
+    const card = async () => (await call('GET', '/api/modules')).json.modules.find((m: { id: string }) => m.id === 'provider-costs')
+    const today = async (): Promise<string[][]> => (await card()).tables[0].rows
+    /** An answer of 1,000 uncached and 10,000 cached input tokens and 500 output tokens. */
+    const answer = (model = 'claude-example') => {
+      const { headers, body } = jsonAnswer({ type: 'message', model, usage: { input_tokens: 1000, cache_read_input_tokens: 10_000, output_tokens: 500 } })
+      mgr.observeResponse('{}', { target: 'api.anthropic.com', method: 'POST', path: '/v1/messages', isLlmRequest: true, parser: null }, { status: 200, headers, body })
+    }
+    const PRICE = 'anthropic/claude-example input=3 cacheRead=0.3 output=15'
+
+    beforeEach(() => {
+      costs().clear()
+      costs().enabled = true
+      config.modules!.providerCosts!.prices = []
+    })
+
+    it('001 FR-011 US3-1 US3-2 US3-3: takes a price while it runs and refuses a bad one whole', async () => {
+      const post = (prices: unknown[], rest = {}) => call('POST', '/api/modules', JSON.stringify({ id: 'provider-costs', options: { prices }, ...rest }))
+      answer()
+      expect((await today())[0]!.at(-1)).toBe('no price')
+
+      expect((await post([PRICE])).status).toBe(200)
+      answer()
+      const priced = '$0.0135 + 11,500 tokens without a price (your price)'
+      expect((await today())[0]!.at(-1)).toBe(priced)
+
+      const saved = fs.readFileSync(join(tempDir, 'config.json'), 'utf8')
+      for (const [entry, what] of [
+        ['openai/gpt-example input=-1 output=2', 'input must be a number of 0 or more'],
+        ['openai/gpt-example input=1 output=cheap', 'output must be a number of 0 or more'],
+        ['acme/gpt-example input=1 output=2', 'unknown provider acme'],
+      ] as const) {
+        const res = await post(['anthropic/claude-example input=99 output=99', entry], { enabled: false })
+        expect([res.status, res.json]).toEqual([400, { error: 'prices: "' + entry + '": ' + what }])
+      }
+      expect(config.modules!.providerCosts).toEqual({ enabled: true, prices: [PRICE] })
+      expect(fs.readFileSync(join(tempDir, 'config.json'), 'utf8')).toBe(saved)
+      expect((await card()).options).toEqual([{ key: 'prices', type: 'list', value: [PRICE] }])
+      answer()
+      expect((await today())[0]!.at(-1)).toBe('$0.027 + 11,500 tokens without a price (your price)')
+    })
+
+    it('001 FR-017 US4-3: gives a script the figures the card shows, and nobody without the token', async () => {
+      config.modules!.providerCosts!.prices = [PRICE]
+      answer()
+      const { headers, body } = jsonAnswer({ object: 'chat.completion', model: 'gpt-example', choices: [] })
+      mgr.observeResponse('{}', { target: 'api.openai.com', method: 'POST', path: '/v1/chat/completions', isLlmRequest: true, parser: null }, { status: 200, headers, body })
+
+      const res = await call('GET', '/api/provider-costs')
+      expect(res.status).toBe(200)
+      expect(res.json).toEqual({
+        note: 'An estimate at list price, not an invoice. Flat subscriptions are not billed this way.',
+        pricesRead: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+        days: [{
+          day: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+          rows: [{
+            provider: 'Anthropic', model: 'claude-example', answers: 1, input: 1000, cacheRead: 10_000, cacheWrite: 0, cacheWriteLong: 0,
+            output: 500, cost: expect.closeTo(0.0135, 7), unpricedTokens: 0, userPrice: true,
+          }],
+          unmeasured: [{ provider: 'OpenAI', reason: 'no usage reported', answers: 1 }],
+        }],
+      })
+      const [table] = (await card()).tables
+      expect(table.rows[0]).toEqual(['Anthropic', 'claude-example', '1', '1,000', '10,000', '0', '0', '500', '$0.0135 (your price)'])
+      expect(table.notes).toEqual(['OpenAI: 1 answer not measured (no usage reported)'])
+      expect((await call('GET', '/api/provider-costs', undefined, { auth: {} })).status).toBe(401)
+    })
+
+    it('001 FR-018 US4-4: clears every figure, the saved ones too, for a caller with the token', async () => {
+      const file = join(tempDir, 'provider-costs.json')
+      costs().persistTo(file)
+      answer()
+      costs().flush()
+      const days = () => (JSON.parse(fs.readFileSync(file, 'utf8')) as { days: unknown[] }).days
+      expect(days()).toHaveLength(1)
+
+      const { clearPath } = await card()
+      expect(clearPath).toBe('/api/provider-costs')
+      expect((await call('DELETE', clearPath, undefined, { auth: {} })).status).toBe(401)
+      expect(days()).toHaveLength(1)
+      const res = await call('DELETE', clearPath)
+      expect([res.status, res.json]).toEqual([200, { ok: true }])
+
+      expect((await call('GET', '/api/provider-costs')).json.days).toEqual([])
+      for (const table of (await card()).tables) expect([table.rows, table.notes]).toEqual([[], ['No answers yet']])
+      expect(days()).toEqual([])
+      const restarted = new ModuleManager(structuredClone(DEFAULT_CONFIG) as Config)
+      costs(restarted).persistTo(file)
+      expect(costs(restarted).report().days).toEqual([])
+    })
+
+    it('001 FR-017 FR-018: answers 404 when the module is not there', async () => {
+      const without = structuredClone(DEFAULT_CONFIG) as Config
+      delete without.modules!.providerCosts
+      const other = createDashboardServer(without, new EventBus(without.dashboard), undefined as any, undefined, undefined, new ModuleManager(without), LOCAL)
+      await new Promise<void>(resolve => other.listen(0, '127.0.0.1', () => resolve()))
+      try {
+        const at = (other.address() as { port: number }).port
+        for (const method of ['GET', 'DELETE']) {
+          const res = await call(method, '/api/provider-costs', undefined, { at })
+          expect([method, res.status, res.json]).toEqual([method, 404, { error: 'provider costs is not available' }])
+        }
+      } finally {
+        other.closeAllConnections()
+        await new Promise<void>(resolve => other.close(() => resolve()))
+      }
+    })
   })
 
   // The dashboard fetches this summary every time its event stream opens and

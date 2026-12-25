@@ -264,6 +264,39 @@ test.describe('Modules tab (#341)', () => {
     await expect(page.locator('.module-card[data-module="token-pruner"] table')).toHaveCount(0)
   })
 
+  test('001 FR-018: clears a module\'s figures after a second click', async ({ page }) => {
+    const sent: { method: string; path: string; type: string | undefined }[] = []
+    await page.route('**/api/provider-costs', async (route: Route) => {
+      const request = route.request()
+      sent.push({ method: request.method(), path: new URL(request.url()).pathname, type: request.headers()['content-type'] })
+      await route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ok: true }) })
+    })
+    await page.route('**/api/modules', async (route: Route) => {
+      const base = JSON.parse(modulesBody({ saved: 0, original: 0, pct: 0 }))
+      base.modules.push({
+        id: 'provider-costs', name: 'Provider Costs', enabled: true, description: 'What each provider and model costs',
+        totalInvocations: 1, tokensOriginal: 0, tokensPruned: 0, tokensSaved: 0, percentSaved: 0, recentEvents: [], kpis: [],
+        clearPath: '/api/provider-costs',
+        tables: [{ title: 'Today', columns: ['Provider', 'Cost'], ...(sent.length ? { rows: [], notes: ['No answers yet'] } : { rows: [['OpenAI', '$1.23']], notes: [] }) }],
+      })
+      await route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(base) })
+    })
+    await page.goto('/')
+    await page.click('button:has-text("Modules")')
+
+    const card = page.locator('.module-card[data-module="provider-costs"]')
+    await card.getByRole('button', { name: 'Clear figures' }).click()
+    const armed = card.getByRole('button', { name: 'Click again to confirm' })
+    await expect(armed).toBeVisible()
+    expect(sent).toEqual([])
+    await armed.click()
+    // The refreshed card shows what the server now holds.
+    await expect(card.getByText('No answers yet', { exact: true })).toBeVisible()
+    expect(sent).toEqual([{ method: 'DELETE', path: '/api/provider-costs', type: 'application/json' }])
+    await expect(card.getByRole('button', { name: 'Clear figures' })).toBeVisible()
+    await expect(page.locator('.module-card[data-module="token-pruner"]').getByRole('button', { name: 'Clear figures' })).toHaveCount(0)
+  })
+
   // #354: a module's options are edited on its card and saved together; the
   // server's validation error is shown next to the Save button.
   test('edits a module\'s options on its card and shows the server\'s answer', async ({ page }) => {
