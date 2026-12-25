@@ -15,7 +15,7 @@ import { ProxyServer } from '../../src/proxy/proxy.js'
 import { UpstreamResolver } from '../../src/proxy/upstream.js'
 import type { Config } from '../../src/types.js'
 import { blockingModule, rowCounts, send, sendFromThread, steady, type ClientRequest } from '../modules/fixtures/clients.js'
-import { PROVIDER_ANSWERS, type AnswerBody } from '../modules/fixtures/providerAnswers.js'
+import { PRICED, PROVIDER_ANSWERS, type AnswerBody } from '../modules/fixtures/providerAnswers.js'
 import { issueUpstreamCert, trustCA } from './lib/tls-trust.js'
 
 /**
@@ -105,6 +105,7 @@ describe('Provider Costs behind the proxy', { timeout: 60_000 }, () => {
     const config = structuredClone(DEFAULT_CONFIG) as Config
     config.proxy.port = PORT
     config.targets = [ANTHROPIC.host]
+    config.modules!.providerCosts!.prices = [PRICED.price]
     config.dlp = { ...config.dlp, enabled: false }
     config.dos = { ...config.dos, enabled: false }
     bus = new EventBus(config.dashboard)
@@ -146,7 +147,11 @@ describe('Provider Costs behind the proxy', { timeout: 60_000 }, () => {
     expect(received).toEqual([request().body, request().body])
 
     await vi.waitFor(() => { expect(figures().rows).toHaveLength(1) })
-    expect(figures()).toMatchObject({ rows: [{ provider: 'Anthropic', model: ANTHROPIC.model, answers: 1, ...rowCounts(ANTHROPIC.usage) }], unmeasured: [] })
+    // US1-6: gateway-provider-costs.e2e.test.ts has the same tokens and cost.
+    expect(figures()).toMatchObject({
+      rows: [{ provider: 'Anthropic', model: ANTHROPIC.model, answers: 1, ...rowCounts(ANTHROPIC.usage), cost: expect.closeTo(PRICED.cost, 9), unpricedTokens: 0 }],
+      unmeasured: [],
+    })
   })
 
   it.each(['whole', 'streamed'] as const)('001 FR-021 SC-005: a client has the %s answer while a module still reads it', async form => {

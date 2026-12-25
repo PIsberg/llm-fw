@@ -12,12 +12,13 @@ import { ModuleManager } from '../../src/modules/registry.js'
 import type { Config } from '../../src/types.js'
 import { LOCAL } from '../dashboard/localAuth.js'
 import { blockingModule, rowCounts, send, sendFromThread, steady, StandInModule, type ClientRequest } from '../modules/fixtures/clients.js'
-import { jsonAnswer, PROVIDER_ANSWERS, sseAnswer, type AnswerBody } from '../modules/fixtures/providerAnswers.js'
+import { jsonAnswer, PRICED, PROVIDER_ANSWERS, sseAnswer, type AnswerBody } from '../modules/fixtures/providerAnswers.js'
 
 /**
  * Provider Costs behind the gateway: what a client receives with it on and
  * off, and that each successful model answer counts once. The provider is a
- * local server, which is no provider's host, so every row says Custom.
+ * local server, which is no provider's host, so its rows say Custom; /anthropic
+ * reaches the same server under Anthropic's host name.
  * Detection is a stand-in: whether a request passes is not the question here.
  */
 const REFUSED = 'REFUSE THIS ONE'
@@ -59,8 +60,8 @@ const serveHalf = (answer: AnswerBody, thenClose: boolean) => {
   }
 }
 
-const request = (path: string, body?: unknown, method = 'POST'): ClientRequest => ({
-  port: PORT, method, path: '/provider' + path, headers: { 'x-llm-fw-key': TOKEN }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+const request = (path: string, body?: unknown, method = 'POST', slug = 'provider'): ClientRequest => ({
+  port: PORT, method, path: '/' + slug + path, headers: { 'x-llm-fw-key': TOKEN }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 })
 const ANTHROPIC = PROVIDER_ANSWERS.find(a => a.provider === 'Anthropic')!
 const OPENAI = PROVIDER_ANSWERS.find(a => a.provider === 'OpenAI')!
@@ -108,14 +109,25 @@ describe('Provider Costs behind the gateway', { timeout: 60_000 }, () => {
       })
     })
     await new Promise<void>(r => provider.listen(0, '127.0.0.1', () => { r() }))
+    const { port } = provider.address() as { port: number }
+
+    // Anthropic's host is dialled at the local server; nothing leaves this machine.
+    const realRequest = http.request
+    vi.spyOn(http, 'request').mockImplementation(((options: http.RequestOptions, cb?: (res: http.IncomingMessage) => void) =>
+      realRequest(options.host === ANTHROPIC.host ? { ...options, host: '127.0.0.1' } : options, cb)) as typeof http.request)
+
     config = structuredClone(DEFAULT_CONFIG) as Config
+    config.modules!.providerCosts!.prices = [PRICED.price]
     config.dlp = { ...config.dlp, enabled: false }
     // Two hundred requests in a few seconds, many of them alike.
     config.dos = { ...config.dos, enabled: false }
     config.proxy.maxBodyBytes = KEPT
     config.gateway = {
       ...config.gateway!, enabled: true, port: PORT, bindHost: '127.0.0.1', requireAuth: true, authToken: TOKEN, defaultProvider: 'provider',
-      providers: { provider: { name: 'Provider', host: '127.0.0.1', port: (provider.address() as { port: number }).port, protocol: 'http', auth: 'bearer', apiKey: 'test-key' } },
+      providers: {
+        provider: { name: 'Provider', host: '127.0.0.1', port, protocol: 'http', auth: 'bearer', apiKey: 'test-key' },
+        anthropic: { name: 'Anthropic', host: ANTHROPIC.host, port, protocol: 'http', auth: 'x-api-key', apiKey: 'test-key' },
+      },
     }
     bus = new EventBus(config.dashboard)
     manager = new ModuleManager(config)
@@ -158,6 +170,14 @@ describe('Provider Costs behind the gateway', { timeout: 60_000 }, () => {
 
     await vi.waitFor(() => { expect(counted()).toEqual({ measured: 1 }) })
     expect(rows()).toMatchObject([{ provider: 'Custom', model: entry.model, answers: 1, ...rowCounts(entry.usage) }])
+  })
+
+  // proxy-provider-costs.e2e.test.ts has the same answer, price and cost.
+  it.each(['whole', 'streamed'] as const)('001 US1-6: a %s answer adds the tokens and the cost it adds through the proxy, under its provider', async form => {
+    serve(ANTHROPIC[form], 200, form === 'streamed')
+    await send200(request(ANTHROPIC.path, ANTHROPIC.request, 'POST', 'anthropic'))
+    await vi.waitFor(() => { expect(counted()).toEqual({ measured: 1 }) })
+    expect(rows()).toMatchObject([{ provider: 'Anthropic', model: ANTHROPIC.model, answers: 1, ...rowCounts(ANTHROPIC.usage), cost: expect.closeTo(PRICED.cost, 9), unpricedTokens: 0 }])
   })
 
   // The answer leaves before the modules read it, so reading holds up nobody.

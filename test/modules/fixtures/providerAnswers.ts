@@ -235,3 +235,9 @@ export const PROVIDER_ANSWERS: ProviderAnswer[] = [
     usage: { inputTokens: 111, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 22 },
   }),
 ]
+
+/**
+ * A price for the Anthropic sample and what the sample costs at it, worked out
+ * by hand: the same through the proxy and through the gateway (001 US1-6).
+ */
+export const PRICED = { price: 'anthropic/claude-opus-5-6 input=2 cacheRead=0.2 cacheWrite=2.5 cacheWriteLong=4 output=10', cost: 0.002274 }
