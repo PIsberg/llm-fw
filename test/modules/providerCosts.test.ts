@@ -350,7 +350,7 @@ describe('ProviderCostsModule: the card', () => {
     expect(tables(mod)[0].notes).toEqual(['1,000 tokens have no price and are not in the total'])
   })
 
-  it('001 US3-2: marks a price of the user\'s, which goes before the shipped one', () => {
+  it('001 FR-009 US3-2: prices from the shipped list, and marks a price of the user\'s, which goes before it', () => {
     const shipped = make()
     openai(shipped, 1_000_000, 0, 'gpt-6.2-sol')
     expect(costOf(shipped)).toMatch(/^\$\d+\.\d+$/)
