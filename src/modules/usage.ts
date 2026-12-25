@@ -126,6 +126,21 @@ export function responseEvents(body: Buffer, headers: ResponseHeaders, maxDecode
   return events
 }
 
+export type UnmeasuredReason = 'no usage reported' | 'cut off' | 'not readable'
+
+export interface MeasuredAnswer {
+  usage: Usage
+  model?: string
+  tier?: string
+  costUsd?: number
+}
+
+export type AnswerReading = MeasuredAnswer | { unmeasured: UnmeasuredReason }
+
+export function readAnswer(_body: Buffer, _headers: ResponseHeaders, _maxDecoded = MAX_DECODED): AnswerReading {
+  throw new Error('not implemented')
+}
+
 /**
  * The usage a provider reported in a response body, JSON or server-sent
  * events, decoded per `content-encoding`. Null when the body carries none.
