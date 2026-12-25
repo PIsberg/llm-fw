@@ -4,6 +4,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { AI_PROVIDER_HOSTS, AI_PROVIDER_DOMAINS, AI_PROVIDER_INTERCEPT_DOMAINS } from './providers.js';
 import { getLlmFwDir } from './paths.js';
 import { isDomainPattern, isHostname } from './hostnames.js';
+import { priceRefusal } from '../modules/prices.js';
 
 export const DEFAULT_CONFIG: Config = {
   // Say on `llm-fw start` when npm has a newer release (#597). Override via
@@ -775,6 +776,8 @@ function buildConfig(observe = true): Config {
   checkHostNames('targets', config.targets, isHostname, 'a hostname');
   checkHostNames('extraTargets', config.extraTargets ?? [], isHostname, 'a hostname');
   checkHostNames('proxy.interceptDomains', config.proxy.interceptDomains ?? [], isDomainPattern, 'a domain pattern');
+  const badPrice = priceRefusal(config.modules?.providerCosts?.prices ?? []);
+  if (badPrice) throw new Error(`llm-fw: modules.providerCosts.prices holds ${badPrice}. It is set in a config file. Fix or remove it; nothing was changed.`);
 
   // extraTargets is the additive path: appended (deduplicated) to targets so a
   // self-hosted endpoint can be covered without redeclaring the built-in

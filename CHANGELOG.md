@@ -9,8 +9,13 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ## [Unreleased]
 
+### Added
+
+- **What each provider and model costs.** A new module, Provider Costs, reads the tokens every answer reports, from all 15 built-in providers and compatible endpoints, and shows them with their cost on the dashboard's Modules tab: today, the last 7 days and the last 30 days, a row per provider and model. It is on by default, since it changes nothing (`LLM_FW_PROVIDER_COSTS_ENABLED`). The cost is an estimate at list price, not an invoice. Prices for OpenAI, Anthropic, Google, Mistral, DeepSeek and xAI ship with llm-fw and nothing is fetched; add or replace one with `modules.providerCosts.prices`, live. A model without a price says so instead of showing $0, and answers that could not be measured are counted with the reason. The figures are kept for 90 days in `provider-costs.json` (names, counts and amounts only), can be read by scripts at `GET /api/provider-costs`, and are deleted by **Clear figures** on the card. See [Token savings](docs/guides/token-savings.md#provider-costs).
+
 ### Changed
 
+- **The Usage Meter counts more of what is billed.** It now reads Cohere's answers and Bedrock's (before, of Bedrock only Claude's unstreamed ones) and counts Gemini's thinking tokens as output, so those totals go up. OpenAI's cache writes are shown as cache writes; they were counted as uncached input.
 - **A tool result nested more than 512 levels deep is withheld instead of refusing the request (ruleset 2026.12.36, #1083).** An agent resends its history, so one such result refused every later request of the session. The part that is too deep is now replaced by the usual notice and the rest is scanned; a Cohere document counts as a tool result here too. Depth anywhere else, in a prompt, a tool call or a schema, still refuses, and so does `onBlock: refuse`.
 
 ### Security
@@ -20,6 +25,7 @@ Releases 0.1.0 to 0.9.4 are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIV
 
 ### Fixed
 
+- **The end of a streamed answer no longer waits for the modules that read it.** On the proxy, the Usage Meter and the other modules that read answers did so before the last bytes had left, so the client got the end of its stream later by as long as they took. They now read it after it has been sent.
 - **CI finds the embedding model again after a version bump.** Its cache was keyed on `package-lock.json` alone, so every release branch downloaded 746 MB again and failed when Hugging Face was down. Each cache step now falls back to the newest copy.
 - **A client that pauses while it reads a large answer gets all of it (#1087).** A script that did slow work between two reads lost the rest after `proxy.upstreamTimeoutMs` (2 minutes by default). The gateway took the provider it had paused for a silent one, and the proxy took a client that had not collected a finished answer for a silent one. Neither happens now. A client that takes nothing at all for five to ten times that limit (10 to 20 minutes by default) is closed, and the provider's connection with it; before, a stream or a batch results file waited for it without end.
 - **A gateway tenant that only observes keeps its tool calls (#1085).** With `enforcement: observe` on the tenant and the deployment enforcing, the MCP gate still took blocked tool calls out of the tenant's answers. It now reports them and changes nothing, as the other response checks did.

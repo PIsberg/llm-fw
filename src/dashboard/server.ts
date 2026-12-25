@@ -24,6 +24,7 @@ import { TRANSLATE_LANGUAGES, translateText } from './translate.js'
 import { credentialFromAuthHeader, generateToken, isLoopbackAddr as isLoopback, isLoopbackHostHeader, resolveAuthPolicy, tokenMatches as matchesToken } from '../auth.js'
 import { ModuleManager, TOKEN_ECONOMY_ID } from '../modules/registry.js'
 import { PromptMonitorModule } from '../modules/builtin/promptMonitor.js'
+import { ProviderCostsModule } from '../modules/builtin/providerCosts.js'
 import { readRuntimeState } from '../cli/runtimeState.js'
 import { createLogger } from '../logger.js';
 import { RULESET_VERSION } from '../detection/ruleset.js'
@@ -556,6 +557,20 @@ export function createDashboardServer(config: Config, eventBus: EventBus, pipeli
       })
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify({ enabled: monitor.enabled, ...page }))
+      return
+    }
+
+    // The figures behind the Provider Costs card, for scripts, and its Clear figures button.
+    if ((req.method === 'GET' || req.method === 'DELETE') && path === '/api/provider-costs') {
+      const costs = modManager.getModule('provider-costs')
+      if (!(costs instanceof ProviderCostsModule)) {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'provider costs is not available' }))
+        return
+      }
+      if (req.method === 'DELETE') costs.clear()
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(req.method === 'DELETE' ? { ok: true } : costs.report()))
       return
     }
 

@@ -3,6 +3,7 @@ import type { GatewayModule, GatewayModuleContext, ModuleResponse, ModuleStats }
 import type { ModuleEvent, Config, ModulesConfig, ModuleSwitchConfig, HistoryWindowConfig, RepeatCollapseConfig, BlobElideConfig, LeanCtxConfig, ToolResultPrunerConfig, ToolResultDedupConfig, ToolResultTruncateConfig, CodeSkeletonConfig, ToolFilterConfig, CacheControlConfig, ResponseCacheConfig, ProviderCostsConfig, PromptMonitorConfig } from '../types.js'
 import { afterSent, type CapturedResponse } from './responseTap.js'
 import type { UnmeasuredReason } from './usage.js'
+import { priceRefusal } from './prices.js'
 import { HistoryWindowModule } from './builtin/historyWindow.js'
 import { AnsiStripModule } from './builtin/ansiStrip.js'
 import { ProgressCollapseModule } from './builtin/progressCollapse.js'
@@ -96,6 +97,12 @@ const OPTION_RULES: Record<string, Pick<ModuleOption, 'min' | 'max' | 'values'>>
   'promptMonitor.maxEntries': { min: 1, max: 100_000 },
   'promptMonitor.maxChars': { min: 20, max: 1_000_000 },
 }
+// What else a list must hold to, by `key.option`: null when it does, else
+// what is wrong. Kept apart from OPTION_RULES, which the dashboard is sent.
+const LIST_CHECKS: Record<string, (value: string[]) => string | null> = {
+  'providerCosts.prices': priceRefusal,
+}
+
 const NUMBER_MAX = 1_000_000_000
 const STRING_MAX = 200
 const LIST_MAX = 500
@@ -385,7 +392,14 @@ export class ModuleManager {
       if (!option) return name === 'enabled' ? 'enabled is the switch, not an option' : `unknown option ${name}`
       const error = optionError(option, value)
       if (error) return error
-      checked.push([name, option.type === 'list' ? (value as string[]).map(v => v.trim()) : value])
+      if (option.type !== 'list') {
+        checked.push([name, value])
+        continue
+      }
+      const list = (value as string[]).map(v => v.trim())
+      const refused = LIST_CHECKS[`${key}.${name}`]?.(list)
+      if (refused) return `${name}: ${refused}`
+      checked.push([name, list])
     }
     if (!key || !this.economy) return checked.length === 0 ? null : `module ${id} has no options`
     const live = (this.economy as unknown as Record<string, Record<string, unknown>>)[key]!

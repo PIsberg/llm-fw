@@ -121,6 +121,15 @@ export function parsePrice(entry: string): Price | string {
   return result
 }
 
+/** What is wrong with the first of a user's entries that is, or null. A config file can hold anything. */
+export function priceRefusal(entries: readonly unknown[]): string | null {
+  for (const entry of entries) {
+    const price = typeof entry === 'string' ? parsePrice(entry) : JSON.stringify(entry) + ': must be text'
+    if (typeof price === 'string') return price
+  }
+  return null
+}
+
 /** Prices by provider, model and tier; the entries of one key differ in `from`. */
 type Prices = Map<string, Price[]>
 

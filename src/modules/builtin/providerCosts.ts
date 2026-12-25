@@ -174,6 +174,7 @@ export class ProviderCostsModule implements GatewayModule {
       recentEvents: [],
       kpis: [],
       detail: NOTE + ' Shipped prices read ' + pricesRead() + '.' + (noUsage ? ' Switch on the Stream Usage Reporter to have streams report usage.' : ''),
+      clearPath: '/api/provider-costs',
       tables: periods.map(({ title, figures }) => tableOf(title, figures)),
     }
   }

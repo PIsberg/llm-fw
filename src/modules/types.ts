@@ -65,6 +65,8 @@ export interface ModuleStats {
   action?: ModuleAction;
   /** Tables under the KPIs, for figures with a row each. */
   tables?: ModuleTable[];
+  /** Where the card's Clear figures button sends its DELETE, after a second click. */
+  clearPath?: string;
 }
 
 /** A table of a module's card, as it is shown: every cell is text. */

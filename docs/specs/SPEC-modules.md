@@ -125,6 +125,10 @@ export interface ModuleStats {
   detail?: string;
   /** A change the card offers as one click, posted to /api/modules after a second click (#407). */
   action?: { label: string; module: string; enabled?: boolean; options: Record<string, unknown> };
+  /** Tables under the KPIs, for figures with a row each (provider costs). Every cell is text, shown escaped. */
+  tables?: Array<{ title: string; columns: string[]; rows: string[][]; notes: string[] }>;
+  /** Where the card's Clear figures button sends its DELETE, after a second click. */
+  clearPath?: string;
 }
 
 export interface GatewayModule {
@@ -138,6 +142,12 @@ export interface GatewayModule {
     body: string,
     ctx: GatewayModuleContext
   ): Promise<ModuleTransformResult> | ModuleTransformResult;
+
+  /** Read the answer the client got, once it has left; it cannot be changed. */
+  observeResponse?(requestBody: string, ctx: GatewayModuleContext, response: CapturedResponse): void;
+
+  /** Told of a successful answer observeResponse cannot get. */
+  observeUnread?(ctx: GatewayModuleContext, reason: 'cut off' | 'not readable'): void;
 
   /** Return live statistics for dashboard telemetry. */
   getStats(): ModuleStats;
@@ -153,7 +163,8 @@ The module pipeline integrates into both `ProxyServer.handleRequest` (`src/proxy
 1. **Body buffered**: the complete request body is read (and the body-size limit applied) before any module runs.
 2. **Module Transformation**: If `config.modules.enabled` and the path has a payload parser, pass `body` through registered and enabled modules in registration order:
    - A module that throws or rejects is logged and skipped; the request continues with the body as the previous module left it. Modules fail open, like the judge.
-   - A module may also implement `observeResponse`. When an enabled module does, the proxy and the gateway wrap the client response with `tapResponse` (`src/modules/responseTap.ts`), which copies what is written, up to `proxy.maxBodyBytes`, and hand the capture over once the response has ended. The usage meter reads provider-reported usage this way, and the tool result truncator learns which tool each call id names, for thread continuations that carry results without their calls.
+   - A module may also implement `observeResponse`. When an enabled module does, the proxy and the gateway wrap the client response with `tapResponse` (`src/modules/responseTap.ts`), which copies what is written, up to `proxy.maxBodyBytes`, and hand the capture over once the response has left for the client (`ModuleManager.observeAnswer`), so a module that takes long to read it never delays it. The usage meter reads provider-reported usage this way, and the tool result truncator learns which tool each call id names, for thread continuations that carry results without their calls.
+   - A module may also implement `observeUnread`, called in place of `observeResponse` for a 2xx answer that was not captured whole: `cut off` when it began and did not end (the provider failed or the client left), `not readable` when it ended but was larger than `proxy.maxBodyBytes`. Provider costs counts those, so its total says what it leaves out. An answer the response cache gives reaches neither.
    - A module may implement `respond`, asked once every request-side gate (DLP, detection, MCP checks) has passed the request, with the body that would go upstream. The first enabled module that returns a response answers the client with it (`writeCapturedResponse`) and the provider is never contacted; one that throws is logged and the request is forwarded. The response cache answers this way, and never under observe mode. On the proxy the answer goes through `replayStoredResponse`, which runs the response-side gates (MCP policy, exfil, tool-use and harm scans) on the stored body under the current policy, exactly as a live response gets them.
    - `collectTextSlots` (`src/modules/payload.ts`) lists every text field of the request, labelled `prompt`, `system`, `tool_result` or `tool_definition`, across OpenAI chat, the Responses API, Anthropic and Gemini. A `tool_result` slot carries its call id and, when the call is earlier in the same request, the tool's name. `TokenPrunerModule` prunes the `prompt` and `system` slots and leaves tool output alone.
    - It sums `estimateTokens` over the text fields before and after pruning.
