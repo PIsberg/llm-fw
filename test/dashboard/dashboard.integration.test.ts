@@ -883,6 +883,7 @@ describe('dashboard server integration', { timeout: 10000 }, () => {
     ['POST', '/api/settings'], ['POST', '/api/modules'], ['POST', '/api/prompts/clear'],
     ['POST', '/api/test'], ['POST', '/api/whitelist'], ['POST', '/api/feedback'],
     ['DELETE', '/api/suppressions?hash=x'], ['POST', '/api/translate'],
+    ['DELETE', '/api/provider-costs'], // 001 FR-017 FR-018
     ['POST', '/api/not-a-route'], ['PUT', '/api/settings'], ['PATCH', '/api/settings'],
   ]
   function rawSend(method: string, path: string, headers: Record<string, string>): Promise<{ status: number }> {

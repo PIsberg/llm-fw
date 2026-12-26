@@ -4,6 +4,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { AI_PROVIDER_HOSTS, AI_PROVIDER_DOMAINS, AI_PROVIDER_INTERCEPT_DOMAINS } from './providers.js';
 import { getLlmFwDir } from './paths.js';
 import { isDomainPattern, isHostname } from './hostnames.js';
+import { priceRefusal } from '../modules/prices.js';
 
 export const DEFAULT_CONFIG: Config = {
   // Say on `llm-fw start` when npm has a newer release (#597). Override via
@@ -515,6 +516,12 @@ export const DEFAULT_CONFIG: Config = {
     usageMeter: {
       enabled: true,
     },
+    // Counts, names and amounts only. The shipped prices are in
+    // src/modules/priceList.ts; an entry here goes before them.
+    providerCosts: {
+      enabled: true,
+      prices: [],
+    },
     // Stores what people type, so it is opt-in. Memory only, secrets redacted.
     promptMonitor: {
       enabled: false,
@@ -769,6 +776,8 @@ function buildConfig(observe = true): Config {
   checkHostNames('targets', config.targets, isHostname, 'a hostname');
   checkHostNames('extraTargets', config.extraTargets ?? [], isHostname, 'a hostname');
   checkHostNames('proxy.interceptDomains', config.proxy.interceptDomains ?? [], isDomainPattern, 'a domain pattern');
+  const badPrice = priceRefusal(config.modules?.providerCosts?.prices ?? []);
+  if (badPrice) throw new Error(`llm-fw: modules.providerCosts.prices holds ${badPrice}. It is set in a config file. Fix or remove it; nothing was changed.`);
 
   // extraTargets is the additive path: appended (deduplicated) to targets so a
   // self-hosted endpoint can be covered without redeclaring the built-in
@@ -1144,6 +1153,7 @@ const ENV_OVERRIDES: Record<string, (config: Config, value: string) => void> = {
   LLM_FW_CACHE_CONTROL_ENABLED: (c, v) => { if (c.modules?.cacheControl) c.modules.cacheControl.enabled = v === 'true'; },
   LLM_FW_RESPONSE_CACHE_ENABLED: (c, v) => { if (c.modules?.responseCache) c.modules.responseCache.enabled = v === 'true'; },
   LLM_FW_USAGE_METER_ENABLED: (c, v) => { if (c.modules?.usageMeter) c.modules.usageMeter.enabled = v === 'true'; },
+  LLM_FW_PROVIDER_COSTS_ENABLED: (c, v) => { if (c.modules?.providerCosts) c.modules.providerCosts.enabled = v === 'true'; },
   LLM_FW_PROMPT_MONITOR_ENABLED: (c, v) => { if (c.modules?.promptMonitor) c.modules.promptMonitor.enabled = v === 'true'; },
   // Task C5 — config.json hot-reload toggle (see src/config/hotReload.ts).
   LLM_FW_HOT_RELOAD: (c, v) => { c.hotReload = v === 'true'; },

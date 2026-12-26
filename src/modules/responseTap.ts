@@ -27,6 +27,24 @@ export function writeCapturedResponse(res: http.ServerResponse, captured: Captur
 }
 
 /**
+ * Calls `then` once a response that has ended has left for the client, or
+ * the client has gone; at once when there is nothing left to wait for.
+ */
+export function afterSent(res: http.ServerResponse, then: () => void): void {
+  if (!res.writableEnded || res.writableFinished || res.destroyed) {
+    then()
+    return
+  }
+  const settle = (): void => {
+    res.off('finish', settle)
+    res.off('close', settle)
+    then()
+  }
+  res.once('finish', settle)
+  res.once('close', settle)
+}
+
+/**
  * Records what is written to `res` without changing it, and returns a
  * function that yields the capture once the response has ended. Bytes still
  * stream to the client as they are written; the copy stops, and the capture
@@ -75,11 +93,14 @@ export function tapResponse(res: http.ServerResponse, maxBytes: number): () => C
     return end(...args)
   }) as typeof res.end
 
+  // Detection and the modules each ask for it: one copy serves both.
+  let captured: CapturedResponse | null = null
   return () => {
-    if (overflow || !res.writableEnded) return null
+    if (captured || overflow || !res.writableEnded) return captured
     // A response finished without writeHead (implicit headers) only has
     // what setHeader recorded.
     if (Object.keys(headers).length === 0) normaliseHeaders(res.getHeaders(), headers)
-    return { status: res.statusCode, headers, body: Buffer.concat(chunks) }
+    captured = { status: res.statusCode, headers, body: Buffer.concat(chunks) }
+    return captured
   }
 }

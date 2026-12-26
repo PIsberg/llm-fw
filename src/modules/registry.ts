@@ -1,6 +1,9 @@
+import type { ServerResponse } from 'node:http'
 import type { GatewayModule, GatewayModuleContext, ModuleResponse, ModuleStats } from './types.js'
-import type { ModuleEvent, Config, ModulesConfig, ModuleSwitchConfig, HistoryWindowConfig, RepeatCollapseConfig, BlobElideConfig, LeanCtxConfig, ToolResultPrunerConfig, ToolResultDedupConfig, ToolResultTruncateConfig, CodeSkeletonConfig, ToolFilterConfig, CacheControlConfig, ResponseCacheConfig, PromptMonitorConfig } from '../types.js'
-import type { CapturedResponse } from './responseTap.js'
+import type { ModuleEvent, Config, ModulesConfig, ModuleSwitchConfig, HistoryWindowConfig, RepeatCollapseConfig, BlobElideConfig, LeanCtxConfig, ToolResultPrunerConfig, ToolResultDedupConfig, ToolResultTruncateConfig, CodeSkeletonConfig, ToolFilterConfig, CacheControlConfig, ResponseCacheConfig, ProviderCostsConfig, PromptMonitorConfig } from '../types.js'
+import { afterSent, type CapturedResponse } from './responseTap.js'
+import type { UnmeasuredReason } from './usage.js'
+import { priceRefusal } from './prices.js'
 import { HistoryWindowModule } from './builtin/historyWindow.js'
 import { AnsiStripModule } from './builtin/ansiStrip.js'
 import { ProgressCollapseModule } from './builtin/progressCollapse.js'
@@ -19,6 +22,7 @@ import { StreamUsageModule } from './builtin/streamUsage.js'
 import { CacheControlModule } from './builtin/cacheControl.js'
 import { ResponseCacheModule } from './builtin/responseCache.js'
 import { UsageMeterModule } from './builtin/usageMeter.js'
+import { ProviderCostsModule } from './builtin/providerCosts.js'
 import { PromptMonitorModule } from './builtin/promptMonitor.js'
 import { DEFAULT_CONFIG } from '../config/config.js'
 import { PayloadModule, parsePayload } from './base.js'
@@ -55,6 +59,7 @@ export const BUILTINS: Array<{ key: BuiltinKey; create: (cfg: ModuleSwitchConfig
   { key: 'cacheControl', create: cfg => new CacheControlModule(cfg as CacheControlConfig) },
   { key: 'responseCache', create: cfg => new ResponseCacheModule(cfg as ResponseCacheConfig) },
   { key: 'usageMeter', create: (cfg, modules) => new UsageMeterModule(cfg, () => modules.cacheControl) },
+  { key: 'providerCosts', create: cfg => new ProviderCostsModule(cfg as ProviderCostsConfig) },
   { key: 'promptMonitor', create: cfg => new PromptMonitorModule(cfg as PromptMonitorConfig) },
 ]
 
@@ -92,6 +97,12 @@ const OPTION_RULES: Record<string, Pick<ModuleOption, 'min' | 'max' | 'values'>>
   'promptMonitor.maxEntries': { min: 1, max: 100_000 },
   'promptMonitor.maxChars': { min: 20, max: 1_000_000 },
 }
+// What else a list must hold to, by `key.option`: null when it does, else
+// what is wrong. Kept apart from OPTION_RULES, which the dashboard is sent.
+const LIST_CHECKS: Record<string, (value: string[]) => string | null> = {
+  'providerCosts.prices': priceRefusal,
+}
+
 const NUMBER_MAX = 1_000_000_000
 const STRING_MAX = 200
 const LIST_MAX = 500
@@ -248,6 +259,41 @@ export class ModuleManager {
   }
 
   /**
+   * Tell the modules of an answer the tap could not hand over: it ended but
+   * was too large to keep, or it did not end. Only an answer that began and
+   * was a success is one a module could have measured. Fails open too.
+   */
+  observeUnread(ctx: GatewayModuleContext, res: { headersSent: boolean; statusCode: number; writableEnded: boolean }): void {
+    if (!res.headersSent || res.statusCode < 200 || res.statusCode >= 300) return
+    const reason: UnmeasuredReason = res.writableEnded ? 'not readable' : 'cut off'
+    for (const mod of this.modules.values()) {
+      if (!mod.enabled || !mod.observeUnread) continue
+      try {
+        mod.observeUnread(ctx, reason)
+      } catch (err) {
+        log.error('module failed on an unread response; ignored', { module: mod.id, err })
+      }
+    }
+  }
+
+  /**
+   * Give the modules the answer to a forwarded request, once the client has
+   * it: reading a large one takes a while, and on TLS the end of a stream
+   * waits for the event loop. `captured` is what tapResponse returned for
+   * `res`. When the forward failed nothing more will be sent, so the caller
+   * passes `failed` and the modules are told at once.
+   */
+  observeAnswer(requestBody: string, ctx: GatewayModuleContext, res: ServerResponse, captured: () => CapturedResponse | null, failed = false): void {
+    const observe = (): void => {
+      const response = captured()
+      if (response) this.observeResponse(requestBody, ctx, response)
+      else this.observeUnread(ctx, res)
+    }
+    if (failed) observe()
+    else afterSent(res, observe)
+  }
+
+  /**
    * The body with what enabled modules restored after detection withheld a
    * tool result, or undefined when none restored anything; the caller scans
    * a returned body again. A module that throws is logged and skipped, which
@@ -346,7 +392,14 @@ export class ModuleManager {
       if (!option) return name === 'enabled' ? 'enabled is the switch, not an option' : `unknown option ${name}`
       const error = optionError(option, value)
       if (error) return error
-      checked.push([name, option.type === 'list' ? (value as string[]).map(v => v.trim()) : value])
+      if (option.type !== 'list') {
+        checked.push([name, value])
+        continue
+      }
+      const list = (value as string[]).map(v => v.trim())
+      const refused = LIST_CHECKS[`${key}.${name}`]?.(list)
+      if (refused) return `${name}: ${refused}`
+      checked.push([name, list])
     }
     if (!key || !this.economy) return checked.length === 0 ? null : `module ${id} has no options`
     const live = (this.economy as unknown as Record<string, Record<string, unknown>>)[key]!

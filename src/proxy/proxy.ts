@@ -1292,11 +1292,12 @@ export class ProxyServer {
           bytesReceived = await this.forwardRequest(hostname, port, innerReq, bodyBuf, innerRes, isLlmRequest, mcpInspectResponse, moduleHeaders)
         } catch (err) {
           if (loopTracked) this.loop.forget(body)
+          if (moduleCtx && captured) this.modules.observeAnswer(body, moduleCtx, innerRes, captured, true)
           throw err
         }
-        const response = captured?.()
-        if (response && learnCalls) this.pipeline.learnCalls(response)
-        if (moduleCtx && response && this.modules.wantsResponses()) this.modules.observeResponse(body, moduleCtx, response)
+        const response = learnCalls ? captured?.() : null
+        if (response) this.pipeline.learnCalls(response)
+        if (moduleCtx && captured) this.modules.observeAnswer(body, moduleCtx, innerRes, captured)
       }
       if (loopTracked && innerRes.statusCode >= 400) this.loop.forget(body)
       // `body` is the decoded request payload, already DLP-redacted in place when

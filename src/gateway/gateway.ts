@@ -434,13 +434,14 @@ export class GatewayServer {
         await this.forward(req, res, route, forwardBody, authIsInternal, forwardHeaders, inspection);
       } catch (err) {
         forgetLoop();
+        if (moduleCtx && captured) this.modules.observeAnswer(sent, moduleCtx, res, captured, true);
         throw err;
       }
       if (gates && responseBytes) gates.quota.addTokens(Math.ceil(responseBytes() / 4));
       if (res.statusCode >= 400) forgetLoop();
-      const response = captured?.();
-      if (response && learnCalls) this.pipeline.learnCalls(response);
-      if (moduleCtx && response) this.modules.observeResponse(sent, moduleCtx, response);
+      const response = learnCalls ? captured?.() : null;
+      if (response) this.pipeline.learnCalls(response);
+      if (moduleCtx && captured) this.modules.observeAnswer(sent, moduleCtx, res, captured);
     } catch (err) {
       log.error(`${req.method} ${urlForLog(req.url)} — ${(err as Error)?.message ?? String(err)}`);
       this.fail(res, { error: 'gateway error' });

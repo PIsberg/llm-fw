@@ -6,7 +6,8 @@ The firewall already sits on every LLM request, so it can also make requests
 cheaper before they leave. Each technique below is a separate gateway module
 with its own switch, its own KPIs on the dashboard's **Modules** tab, and its
 own live events. All of them are off by default, because each one changes what
-the provider receives, except the usage meter and tool usage, which only read.
+the provider receives, except the usage meter, provider costs and tool usage,
+which only read.
 
 ## Turning a module on and off
 
@@ -378,6 +379,7 @@ In pipeline order, which is also the order of the cards:
 | `cache-control` | `modules.cacheControl` | adds Anthropic prompt-cache markers, and moves the one-hour entries of clients you name to five minutes; saves cost, not tokens |
 | `response-cache` | `modules.responseCache` | nothing; answers a repeated request from a stored response |
 | `usage-meter` | `modules.usageMeter` | nothing; reads responses (on by default) |
+| `provider-costs` | `modules.providerCosts` | nothing; reads responses and shows tokens and cost per provider and model (on by default) |
 | `prompt-monitor` | `modules.promptMonitor` | nothing; keeps the prompts users type for the Prompts tab (off by default) |
 
 ### Tool result pruner
@@ -968,7 +970,7 @@ the usage meter cannot meter those streams. This sets it on every streaming
 `/chat/completions` request that does not already, on any host that serves
 that path (OpenAI, Azure OpenAI, Groq, Together), keeping the client's other
 stream options. Saves nothing by itself; it makes the Usage Meter's totals
-complete for OpenAI-style clients.
+and the [Provider Costs](#provider-costs) complete for OpenAI-style clients.
 
 What the provider then sends: one more chunk at the end of the stream, with an
 empty `choices` array and the `usage` object, which is how the API documents
@@ -1172,7 +1174,9 @@ It reads Anthropic `usage` (JSON and the `message_start` / `message_delta`
 stream events), OpenAI chat `usage` (a stream carries it only when the client
 sends `stream_options.include_usage`; the
 [stream usage reporter](#stream-usage-reporter) adds it), the Responses API `response.completed`
-event, and Gemini `usageMetadata`. A response larger than `proxy.maxBodyBytes`
+event, Gemini `usageMetadata` with its thinking tokens, Cohere `billed_units`,
+and Bedrock's Converse, Claude, Nova, Titan and Llama answers, event streams
+included. OpenAI's cache writes count as cache writes. A response larger than `proxy.maxBodyBytes`
 is not metered, so a large download is never held in memory twice.
 
 **Cache entries by client.** The card also keeps, per client, the evidence
@@ -1211,6 +1215,113 @@ Resetting the module's stats empties the file; `uninstall --purge` deletes
 it. A client whose name is not plain letters, digits, dots, dashes and
 underscores is not reported: a `User-Agent` is whatever the client sends,
 and the name can end up in your config.
+
+### Provider costs
+
+`modules.providerCosts.enabled` (`LLM_FW_PROVIDER_COSTS_ENABLED`), **on by
+default**, because it reads responses and changes nothing. Its card shows, for
+today, the last 7 days and the last 30 days, one row per provider and model:
+the answers, the tokens the provider billed (uncached input, cache reads, short
+and long cache writes, output) and what they cost.
+
+**The cost is an estimate at list price, not an invoice.** It knows nothing of
+taxes, credits, discounts or fees that are not per token, and a flat
+subscription (Claude Pro or Max, ChatGPT) is not billed this way at all.
+
+It reads the answers of all 15 built-in providers and of any endpoint you add
+that answers in one of their formats, which is shown as `Custom`. Every answer
+to a model call counts once. One without figures is counted under the table with
+the reason, so you can see what the total leaves out:
+
+| Reason | What happened |
+| --- | --- |
+| `no usage reported` | the provider sent none; for OpenAI-style streams, switch on the [stream usage reporter](#stream-usage-reporter) |
+| `cut off` | the stream failed, or the client left before it ended |
+| `not readable` | the answer was larger than `proxy.maxBodyBytes`, or in no format llm-fw reads |
+
+An answer from the [response cache](#response-cache) costs nothing and is not
+counted.
+
+**Where a price comes from**, first match first:
+
+1. a price you entered,
+2. the cost the provider states in its answer (OpenRouter, Perplexity, xAI),
+3. the list shipped with llm-fw: the text models of OpenAI, Anthropic, Google,
+   Mistral, DeepSeek and xAI. The card says when it was read. Nothing is
+   fetched while llm-fw runs,
+4. none: the row says `no price`, never $0, and the tokens are named under the
+   table.
+
+The model's exact name is looked up first, then the name without a date at its
+end. A similar name is never used. The cost is fixed when the answer is
+measured, so a price you change later counts from the next answer on.
+
+**Adding a price.** Enter it under **Options** on the card, or in
+`~/.llm-fw/config.json`, which is hot-reloaded. Rates are US dollars per
+million tokens:
+
+```json
+{ "modules": { "providerCosts": { "prices": [
+  "custom/llama-4-70b input=0.20 output=0.60",
+  "openai/gpt-example input=2.50 cacheRead=0.25 output=15 above=272000 input=5 cacheRead=0.50 output=22.50",
+  "anthropic/claude-example tier=fast input=30 output=150"
+] } } }
+```
+
+An entry is `<provider>/<model>` and then these fields, in this order:
+
+| Field | Meaning |
+| --- | --- |
+| `tier=` | the service tier it is for, as the provider names it in the answer; without it, the standard rate |
+| `from=` | the first day it applies, in UTC, as `2027-01-01` |
+| `input=` | uncached input; required |
+| `cacheRead=` | input read from the cache; without it, the `input` rate |
+| `cacheWrite=` | input written to the cache; without it, the `input` rate |
+| `cacheWriteLong=` | the same for long-lived entries (one hour at Anthropic); without it, the `cacheWrite` rate |
+| `output=` | output; required |
+| `above=` | then a second set of rates, for the whole of an answer whose prompt is over that many tokens |
+
+The providers are `openai` (Azure OpenAI and Codex on a ChatGPT login included),
+`anthropic`, `google` (Gemini API, Cloud Code and Vertex), `mistral`, `groq`, `openrouter`, `together`, `fireworks`,
+`deepseek`, `xai`, `perplexity`, `cohere`, `anyscale`, `aws-bedrock`,
+`huggingface`, and `custom` for an endpoint you added. The model is the name as the
+card shows it. A price that cannot be read is refused with what is wrong: at
+start llm-fw does not start, and while it runs the prices in use stay. The
+dashboard takes entries of up to 200 characters; a config file has no limit.
+
+**What is stored.** `llm-fw start` keeps the figures in
+`<LLM_FW_DIR>/provider-costs.json` for 90 days: days (this machine's local
+date), provider and model names, counts, reasons and amounts. No prompt or
+answer text, credentials, client addresses or session ids. It is written at most
+every 5 seconds and on a graceful stop. **Clear figures** on the card deletes
+them; so does `uninstall --purge`. A model name of over 100 characters or with
+other characters than letters, digits and `. _ : / @ -` is added up as
+`other`, and so is everything past 500 pairs of provider and model in a day.
+
+**For scripts**, behind the dashboard's auth: `GET /api/provider-costs` returns
+the figures per day, provider and model, with `cost` in US dollars or `null`
+without a price. `DELETE /api/provider-costs` (JSON content type) deletes them.
+
+**Limits:**
+
+- There is no budget, alert or blocking on cost, and no figure per tenant,
+  client, project or API key.
+- Charges that are not per token (web search, images, audio minutes, storage)
+  are not included, nor are results collected from a provider's batch service and
+  live voice sessions.
+- Embedding, reranking, image and audio calls are not counted at all.
+- Fast, flex, priority, batch and US-only rates have no price until you add one
+  with `tier=`.
+- DeepSeek charges more at peak hours, and the shipped list follows them, but
+  not the Chinese public holidays it exempts: costs on those days are too high.
+- Cohere's cached tokens are taken as part of its billed input. Its reference
+  does not say whether they are.
+- Google charges for Gemini 4 cache writes from 2027-01-12, but does not report
+  them in the answer's usage, so they are missing.
+- An answer that llm-fw's own response checks withhold is not counted, though
+  the provider bills it.
+- Bedrock `invoke` answers of other models than Claude, Nova, Titan and Llama
+  count as `no usage reported`. Converse reports usage for every model.
 
 ### Prompt monitor
 

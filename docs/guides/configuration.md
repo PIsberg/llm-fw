@@ -581,6 +581,15 @@ with what it rewrites and what to watch for, is in
 [Token savings](token-savings.md). The design is in
 [SPEC-modules.md](../specs/SPEC-modules.md).
 
+**Provider prices.** `modules.providerCosts.prices` adds prices to the list
+shipped with llm-fw, or replaces them, for the Provider Costs card. Each entry
+is one line of text with rates in US dollars per million tokens, such as
+`"custom/llama-4-70b input=0.20 output=0.60"`; the fields are in
+[Token savings](token-savings.md#provider-costs). The key is hot-reloaded and
+has no environment variable. llm-fw does not start with an entry it cannot
+read, and a changed config file that holds one is not applied; the message names
+the entry and what is wrong with it.
+
 **Silent connections.** `proxy.upstreamTimeoutMs` (2 minutes by default) ends
 a request whose provider sends nothing for that long, on the proxy and the
 gateway. A client that stops reading a large answer does not count against the
@@ -675,7 +684,7 @@ Every `LLM_FW_*` variable, the config key it writes and its default. Applied aft
 
 <!-- CONFIG-REFERENCE-START -->
 
-_129 variables, generated from `ENV_OVERRIDES` in `src/config/config.ts` by `npm run config:reference`. Do not edit by hand._
+_130 variables, generated from `ENV_OVERRIDES` in `src/config/config.ts` by `npm run config:reference`. Do not edit by hand._
 
 | Variable | Sets | Default |
 | --- | --- | --- |
@@ -770,6 +779,7 @@ _129 variables, generated from `ENV_OVERRIDES` in `src/config/config.ts` by `npm
 | `LLM_FW_PROMPT_MONITOR_ENABLED` | `modules.promptMonitor.enabled` | `false` |
 | `LLM_FW_PROMPT_OLDER_TURNS` | `detection.surfaces.prompt` |  |
 | `LLM_FW_PROMPT_WORDING_ACTION` | `detection.surfaces.prompt` |  |
+| `LLM_FW_PROVIDER_COSTS_ENABLED` | `modules.providerCosts.enabled` | `true` |
 | `LLM_FW_PROXY_BIND` | `proxy.bindHost` | `127.0.0.1` |
 | `LLM_FW_PROXY_ENABLED` | `proxy.enabled` | `true` |
 | `LLM_FW_PROXY_MODE` | `proxy.mode` | `proxy` |

@@ -563,6 +563,7 @@ image).
 | `audit.jsonl`, `audit.jsonl.1` | Ship it, do not back it up | Rotating log; send it to a SIEM |
 | `tool-usage.json` | Optional | Which offered tools clients called (Tool Usage module); rebuilds itself from traffic |
 | `usage-clients.json` | Optional | How each client's conversations used the prompt cache (Usage Meter module); rebuilds itself from traffic |
+| `provider-costs.json` | Optional | Tokens and cost per day, provider and model for 90 days (Provider Costs module); nothing brings lost figures back |
 | `llm-fw.pid` | No | Recreated at start |
 | `llm-fw.state.json` | No | Recreated at start |
 | `models/` | No | Re-downloadable cache |

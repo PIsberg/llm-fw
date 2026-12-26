@@ -539,6 +539,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   .economy-card .module-card-desc { margin-bottom: 0; }
   .module-card-detail { color: var(--text-2); font-size: 0.78rem; margin-top: 12px; overflow-wrap: anywhere; line-height: 1.5; }
   .module-card-action { margin-top: 12px; display: flex; align-items: center; gap: 10px; }
+  .module-card.has-tables { grid-column: 1 / -1; }
+  .module-table { overflow-x: auto; margin-top: 14px; }
+  .module-table table { width: 100%; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+  .module-table caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  .module-table th, .module-table td { white-space: nowrap; }
+  .module-table-note { color: var(--text-2); font-size: 0.78rem; margin-top: 6px; }
   .module-cards.economy-off .module-card { opacity: 0.5; }
   .module-options { margin-top: 12px; font-size: 0.8rem; }
   .module-options summary { cursor: pointer; color: var(--text-2); font-weight: 500; }
@@ -1552,7 +1558,8 @@ function renderModuleCards(mods) {
   const open = new Set([...box.querySelectorAll('.module-card details[open]')].map(d => d.closest('.module-card').dataset.module));
   box.replaceChildren(...mods.map(m => {
     const card = document.createElement('div');
-    card.className = 'module-card';
+    const tables = Array.isArray(m.tables) ? m.tables : [];
+    card.className = 'module-card' + (tables.length ? ' has-tables' : '');
     card.dataset.module = m.id;
     const kpi = (key, label, value) =>
       '<div><div class="stat-label">' + esc(label) + '</div><div class="module-kpi-value" data-kpi="' + esc(key) + '">' + esc(value) + '</div></div>';
@@ -1564,6 +1571,12 @@ function renderModuleCards(mods) {
         kpi('original', 'Original tokens', Number(m.tokensOriginal || 0).toLocaleString()) +
         kpi('ratio', 'Savings ratio', (m.percentSaved || 0) + '%') +
         kpi('requests', 'Requests examined', Number(m.totalInvocations || 0).toLocaleString());
+    // Figures with a row each (Provider Costs): the module sends every cell as text.
+    const row = (tag, cells) => '<tr>' + cells.map(c => '<' + tag + '>' + esc(c) + '</' + tag + '>').join('') + '</tr>';
+    const tablesHtml = tables.map(t =>
+      '<div class="module-table"><table><caption>' + esc(t.title) + '</caption><thead>' + row('th', t.columns) + '</thead><tbody>' +
+      t.rows.map(cells => row('td', cells)).join('') + '</tbody></table></div>' +
+      t.notes.map(n => '<div class="module-table-note">' + esc(n) + '</div>').join('')).join('');
     // The module's options (#354): one field per option, saved together.
     const options = Array.isArray(m.options) ? m.options : [];
     const field = (o) => {
@@ -1574,6 +1587,8 @@ function renderModuleCards(mods) {
       if (o.type === 'list') return '<label class="module-option module-option-list">' + esc(o.key) + ' <input type="text" ' + name + ' value="' + esc((o.value || []).join(', ')) + '" placeholder="comma-separated"></label>';
       return '<label class="module-option">' + esc(o.key) + ' <input type="text" ' + name + ' value="' + esc(o.value) + '"></label>';
     };
+    const confirmedButton = (name, label) =>
+      '<div class="module-card-action"><button type="button" class="btn btn-sm ' + name + '">' + esc(label) + '</button> <span class="module-options-status"></span></div>';
     const optionsHtml = options.length
       ? '<details class="module-options"><summary>Options</summary><form class="module-options-form" novalidate>' + options.map(field).join('') +
         '<div><button type="submit" class="btn btn-sm">Save</button> <span class="module-options-status"></span></div></form></details>'
@@ -1582,36 +1597,41 @@ function renderModuleCards(mods) {
       '<div class="module-card-head"><span class="module-card-name">' + esc(m.name) + '</span>' +
       '<label><input type="checkbox" class="module-switch"' + (m.enabled ? ' checked' : '') + '> Enabled</label></div>' +
       '<div class="module-card-desc">' + esc(m.description || '') + '</div>' +
-      '<div class="module-kpis">' + kpis + '</div>' +
+      (kpis ? '<div class="module-kpis">' + kpis + '</div>' : '') +
+      tablesHtml +
       (m.detail ? '<div class="module-card-detail">' + esc(m.detail) + '</div>' : '') +
-      (m.action ? '<div class="module-card-action"><button type="button" class="btn btn-sm module-action">' + esc(m.action.label) + '</button> <span class="module-options-status"></span></div>' : '') +
+      (m.action ? confirmedButton('module-action', m.action.label) : '') +
+      (m.clearPath ? confirmedButton('module-clear', 'Clear figures') : '') +
       optionsHtml;
     const toggle = card.querySelector('input.module-switch');
     toggle.onchange = () => setModuleEnabled(m.id, toggle);
-    // A one-click action (#407) changes another module, so it is armed by a
-    // first click and sent by a second.
-    const action = card.querySelector('button.module-action');
-    if (action) {
+    // A one-click action (#407) changes another module, and cleared figures
+    // are gone, so both are armed by a first click and sent by a second.
+    const onConfirm = (button, send) => {
+      if (!button) return;
+      const label = button.textContent;
+      const status = button.parentElement.querySelector('.module-options-status');
       let armed = false;
-      action.onclick = async () => {
-        if (!armed) { armed = true; action.textContent = 'Click again to confirm'; return; }
-        const status = card.querySelector('.module-card-action .module-options-status');
+      button.onclick = async () => {
+        if (!armed) { armed = true; button.textContent = 'Click again to confirm'; return; }
         try {
-          const res = await fetch('/api/modules', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: m.action.module, ...(typeof m.action.enabled === 'boolean' ? { enabled: m.action.enabled } : {}), options: m.action.options }),
-          });
+          const res = await send();
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
           loadModuleStats();
         } catch (err) {
           armed = false;
-          action.textContent = m.action.label;
+          button.textContent = label;
           status.textContent = err.message;
           status.classList.add('is-error');
         }
       };
-    }
+    };
+    onConfirm(card.querySelector('button.module-action'), () => fetch('/api/modules', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: m.action.module, ...(typeof m.action.enabled === 'boolean' ? { enabled: m.action.enabled } : {}), options: m.action.options }),
+    }));
+    onConfirm(card.querySelector('button.module-clear'), () => fetch(m.clearPath, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } }));
     const form = card.querySelector('.module-options-form');
     if (form) {
       form.onsubmit = (ev) => { ev.preventDefault(); saveModuleOptions(m.id, options, form); };

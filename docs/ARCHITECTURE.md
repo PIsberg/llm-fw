@@ -457,7 +457,7 @@ llm-fw/
 │   │   ├── judge.ts         # Ollama HTTP client
 │   │   └── pipeline.ts      # orchestrator
 │   ├── dashboard/
-│   │   ├── server.ts        # HTTP server and routes (Events + Playground + Modules + Settings + /api/test + /api/settings + /api/status + /api/modules + whitelist + translate)
+│   │   ├── server.ts        # HTTP server and routes (Events + Playground + Modules + Settings + /api/test + /api/settings + /api/status + /api/modules + /api/provider-costs + whitelist + translate)
 │   │   ├── ui.ts            # the page: inline HTML, CSS and scripts, served at GET /
 │   │   ├── settings.ts      # the Settings tab's view of Config, applying a patch, persisting to config.json
 │   │   ├── http.ts          # shared request helpers: CSRF guard, bounded body reads, back-pressure

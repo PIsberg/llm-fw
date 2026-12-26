@@ -685,6 +685,12 @@ export interface PromptMonitorConfig extends ModuleSwitchConfig {
   maxChars: number;
 }
 
+export interface ProviderCostsConfig extends ModuleSwitchConfig {
+  /** Prices to add to the shipped list or to use instead of it, one
+   *  `<provider>/<model> input=<n> output=<n> ...` each, in US dollars per million tokens. */
+  prices: string[];
+}
+
 export interface ResponseCacheConfig extends ModuleSwitchConfig {
   /** Seconds a stored response may be replayed. */
   ttlSeconds: number;
@@ -751,6 +757,8 @@ export interface ModulesConfig {
   responseCache?: ResponseCacheConfig;
   /** Adds up provider-reported usage from responses. On by default: it changes nothing. */
   usageMeter?: ModuleSwitchConfig;
+  /** Tokens and cost per provider and model. On by default: it changes nothing. */
+  providerCosts?: ProviderCostsConfig;
   /** Keeps the user's own prompts in memory for the dashboard to search. Off by default: it stores what people type. */
   promptMonitor?: PromptMonitorConfig;
 }

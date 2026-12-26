@@ -12,12 +12,17 @@ import type { Config } from '../../src/types.js'
 // rather than in a user's hands.
 
 // Modules that only read and may therefore be on by default.
-const READ_ONLY = new Set(['usageMeter', 'toolUsage'])
+const READ_ONLY = new Set(['usageMeter', 'providerCosts', 'toolUsage'])
 // A different valid value for each string option, for the hot-reload check.
 const OTHER_STRING: Record<string, string> = { ttl: '1h', shortTtlScope: 'all' }
 
 const snake = (key: string) => key.replace(/[A-Z]/g, c => '_' + c).toUpperCase()
 const options = (key: string) => Object.entries((DEFAULT_CONFIG.modules as unknown as Record<string, Record<string, unknown>>)[key]!)
+
+it('001 FR-001: Provider Costs is a module of its own, right after the Usage Meter', () => {
+  const keys = BUILTINS.map(b => b.key as string)
+  expect(keys[keys.indexOf('usageMeter') + 1]).toBe('providerCosts')
+})
 
 describe.each(BUILTINS.map((b, i) => [b.key, i] as const))('built-in module %s', (key, index) => {
   const savedDir = process.env.LLM_FW_DIR

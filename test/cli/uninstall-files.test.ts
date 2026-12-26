@@ -75,6 +75,14 @@ describe('removeLlmfwFiles', () => {
     expect(exists('license-offline.lfw')).toBe(true)
   })
 
+  it('001 FR-018: keeps the provider costs, and removes them with --purge', () => {
+    touch('ca.crt', 'provider-costs.json')
+    removeLlmfwFiles(dir, { keepModel: false, purge: false })
+    expect(exists('provider-costs.json')).toBe(true)
+    removeLlmfwFiles(dir, { keepModel: false, purge: true })
+    expect(exists('provider-costs.json')).toBe(false)
+  })
+
   it('names what it removed, with what each file meant', () => {
     touch('ca.crt', 'whitelist.json')
     removeLlmfwFiles(dir, { keepModel: false, purge: true })

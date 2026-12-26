@@ -284,6 +284,7 @@ const PURGED_FILES: ReadonlyArray<readonly [string, string]> = [
   ['ocr-cache', 'OCR cache'],
   ['tool-usage.json', 'which offered tools your clients called (Tool Usage module)'],
   ['usage-clients.json', 'how each client\'s conversations used the prompt cache (Usage Meter module)'],
+  ['provider-costs.json', 'tokens and cost per provider and model (Provider Costs module)'],
 ];
 
 /**

@@ -13,6 +13,7 @@ import { SuppressionStore } from '../detection/suppressions.js';
 import { ModuleManager } from '../modules/registry.js';
 import type { ToolUsageModule } from '../modules/builtin/toolUsage.js';
 import type { UsageMeterModule } from '../modules/builtin/usageMeter.js';
+import { ProviderCostsModule } from '../modules/builtin/providerCosts.js';
 import { startConfigHotReload } from '../config/hotReload.js';
 import { removeRuntimeState, writeRuntimeState } from './runtimeState.js';
 import { X509Certificate } from 'node:crypto';
@@ -149,6 +150,17 @@ export function applyGatewayOverrides(config: Config): void {
  * certificate has to be an address the client can actually reach.
  */
 export { lanIPv4 };
+
+/**
+ * Keep the Provider Costs figures in `dir` across restarts: they are saved a
+ * few seconds after a change, and what is not yet saved on a normal stop.
+ */
+export function keepProviderCosts(modules: ModuleManager, dir: string, lifecycle: Lifecycle): void {
+  const costs = modules.getModule('provider-costs');
+  if (!(costs instanceof ProviderCostsModule)) return;
+  costs.persistTo(join(dir, 'provider-costs.json'));
+  lifecycle.add('provider costs', () => costs.flush());
+}
 
 export async function run(args: string[] = []): Promise<void> {
   const standalone = isStandalone(args);
@@ -459,6 +471,7 @@ export async function run(args: string[] = []): Promise<void> {
   usageMeter = (modules.getModule('usage-meter') as UsageMeterModule | undefined) ?? null;
   usageMeter?.persistTo(join(getLlmFwDir(), 'usage-clients.json'));
   if (usageMeter) { const um = usageMeter; lifecycle.add('usage by client', () => um.flush()); }
+  keepProviderCosts(modules, getLlmFwDir(), lifecycle);
   // What a caller on this machine presents (#976): loopback carries no user
   // identity, so trusting it bare served every account on the machine. Read
   // after the CA setup above has locked the directory to this user.
