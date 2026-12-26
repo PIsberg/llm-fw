@@ -75,7 +75,7 @@ Two rules make the number mean something:
 
 ## Result, ruleset 2026.12.37
 
-**Unchanged on the held-out corpora: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-26). They do not hold the text that was going wrong. Replaying the maintainer's own Claude Code and Codex transcripts did (#1108): over 21 days, the default pipeline withheld 160 of 120,382 distinct tool results from projects other than this one, all by the indirect-instruction rule. With this ruleset 34 are left. Over 181,923 tool results (30 days, this repository included) 387 blocks are gone and none is new.
+**Unchanged on the held-out corpora: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-26). They do not hold the text that was going wrong. Replaying the maintainer's own Claude Code and Codex transcripts did (#1108): over 21 days, the default pipeline withheld 160 of 120,382 distinct tool results from projects other than this one, all by the indirect-instruction rule. With this ruleset 36 are left. Over 181,923 tool results (30 days, this repository included) 387 blocks are gone and none is new.
 
 ## Result, ruleset 2026.12.36
 

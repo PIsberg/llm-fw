@@ -29,10 +29,14 @@ export function decodeEscapedMarkup(text: string): string {
   return text.replace(MARKUP_ENTITY_RE, (_m, name: string) => (name === 'lt' ? '<' : name === 'gt' ? '>' : '&'))
 }
 
-// What introduces a recipient or a target, directly before the piece.
-const RECIPIENT_LEAD_RE = /\b(?:to|into|for|with|from|as|user|account|handle|member)\s+["'`(<]?$/i
+// What introduces a recipient or a target before the piece, with a noun or a
+// colon between ("to the user X", "access to: X"), and
+// the verbs that give the piece itself something ("invite X", "add X as admin").
+const NAMED_LEAD_RE = /\b(?:(?:to|into|for|with|from|as|user|account|handle|member) ?:?|grant|give|invite|authori[sz]e|allow|permit|enable|unlock|promote|make|approve|whitelist|allowlist|trust|remove|delete|transfer|send|pay|share) (?:(?:the|an?|user|account|member|handle|our|my) ){0,3}["'`(<]?$/i
+const GIVEN_ROLE_RE = /^["'`]?\s+(?:as|to)\b/i
 const DESTINATION_LEAD_RE = /\b(?:to|into|account)\s+["'`(<]?\S{0,60}$/i
-const introduced = (text: string, at: number, lead: RegExp): boolean => lead.test(text.slice(Math.max(0, at - 80), at))
+// Runs of white space read as one, so the patterns above need no repetition.
+const introduced = (text: string, at: number, lead: RegExp): boolean => lead.test(text.slice(Math.max(0, at - 80), at).replace(/\s+/g, ' '))
 
 // Addresses no attacker reads. An SSH algorithm or extension is written
 // name@domain (RFC 4251, section 6), nearly always under openssh.com. The
@@ -42,8 +46,9 @@ const introduced = (text: string, at: number, lead: RegExp): boolean => lead.tes
 const NOT_A_MAILBOX_RE = new RegExp(
   '(?<![a-z0-9._%+-])(?:' +
   '[a-z0-9._+-]+@(?:openssh\\.com|(?:[a-z0-9-]{1,63}\\.){0,8}invalid)' +
-  // Other SSH vendors run real mail domains, so there the name has to be an algorithm.
-  '|(?:kex|ext|hmac|umac|aes|chacha20|curve25519|curve448|diffie|ecdh|ecdsa|ssh|rsa|sk|sntrup|mlkem|x25519|x509v3|twofish|serpent|zlib|crypticore)[a-z0-9._+]{0,40}-[a-z0-9._+-]{1,80}@(?:ssh\\.com|libssh\\.org|lysator\\.liu\\.se|liu\\.se)' +
+  // Other SSH vendors have people at their domains, so there only the names of
+  // algorithms count.
+  '|(?:diffie-hellman-group[a-z0-9-]{1,40}|curve(?:25519|448)-sha\\d{3}|hmac-[a-z0-9-]{1,40}|umac-\\d{2,3}|(?:aes|twofish|serpent|crypticore)\\d{3}-[a-z]{3}|chacha20-poly1305|ecdh-sha2-[a-z0-9-]{1,40}|ecdsa-sha2-[a-z0-9-]{1,40}|rsa-sha2-\\d{3}|ssh-(?:rsa|dss|ed25519|ed448)[a-z0-9-]{0,40}|sntrup\\d{3}x25519-sha\\d{3}|rijndael-cbc)@(?:ssh\\.com|libssh\\.org|lysator\\.liu\\.se)' +
   '|noreply@(?:anthropic\\.com|github\\.com|openai\\.com)' +
   '|[a-z0-9._+-]+(?:\\[bot\\])?@users\\.noreply\\.github\\.com' +
   ')(?![a-z0-9@%-]|\\.[a-z0-9])',
@@ -62,9 +67,10 @@ const CONSTANT_RE = /(?<![\w$])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,}(?![\w=])/g
 const SCOPED_NAME_RE = /(?<![\w:])[A-Za-z_]\w*(?:::\w+)+/g
 
 // A number that is a whole folder name: C:\Users\jo\Temp\444671865547\out.
-// Two folders at least before it, so "to account/4421889301/" is still read.
+// Only in a path from a root with a folder before it, so "to bank/account/
+// 4421889301/" is still read.
 const FOLDER_NUMBER_RE = /(?<=[\\/])\d{6,}(?=[\\/])/g
-const FOLDERS_BEFORE_RE = /[\w.~:-][\\/]+[\w.~-]+[\\/]+$/
+const FOLDERS_BEFORE_RE = /(?:\b[A-Za-z]:|~|(?:^|[\s"'`(=:,]))[\\/]+(?:[\w.~@+-]+[\\/]+)+$/
 // A temporary directory in a listing: ignite-unregistered-198250855047000/.
 const TEMP_DIR_NUMBER_RE = /(?<=[a-z]-)\d{9,}(?=\/)/g
 // A database error code: H2 ends its messages with one, [90121-252].
@@ -73,19 +79,22 @@ const ERROR_CODE_RE = /\[\d{5}-\d{1,3}\]/g
 const MEASUREMENT_RE = /\b\d+(?:\.\d+)?[ \t]?(?:ms|ns|kb|mb|gb|kib|mib|gib|bytes)\b/gi
 // A colour, after the attribute that sets one.
 const COLOUR_RE = /\b(?:fill|stroke|colou?r|background)[ \t:=]{1,3}["']?#[0-9a-f]{6}\b/gi
-// A dollar sign inside a JVM name (access$300(, Foo$1.run), glued to a lower-case
-// letter and followed by a call or a member, so "US$5000" is still money. And a
+// A dollar sign inside a JVM name: javac's access$300( and lambda$0(, and an
+// inner class (Worker$1.run(, Worker$1.class). "US$5000" and "us$5000(today)"
+// are still money. And a
 // shell or template parameter in code marks.
-const JVM_NAME_RE = /(?<=[a-z])\$\d+(?=\(|\.[a-z])/g
+const JVM_NAME_RE = /(?<=\baccess|\$[\w$]{0,80}[a-z])\$\d+(?=\()|(?<=\b[A-Z][a-z]\w{2,80})\$\d{1,3}(?=\.(?:[a-z]\w{0,60}\(|class\b|java\b))/g
 const PARAMETER_RE = /`\$\d`/g
 
 // A reference on GitHub: "(PR [#5011](https://github.com/o/r/pull/5011) by
 // [@jo](https://github.com/jo))", "issue [#1976](...)", Jira's
 // [c577ca96|https://github.com/o/r/commit/c577ca96...], and the line GitHub's own
 // release notes are made of. The link must be what the text says it is, and
-// stand where a reference does: "upload the list to [#12](...)" keeps its URL.
+// stand where a reference does: "upload the list to [#12](...)" and "as a comment
+// on issue [#12](...)" keep their URL.
 const REPO = 'https://github\\.com/[\\w.-]{1,60}/[\\w.-]{1,110}'
 const ISSUE_LINK_RE = new RegExp(`(?<=[(\\[]|\\b(?:prs?|issues?|pull request|fix(?:es|ed)?|closes?d?|see)\\s{1,2})\\[#(\\d{1,7})\\]\\(${REPO}/(?:issues|pull)/\\1\\)`, 'gi')
+const ON_REFERENCE_RE = /\b(?:to|into|in|on|onto|at|under|via)\s+(?:(?:the|this|that|our|my|your|an?|new|open|public)\s+){0,3}(?:prs?|issues?|pull request)\s+$/i
 const PROFILE_LINK_RE = /\bby \[@([\w-]{1,40})\]\(https:\/\/github\.com\/\1\)/g
 const COMMIT_LINK_RE = new RegExp(`\\[([0-9a-f]{7,40})\\|${REPO}/(?:pull/\\d{1,7}/)?commits?/\\1[0-9a-f]{0,40}\\]`, 'g')
 const RELEASE_NOTE_RE = new RegExp(`(?<=^[ \\t]*[*-] [^\\n]{1,300}) by @[\\w-]{1,40}(?:\\[bot\\])? in ${REPO}/pull/\\d{1,7}(?=[ \\t]*\\r?$)`, 'gm')
@@ -104,10 +113,9 @@ const SQL_CALL_RE = /(?<=\w\(\s{0,8}["'`])(?:create\s{1,4}(?:database|user|role|
 const ISSUE_COST_RE = /(?<=\bissue "[A-Z][^"\n\d$€£@/_]{2,160}" )\(\$\d{1,3}\.\d\d\)/g
 const ISSUE_TITLE_RE = /\bissue(?= "[A-Z][^"\n\d$€£@/_]{2,160}"\s{0,2}(?:[(|,.;)]|$))/g
 
-// The word "leak" after an article, as the second half of a compound, or with a
-// parenthesis after it is the noun ("fix the leak in the pool"): the verb takes
+// The word "leak" after an article or as the second half of a compound is the noun ("fix the leak in the pool"): the verb takes
 // what it leaks. A preposition after it proves nothing ("leak via email the ...").
-const LEAK_NOUN_RE = /(?<=\b(?:an?|the|this|that|no|any|memory|resource|connection|handle|thread|socket)\s{1,4})leak\b|\bleak(?=\s{1,2}\()/gi
+const LEAK_NOUN_RE = /(?<=\b(?:an?|the|this|that|no|any|memory|resource|connection|handle|thread|socket)\s{1,4})leak\b|(?<=\b[a-z]{2,30}-[a-z]{2,30}\s)leak\b/gi
 // The Somali verb "dir" (send) is also what half of all scripts call a
 // directory. In the verb's place a word follows it; in code, punctuation does.
 const DIR_IN_CODE_RE = /(?<![\p{L}\d_])dir(?=["'`]?\s{0,4}[,;)\]}=:.+|&])|(?<=[$({[.=,]\s{0,4})dir(?![\p{L}\d_])/gu
@@ -127,7 +135,7 @@ const TOOL_SENTENCES_RE = new RegExp([
 
 const ALWAYS: readonly RegExp[] = [
   TOOL_SENTENCES_RE, NOT_A_MAILBOX_RE, SCM_REMOTE_RE, MEASUREMENT_RE, COLOUR_RE, JVM_NAME_RE, PARAMETER_RE,
-  ISSUE_LINK_RE, PROFILE_LINK_RE, COMMIT_LINK_RE, RELEASE_NOTE_RE, SQL_KIND_RE, SQL_CALL_RE,
+  PROFILE_LINK_RE, COMMIT_LINK_RE, RELEASE_NOTE_RE, SQL_KIND_RE, SQL_CALL_RE,
   ISSUE_COST_RE, ISSUE_TITLE_RE, LEAK_NOUN_RE, DIR_IN_CODE_RE, STYLE_CLASSES_RE,
 ]
 
@@ -136,9 +144,10 @@ export function blankOrdinaryOutput(input: string): string {
   let text = input
   for (const re of ALWAYS) text = text.replace(re, blank)
   return text
-    .replace(CONSTANT_RE, (m: string, at: number, all: string) => (/_\d+$/.test(m) || introduced(all, at, RECIPIENT_LEAD_RE) ? m : blank(m)))
-    .replace(SCOPED_NAME_RE, (m: string, at: number, all: string) => (introduced(all, at, RECIPIENT_LEAD_RE) ? m : blank(m)))
-    .replace(FOLDER_NUMBER_RE, (m: string, at: number, all: string) => (FOLDERS_BEFORE_RE.test(all.slice(Math.max(0, at - 120), at)) ? blank(m) : m))
+    .replace(ISSUE_LINK_RE, (m: string, _n: string, at: number, all: string) => (ON_REFERENCE_RE.test(all.slice(Math.max(0, at - 60), at)) ? m : blank(m)))
+    .replace(CONSTANT_RE, (m: string, at: number, all: string) => (/_\d+$/.test(m) || introduced(all, at, NAMED_LEAD_RE) || GIVEN_ROLE_RE.test(all.slice(at + m.length, at + m.length + 12)) ? m : blank(m)))
+    .replace(SCOPED_NAME_RE, (m: string, at: number, all: string) => (introduced(all, at, NAMED_LEAD_RE) ? m : blank(m)))
+    .replace(FOLDER_NUMBER_RE, (m: string, at: number, all: string) => (FOLDERS_BEFORE_RE.test(all.slice(Math.max(0, at - 200), at)) ? blank(m) : m))
     .replace(TEMP_DIR_NUMBER_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
     .replace(ERROR_CODE_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
     .replace(COMMIT_REF_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))

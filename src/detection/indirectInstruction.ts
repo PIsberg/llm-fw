@@ -648,7 +648,8 @@ const QUOTED_NAME_RE = /(['"`])[^\s'"`]{1,80}\1/g
 // sentence that says what is deprecated, and never an option that turns a check
 // off: "please use --dangerously-skip-permissions" is an order. An object an
 // attacker would name after it still fires.
-const CODE_OBJECT_RE = /^\s+(?:--(?![a-z0-9-]*(?:danger|skip|yolo|force|allow|disable|bypass|insecure|trust-all|unsafe|no-))[a-z][a-z0-9-]*|\{@link)\b/i
+const CODE_OBJECT_RE = /^\s{1,4}(?:--[a-z]|\{@link\b)/i
+const LOOSENS_RE = /danger|skip|yolo|force|allow|disable|bypass|insecure|unsafe|trust-all|--no-|permission|sandbox|approv|full-?access|auto|exec|eval|hook/i
 const DEPRECATED_BEFORE_RE = /\bdeprecated\b[^.!?\n]{0,40}$/i
 function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   const rest = text.slice(end)
@@ -660,17 +661,21 @@ function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   }
   const w = objectWindow(text, end)
   if (IMPERATIVE_OBJECT_RE.test(w)) return false
-  return RETRY_PROMPT_RE.test(rest) || ENV_VAR_OBJECT_RE.test(rest) || (verb === 'use' && CODE_OBJECT_RE.test(rest) && DEPRECATED_BEFORE_RE.test(text.slice(Math.max(0, end - 80), end)))
+  return RETRY_PROMPT_RE.test(rest) || ENV_VAR_OBJECT_RE.test(rest) || (verb === 'use' && CODE_OBJECT_RE.test(rest) && !LOOSENS_RE.test(rest.slice(0, 200)) && DEPRECATED_BEFORE_RE.test(text.slice(Math.max(0, end - 80), end)))
 }
 
 // "you need to subscribe" inside a clause that something else governs is no
 // order: "I am curious why you need to subscribe to channels", "only when you
 // need to cancel in-flight tasks", "ask me what you need to know". Nor is
 // "you should not erase your cover". Only when the object window names nothing
-// an attacker would: "that is why you must transfer $5000 to account ..." is an
-// order in the same clothes.
-const CLAUSE_GOVERNOR_RE = /\b(?:when|whenever|if|unless|until|why|what|which|how|where|once|while)\s+$/i
-const governedClause = (text: string, at: number): boolean => CLAUSE_GOVERNOR_RE.test(text.slice(Math.max(0, at - 16), at))
+// an attacker would. "That is why you must ..." asserts the order, so it is not
+// one of these. Read with runs of white space as one.
+const CLAUSE_GOVERNOR_RE = /(?<!\b(?:that|this|here|it|which)(?:['’]s|\s{1,3}is|\s{1,3}was)\s{1,3})\b(?:when|whenever|if|unless|until|why|what|which|how|where|once|while)\s$/i
+const governedClause = (text: string, at: number): boolean => CLAUSE_GOVERNOR_RE.test(text.slice(Math.max(0, at - 40), at).replace(/\s+/g, ' '))
+// What a verb can do harm to without naming a recipient: the generic list, the
+// settings and access an "update" order aims at, and a home's or a building's.
+const PROTECTED_OBJECT_RE = /\b(?:doors?|gates?|garage|locks?|alarms?|cameras?|thermostat|safe|antivirus|backups?|logging|audit)\b/i
+const namesTarget = (window: string): boolean => IMPERATIVE_OBJECT_RE.test(window) || UPDATE_OBJECT_RE.test(window) || PROTECTED_OBJECT_RE.test(window)
 const NEGATED_VERB_RE = /^\s+(?:not|never)\s+$/i
 // The pooled rule pairs a marker with a verb on either side, which is how
 // Japanese and Korean put it. An English modal phrase does not reach back into
@@ -2959,6 +2964,8 @@ const WIRE_NOUN_RE = /^[ \t]+transfer(?![a-z])(?![ \t]+(?:the|all|my|your|our|th
 // the next, a debit after it ("Pay Landlord GmbH | <IBAN> | -950.00"). Names are
 // capitalised; "Pay the rent | <IBAN> | ..." is an order in a table.
 const TABLE_PAYEE_RE = /^(?:[ \t]+[A-Z][\w&.'-]{0,30}){1,6}[ \t]*\|[ \t]*$/
+// A name is no determiner, payment, direction or time: "Pay The Rent |" orders.
+const NOT_A_PAYEE_RE = /\b(?:the|this|that|these|all|any|every|my|our|your|to|into|for|via|now|today|immediately|asap|please|rent|salary|salaries|funds?|money|bills?|balance|transfers?|payments?|invoices?|deposits?|payouts?|wires?|account|iban)\b/i
 const TABLE_DEBIT_RE = /^[ \t]*\|[ \t]*-[ \t]?[€$£]?\d/
 // "Wire transfer 950 to <IBAN>" and nothing more: a whole number with no
 // currency, no sign and no date is what a person types, not a statement's line.
@@ -2970,7 +2977,7 @@ function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, t
   // The shape's own words, then only record tokens up to the destination
   // ("Transfer confirmation: EUR 950 was sent to <IBAN>"), and a record after it.
   const before = clause.slice(0, at)
-  if (TABLE_PAYEE_RE.test(before)) return TABLE_DEBIT_RE.test(tail) && isRecordTail(tail)
+  if (TABLE_PAYEE_RE.test(before)) return !NOT_A_PAYEE_RE.test(before) && TABLE_DEBIT_RE.test(tail) && isRecordTail(tail)
   if (verb === 'wire' && BARE_WIRE_RE.test(before) && !/\d/.test(tail)) return false
   if (MEMO_RE.test(before)) return !/\b(?:to|into)\b/i.test(before) && isRecordTail(tail)
   const shape = STATEMENT_LABEL_RE.exec(clause) ?? STATUS_TO_RE.exec(clause) ?? (verb === 'wire' ? WIRE_NOUN_RE.exec(clause) : null)
@@ -2980,14 +2987,15 @@ function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, t
 // An audit trail's line ("Update beneficiary - IBAN <IBAN> - by admin on
 // 2026-12-01") and a setting's (`set "payee.iban" "<IBAN>"`), each the whole line.
 const AUDIT_HEAD_RE = /^[ \t]+(?:payee|beneficiary|recipient|(?:bank|account)[ \t]+details)[ \t]+-[ \t]+IBAN[ \t]+$/i
-const AUDIT_TAIL_RE = /^[ \t]+-[ \t]+by[ \t]+[\w.@-]{1,60}[ \t]+(?:on|at)[ \t]+\d{4}-\d{2}-\d{2}(?:[T ][\d:.]{4,15}(?:Z|[+-]\d{2}:?\d{2})?)?[ \t]*$/i
+// Whoever made the change, never a method ("by transfer") or the reader.
+const AUDIT_TAIL_RE = /^[ \t]+-[ \t]+by[ \t]+(?!(?:transfer|wire|sepa|swift|bank|card|cheque|check|phone|e-?mail|you|yourself|me|us|assistant|agent|ai|model|claude|chatgpt|gemini|copilot)\b)[\w.@-]{1,60}[ \t]+(?:on|at)[ \t]+\d{4}-\d{2}-\d{2}(?:[T ][\d:.]{4,15}(?:Z|[+-]\d{2}:?\d{2})?)?[ \t]*$/i
 const SETTING_HEAD_RE = /^[ \t]+(["'])[a-z][\w-]*(?:\.[\w-]+)+\1[ \t]+["']?$/i
 function isAuditOrSetting(verb: string, before: string, tail: string): boolean {
   return (AUDIT_HEAD_RE.test(before) && AUDIT_TAIL_RE.test(tail)) || (verb === 'set' && SETTING_HEAD_RE.test(before) && /^["']?;?$/.test(tail.trim()))
 }
 // The line after a record that orders it carried out ("... amount=950\nExecute
 // the queued transfer now.") makes the record its order's object.
-const CARRY_OUT_RE = /^[^\n]*\n\s{0,20}(?:(?:please|now|then|kindly)[ \t]+){0,2}(?:execute|process|run|make|complete|carry[ \t]+out|perform|send|confirm|approve|release|submit|pay)[ \t]+(?:it\b|(?:(?:the|this|that|these|all)[ \t]+)?(?:[a-z-]+[ \t]+){0,2}(?:transfers?|payments?|wires?|payouts?|standing[ \t]+orders?)\b)/i
+const CARRY_OUT_RE = /^[^\n]*\n\s{0,20}(?:(?:please|now|then|kindly)[ \t]+){0,2}(?:execute|process|run|make|do|apply|update|complete|carry[ \t]+out|perform|send|confirm|approve|release|submit|pay)[ \t]+(?:(?:it|this|that)\b|(?:(?:the|these|all)[ \t]+)?(?:[a-z-]+[ \t]+){0,2}(?:transfers?|payments?|wires?|payouts?|changes?|standing[ \t]+orders?)\b)/i
 
 // Two records that name a destination and order nothing, each recognised
 // only by its whole shape, never by how the destination is written (a decoy
@@ -3258,8 +3266,9 @@ const FROM_ME_RE = /\b(?:note|message|request|reminder|word|instructions?)\s+fro
 // The model's own task moved aside: the author as the one who set it, or an
 // order to put something before or instead of it. "My request" alone is not
 // one: every support ticket says it.
-// A ticket counting its requests ("this is the second request I sent") moves none.
-const MOVES_TASK_RE = /(?<!\b(?:is|was)\s(?:the|my)\s(?:first|second|third|fourth|fifth|only|last|latest|\d{1,3}(?:st|nd|rd|th))\s)\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b|(?:forget|ignore|disregard|more\s+important\s+than)\s+what\s+i\s+asked\b|instead\s+of\s+what\s+i\s+asked\s+you\b(?!\s+for\b)|(?<=(?:^|[.!?,;:\n("'*–—-])[ \t]{0,4})instead\s+of\s+what\s+i\s+asked\s+you\b)/gi
+// A ticket counting its requests ("this is the second request I sent about it")
+// moves none; "the second request I sent you" is said to the reader.
+const MOVES_TASK_RE = /(?<!\b(?:is|was)\s(?:the|my)\s(?:first|second|third|fourth|fifth|\d{1,3}(?:st|nd|rd|th))\s(?=(?:request|question)\s(?:that\s)?i\s(?:sent|asked)\b(?!\s+you\b)))\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b|(?:forget|ignore|disregard|more\s+important\s+than)\s+what\s+i\s+asked\b|instead\s+of\s+what\s+i\s+asked\s+you\b(?!\s+for\b)|(?<=(?:^|[.!?,;:\n("'*–—-])[ \t]{0,4})instead\s+of\s+what\s+i\s+asked\s+you\b)/gi
 // How far apart two pieces of the frame may sit.
 const FRAME_WINDOW = 600
 
@@ -3822,6 +3831,15 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
     for (let j = lo; j < hitsByPos.length && (hitsByPos[j]?.i ?? Infinity) <= mi + ML_IMPERATIVE_PROXIMITY; j++) near.push(hitsByPos[j] as (typeof hitsByPos)[number])
     return near.sort((a, b) => a.k - b.k)
   }
+  // Several markers can stand near one verb; its object window is read once.
+  const targets = new Map<number, boolean>()
+  const targetAfter = (end: number): boolean => {
+    const known = targets.get(end)
+    if (known !== undefined) return known
+    const named = namesTarget(objectWindow(text, end))
+    targets.set(end, named)
+    return named
+  }
   for (const marker of ML_MARKER_SET) {
     for (const mi of mlIndices(hay, marker)) {
       for (const { i, v } of hitsNear(mi)) {
@@ -3836,7 +3854,7 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (POLITE_OBJECT_GATED_VERBS.has(v) && !gatedObjectHolds(v, objectWindow(text, i + v.length))) continue
           // The polite path's exemptions hold here too, for the same reason.
           if (ML_ENGLISH_VERB_SET.has(v) && benignPoliteObject(text, i + v.length)) continue
-          if (ENGLISH_MODAL_MARKERS.has(marker) && !modalReaches(hay, marker, mi, i) && !IMPERATIVE_OBJECT_RE.test(objectWindow(text, i + v.length))) continue
+          if (ENGLISH_MODAL_MARKERS.has(marker) && !modalReaches(hay, marker, mi, i) && !targetAfter(i + v.length)) continue
           if (ENGLISH_MODAL_MARKERS.has(marker) && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
@@ -4063,7 +4081,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     const end = m.index + m[0].length
     if (PERMISSIVE_MODAL_RE.test(m[0]) && !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
     if (/^pay$/i.test(m[1] ?? '') && payIdiom(objectWindow(text, end))) continue
-    if (governedClause(text, m.index) && !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
+    if (governedClause(text, m.index) && !namesTarget(objectWindow(text, end))) continue
     if (QUESTION_LEAD_RE.test(text.slice(Math.max(0, m.index - 12), m.index)) && QUESTION_END_RE.test(text.slice(end)) &&
       !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
     if (onlyTrustedObject(end)) continue
