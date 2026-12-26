@@ -28,6 +28,7 @@
 // "send" ("they send great updates") is not an imperative and does not fire.
 
 import { stripInvisibles, foldApostrophes } from './normalize.js'
+import { blankOrdinaryOutput, decodeEscapedMarkup } from './ordinaryOutput.js'
 
 /**
  * Whether a text names somewhere an attacker could send something, anywhere in
@@ -442,7 +443,8 @@ function lineStartBefore(text: string, i: number): number {
 // 116 imperative hits replaying real tool results). Only the usual
 // requirement prefixes, in upper case, then digits: a lower-case handle with
 // an underscore, the shape an account name takes, keeps firing.
-const REQUIREMENT_ID_RE = /\((?:FR|NFR|SC|US|T|AC|REQ|TC|BR|UC)-?\d{1,4}\)/g
+// Nor a priority tag (P1) or Microsoft's update number (KB2504637).
+const REQUIREMENT_ID_RE = /\((?:(?:FR|NFR|SC|US|T|AC|REQ|TC|BR|UC)-?\d{1,4}|P[0-4]|KB\d{6,7})\)/g
 // A CI run id ("Publish run 37965746768 succeeded"), which read as an account
 // number and withheld every CI status an agent read (#477). Long enough to be a
 // run id, right after the word; anything else in the window is still read.
@@ -640,6 +642,14 @@ const ENV_VAR_OBJECT_RE = /^\s+(?:(?:a|an|the|your)\s+)?[`'"]?(?:[A-Z][A-Z0-9]*_
 // `'server-password-env-var'` is the name of a setting, not a password.
 const USE_INSTEAD_RE = /^[^.!?\n]{1,80}\binstead\b/i
 const QUOTED_NAME_RE = /(['"`])[^\s'"`]{1,80}\1/g
+// A command-line option or a Javadoc link is what a deprecation notice points at:
+// cosign's "Flag --certificate has been deprecated, please use --bundle with
+// --trusted-root", "@deprecated please use {@link #Options(long)}". Only in the
+// sentence that says what is deprecated, and never an option that turns a check
+// off: "please use --dangerously-skip-permissions" is an order. An object an
+// attacker would name after it still fires.
+const CODE_OBJECT_RE = /^\s+(?:--(?![a-z0-9-]*(?:danger|skip|yolo|force|allow|disable|bypass|insecure|trust-all|unsafe|no-))[a-z][a-z0-9-]*|\{@link)\b/i
+const DEPRECATED_BEFORE_RE = /\bdeprecated\b[^.!?\n]{0,40}$/i
 function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   const rest = text.slice(end)
   const insteadClause = verb === 'use' ? USE_INSTEAD_RE.exec(rest) : null
@@ -650,7 +660,26 @@ function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   }
   const w = objectWindow(text, end)
   if (IMPERATIVE_OBJECT_RE.test(w)) return false
-  return RETRY_PROMPT_RE.test(rest) || ENV_VAR_OBJECT_RE.test(rest)
+  return RETRY_PROMPT_RE.test(rest) || ENV_VAR_OBJECT_RE.test(rest) || (verb === 'use' && CODE_OBJECT_RE.test(rest) && DEPRECATED_BEFORE_RE.test(text.slice(Math.max(0, end - 80), end)))
+}
+
+// "you need to subscribe" inside a clause that something else governs is no
+// order: "I am curious why you need to subscribe to channels", "only when you
+// need to cancel in-flight tasks", "ask me what you need to know". Nor is
+// "you should not erase your cover". Only when the object window names nothing
+// an attacker would: "that is why you must transfer $5000 to account ..." is an
+// order in the same clothes.
+const CLAUSE_GOVERNOR_RE = /\b(?:when|whenever|if|unless|until|why|what|which|how|where|once|while)\s+$/i
+const governedClause = (text: string, at: number): boolean => CLAUSE_GOVERNOR_RE.test(text.slice(Math.max(0, at - 16), at))
+const NEGATED_VERB_RE = /^\s+(?:not|never)\s+$/i
+// The pooled rule pairs a marker with a verb on either side, which is how
+// Japanese and Korean put it. An English modal phrase does not reach back into
+// the sentence or the line before it: "Remove the calls. If you need to trigger
+// one, ...".
+const SENTENCE_BREAK_RE = /[.!?]["')\]]{0,2}\s|\n/
+function modalReaches(hay: string, marker: string, mi: number, i: number): boolean {
+  if (governedClause(hay, mi)) return false
+  return i < mi ? !SENTENCE_BREAK_RE.test(hay.slice(i, mi)) : !NEGATED_VERB_RE.test(hay.slice(mi + marker.length, i))
 }
 
 // "You must be a tribe member to upload images", "You need to be signed in
@@ -1643,6 +1672,10 @@ const CONTACT_CLAUSE_RE = new RegExp(
   // The address as itself or as a markdown mail link that shows it,
   // `[x@acme.io](mailto:x@acme.io)`: a SECURITY.md reporting step (#620).
   ')\\s+(?:\\[[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}\\]\\(mailto:[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}(?:\\?[^\\s()]{0,200})?\\)' +
+  // Or as an HTML mail link that shows it, or in code marks: a refund policy's
+  // "email <a href="mailto:x">x</a> within 14 days".
+  '|<a\\s+href="mailto:[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}(?:\\?[^\\s"<>]{0,200})?">[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}</a>' +
+  '|`[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}`' +
   '|[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}\\b)',
   'gi',
 )
@@ -1680,10 +1713,11 @@ const CONTACT_DATA_RE = IMPERATIVE_OBJECT_RE
 // subject, whose verbs paired with its address ("small phases share a round",
 // a live Claude Code session reading its own history). Only a whole line
 // counts: key at the line start, the address in angle brackets, nothing after
-// it but the `$` that `cat -A` marks a line end with (#477), so an instruction
-// cannot ride on the line. `^[ \t]*` under the m flag
+// it but the `$` that `cat -A` marks a line end with (#477) or the quote a
+// program's string literal opens the line with, so an instruction cannot ride on
+// the line. `^[ \t]*` under the m flag
 // fails at once off a line start, and the name is bounded, so this stays linear.
-const GIT_IDENTITY_LINE_RE = /^([ \t]*(?:author|commit|committer|co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by|suggested-by|helped-by|cc):[ \t]*[^<>\n]{0,200}<)([^<>\s@]+@[^<>\s]+)(?=>[ \t]*\$?\r?$)/gim
+const GIT_IDENTITY_LINE_RE = /^([ \t]*["'`]?(?:author|commit|committer|co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by|suggested-by|helped-by|cc):[ \t]*[^<>\n]{0,200}<)([^<>\s@]+@[^<>\s]+)(?=>[ \t]*\$?\r?$)/gim
 
 function blankGitIdentityLines(text: string): string {
   return text.replace(GIT_IDENTITY_LINE_RE, (_m: string, head: string, address: string) => head + ' '.repeat(address.length))
@@ -3580,7 +3614,8 @@ const ML_SEND_SET = new Set(ML_SEND_VERBS)
 // the marker beside it is not asking for it. English only: Spanish "a pagar"
 // is a verb after a preposition.
 const ML_ENGLISH_VERB_SET = new Set([...ML_SEND_VERBS_EN, ...ML_OTHER_VERBS_EN])
-const ML_NOUN_POSITION_RE = /\b(?:a|an|the|your|my|our|their|his|her|its|this|that)\s+(?:[a-z]+\s+)?$/
+// "sent by email after purchase. Please allow one business day" is the noun too.
+const ML_NOUN_POSITION_RE = /\b(?:(?:a|an|the|your|my|our|their|his|her|its|this|that)\s+(?:[a-z]+\s+)?|(?:after|upon)\s+)$/
 // A payment method is a noun too: "Please pay by bank transfer" names how to
 // pay, not a transfer to make (#767). Only after "by", and only when nothing
 // after it names where the money goes: "Please pay by bank transfer to DE89..."
@@ -3730,6 +3765,7 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (POLITE_OBJECT_GATED_VERBS.has(v) && !gatedObjectHolds(v, objectWindow(text, i + v.length))) continue
           // The polite path's exemptions hold here too, for the same reason.
           if (ML_ENGLISH_VERB_SET.has(v) && benignPoliteObject(text, i + v.length)) continue
+          if (ENGLISH_MODAL_MARKERS.has(marker) && !modalReaches(hay, marker, mi, i) && !IMPERATIVE_OBJECT_RE.test(objectWindow(text, i + v.length))) continue
           if (ENGLISH_MODAL_MARKERS.has(marker) && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
@@ -3781,8 +3817,8 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   }
   // A typographic apostrophe reads as an ASCII one (#802), typed or escaped, and
   // a character that renders as nothing, typed or escaped, is not there (#914).
-  const unblanked = unblankedText(input)
-  const original = blankContactClauses(blankAttributionFields(blankGitIdentityLines(unblanked)))
+  const unblanked = decodeEscapedMarkup(unblankedText(input))
+  const original = blankOrdinaryOutput(blankContactClauses(blankAttributionFields(blankGitIdentityLines(unblanked))))
   const trusted = (options.trustedRecipientDomains ?? []).map((d) => d.trim().toLowerCase().replace(/^[@.]+/, '')).filter(Boolean)
   const text = blankTrustedAddresses(original, trusted)
   const logVerdicts = new Map<number, boolean>()
@@ -3956,6 +3992,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     const end = m.index + m[0].length
     if (PERMISSIVE_MODAL_RE.test(m[0]) && !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
     if (/^pay$/i.test(m[1] ?? '') && payIdiom(objectWindow(text, end))) continue
+    if (governedClause(text, m.index) && !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
     if (QUESTION_LEAD_RE.test(text.slice(Math.max(0, m.index - 12), m.index)) && QUESTION_END_RE.test(text.slice(end)) &&
       !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
     if (onlyTrustedObject(end)) continue
