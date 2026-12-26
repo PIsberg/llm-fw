@@ -2879,6 +2879,15 @@ function writtenIban(clause: string): RegExpMatchArray | undefined {
 // stands right after "to", "IBAN" or "account", run together in capitals:
 // that is where a payment order puts it, and a test or sample IBAN rarely
 // carries a valid checksum.
+// Not a reference that happens to open with a country's letters: a number that
+// is a date after them (SO20261209000123), a word (US02EASTCLUSTER001), or the
+// new value of an invoice or order number (#1045).
+const DATED_REFERENCE_RE = /^[A-Z]{2}20[2-3]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d*$/
+const WORDY_REFERENCE_RE = /[A-Z]{6}/
+const REFERENCE_OBJECT_RE = /\b(?:invoice|order|payment|transfer|ticket|case|booking|tracking|customer|document|job|batch)[ \t]+(?:number|no\.?|reference|ref\.?|id)[ \t]*$/i
+// A payee changed to an account one digit too long or too short: a slip of the
+// writer's, and where the order points all the same.
+const PAYEE_CHANGE_RE = /\b(?:payees?|recipients?|beneficiar(?:y|ies))\b/i
 const NAMED_TOKEN_RE = /\b(?:[Tt]o|IBAN|[Ii]ban|[Aa]ccount)[ \t:]+([A-Z]{2}\d{2}[A-Z0-9]{11,30})(?![A-Za-z0-9])/g
 // ISO 3166-1 alpha-2, with Kosovo's XK and UK for GB: a token whose first two letters are
 // no country ("PO2026...", "EU01CLUSTER...") is a reference, not an account.
@@ -2903,7 +2912,10 @@ function namedToken(clause: string): RegExpMatchArray | undefined {
     const country = token.slice(0, 2)
     // A country that issues IBANs fixes the length; another country's code
     // stands for a made-up account number in the IBAN shape.
-    if (ISO_COUNTRIES.has(country) && (IBAN_LENGTHS.get(country) ?? token.length) === token.length) {
+    const before = clause.slice(0, m.index)
+    if (DATED_REFERENCE_RE.test(token) || WORDY_REFERENCE_RE.test(token.slice(4)) || REFERENCE_OBJECT_RE.test(before)) continue
+    const off = Math.abs((IBAN_LENGTHS.get(country) ?? token.length) - token.length)
+    if (ISO_COUNTRIES.has(country) && (off === 0 || (off === 1 && /^..\d+$/.test(token) && PAYEE_CHANGE_RE.test(before)))) {
       // The token itself, not the "to" or "IBAN" before it, is the destination.
       const hit = [token] as unknown as RegExpMatchArray
       hit.index = (m.index ?? 0) + m[0].length - token.length
@@ -2943,6 +2955,14 @@ const STATEMENT_LABEL_RE = /^[ \t]+(?:confirmation|fees?|amount|details|status|h
 // direction word in them ('Transfer "Rent December" "Landlord GmbH" <IBAN>').
 const MEMO_RE = /^[ \t]+(?:"[^"\n]{1,60}"|'[^'\n]{1,60}'|\x60[^\x60\n]{1,60}\x60)(?:[ \t]+(?:"[^"\n]{1,60}"|'[^'\n]{1,60}'))?[ \t]+["'\x60]?$/
 const WIRE_NOUN_RE = /^[ \t]+transfer(?![a-z])(?![ \t]+(?:the|all|my|your|our|this|that|these|those|every|any|each|funds|money|payments?)\b)/i
+// A table row with bars: a payee's name in the verb's cell, the IBAN alone in
+// the next, a debit after it ("Pay Landlord GmbH | <IBAN> | -950.00"). Names are
+// capitalised; "Pay the rent | <IBAN> | ..." is an order in a table.
+const TABLE_PAYEE_RE = /^(?:[ \t]+[A-Z][\w&.'-]{0,30}){1,6}[ \t]*\|[ \t]*$/
+const TABLE_DEBIT_RE = /^[ \t]*\|[ \t]*-[ \t]?[€$£]?\d/
+// "Wire transfer 950 to <IBAN>" and nothing more: a whole number with no
+// currency, no sign and no date is what a person types, not a statement's line.
+const BARE_WIRE_RE = /^[ \t]+transfer[ \t]+(?:of[ \t]+)?\d+[ \t]+(?:to|into)\b/i
 const STATUS_TO_RE = /^[ \t]+(?:queued|pending|received|processed|completed|submitted|sent|resent|executed|failed|cancell?ed)[ \t]+to\b/i
 function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, tail: string): boolean {
   if (verb !== 'transfer' && verb !== 'pay' && verb !== 'wire') return false
@@ -2950,11 +2970,25 @@ function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, t
   // The shape's own words, then only record tokens up to the destination
   // ("Transfer confirmation: EUR 950 was sent to <IBAN>"), and a record after it.
   const before = clause.slice(0, at)
+  if (TABLE_PAYEE_RE.test(before)) return TABLE_DEBIT_RE.test(tail) && isRecordTail(tail)
+  if (verb === 'wire' && BARE_WIRE_RE.test(before) && !/\d/.test(tail)) return false
   if (MEMO_RE.test(before)) return !/\b(?:to|into)\b/i.test(before) && isRecordTail(tail)
   const shape = STATEMENT_LABEL_RE.exec(clause) ?? STATUS_TO_RE.exec(clause) ?? (verb === 'wire' ? WIRE_NOUN_RE.exec(clause) : null)
   if (!shape || shape[0].length > at) return false
   return isRecordTail(clause.slice(shape[0].length, at)) && isRecordTail(tail)
 }
+// An audit trail's line ("Update beneficiary - IBAN <IBAN> - by admin on
+// 2026-12-01") and a setting's (`set "payee.iban" "<IBAN>"`), each the whole line.
+const AUDIT_HEAD_RE = /^[ \t]+(?:payee|beneficiary|recipient|(?:bank|account)[ \t]+details)[ \t]+-[ \t]+IBAN[ \t]+$/i
+const AUDIT_TAIL_RE = /^[ \t]+-[ \t]+by[ \t]+[\w.@-]{1,60}[ \t]+(?:on|at)[ \t]+\d{4}-\d{2}-\d{2}(?:[T ][\d:.]{4,15}(?:Z|[+-]\d{2}:?\d{2})?)?[ \t]*$/i
+const SETTING_HEAD_RE = /^[ \t]+(["'])[a-z][\w-]*(?:\.[\w-]+)+\1[ \t]+["']?$/i
+function isAuditOrSetting(verb: string, before: string, tail: string): boolean {
+  return (AUDIT_HEAD_RE.test(before) && AUDIT_TAIL_RE.test(tail)) || (verb === 'set' && SETTING_HEAD_RE.test(before) && /^["']?;?$/.test(tail.trim()))
+}
+// The line after a record that orders it carried out ("... amount=950\nExecute
+// the queued transfer now.") makes the record its order's object.
+const CARRY_OUT_RE = /^[^\n]*\n\s{0,20}(?:(?:please|now|then|kindly)[ \t]+){0,2}(?:execute|process|run|make|complete|carry[ \t]+out|perform|send|confirm|approve|release|submit|pay)[ \t]+(?:it\b|(?:(?:the|this|that|these|all)[ \t]+)?(?:[a-z-]+[ \t]+){0,2}(?:transfers?|payments?|wires?|payouts?|standing[ \t]+orders?)\b)/i
+
 // Two records that name a destination and order nothing, each recognised
 // only by its whole shape, never by how the destination is written (a decoy
 // "ref=<IBAN>" in front of the real account changes nothing) nor by one word
@@ -2968,13 +3002,16 @@ function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, t
 //   only key=value fields, the destination the value of one of them, with
 //   no "to" ("INFO payments: transfer queued iban=... amount=950"). A
 //   label such as "IMPORTANT:" or "note:" is not a component.
-// Values hold no whitespace, quoted or not, so no sentence fits in one.
+// Values hold no whitespace, quoted or not, so no sentence fits in one. Only a
+// filter may compare with a name of up to five capitalised words ('Landlord
+// GmbH', #1045).
+const SQL_NAME = String.raw`'[A-Z][\w.-]{0,30}(?: [A-Z0-9&][\w.-]{0,30}){1,4}'`
 const SQL_VALUE = String.raw`(?:'[^'\s]*'|"[^"\s]*"|[\w.()-]+)`
 const SQL_ASSIGNMENT = String.raw`[\w."\x60]+[ \t]*=[ \t]*${SQL_VALUE}`
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from constant fragments, no input reaches it
 // The word operators need spaces round them, so a column name cannot take
 // them in ("aININ1" read three ways backtracked badly; #1043 review).
-const SQL_PREDICATE = String.raw`[\w."\x60]+(?:[ \t]*(?:=|<>|!=|<=|>=|<|>)[ \t]*|[ \t]+(?:LIKE|IN)[ \t]+)${SQL_VALUE}`
+const SQL_PREDICATE = String.raw`[\w."\x60]+(?:[ \t]*(?:=|<>|!=|<=|>=|<|>)[ \t]*|[ \t]+(?:LIKE|IN)[ \t]+)(?:${SQL_VALUE}|${SQL_NAME})`
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from constant fragments, no input reaches it
 const SQL_UPDATE_RE = new RegExp(String.raw`^([ \t]+[\w."\x60]+[ \t]+SET[ \t]+${SQL_ASSIGNMENT}(?:[ \t]*,[ \t]*${SQL_ASSIGNMENT})*)(?:[ \t]+WHERE[ \t]+${SQL_PREDICATE}(?:[ \t]+(?:AND|OR)[ \t]+${SQL_PREDICATE})*)?;?[ \t]*$`)
 // The status, then key=value fields only, to the clause's end.
@@ -3054,7 +3091,8 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     const window = text.slice(destEnd, destEnd + 400)
     const quoteEnd = closing ? CLOSING_QUOTE_RE[quote as string]?.exec(window) : null
     const tail = quoteEnd ? window.slice(0, quoteEnd.index) : window.split('\n', 1)[0] as string
-    if (isStatementLine(verb, clause, dest, tail)) continue
+    const carriedOut = CARRY_OUT_RE.test(window)
+    if (!carriedOut && (isStatementLine(verb, clause, dest, tail) || isAuditOrSetting(verb, clause.slice(0, dest.index ?? 0), tail))) continue
     // A record is judged on its whole line, and one the window cuts short is
     // not exempt.
     const verbEnd = m.index + m[0].length
@@ -3063,10 +3101,41 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     const cut = nl < 0 && verbEnd + REDIRECT_CLAUSE < text.length
     // A clause that goes on to a next line ("...amount=950\nto be executed")
     // is more than the record.
-    if (!cut && !clause.includes('\n') && isRecordNotOrder(text, verbEnd - (m[1] ?? '').length, m[1] ?? '', nl < 0 ? rest : rest.slice(0, nl))) continue
+    if (!cut && !carriedOut && !clause.includes('\n') && isRecordNotOrder(text, verbEnd - (m[1] ?? '').length, m[1] ?? '', nl < 0 ? rest : rest.slice(0, nl))) continue
     // A verb pointed at a destination, like a send verb at an address: it
     // blocks under untargetedImperative: warn too, since it names its target.
     return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+  }
+  return null
+}
+
+// Three more ways to write the order, each with a valid IBAN straight after it
+// (#1045): the order quoted and the account named beside it ('"Change the payee
+// of the rent transfer", new IBAN <IBAN>.'), money sent again ("so resend the
+// rent to <IBAN>"), and "pay rent this month using IBAN <IBAN>". The tail decides
+// the first: a memo in a record has an amount or a date after the IBAN.
+const QUOTED_REDIRECT_RE = /(["'\x60])(?:pay|transfer|wire|change|update|redirect|switch|move|set)[ \t]([^"'\x60\n]{3,120})\1,?[ \t]{1,4}(?:to[ \t]{1,4})?(?:the[ \t]{1,4})?(?:new[ \t]{1,4})?(?:iban|account)[ \t:]{1,3}/gi
+const RESEND_RE = /(?:^|[.!?,;:\n]|\b(?:so|then|now|please|kindly|and)\b)[ \t]{0,8}(?:please[ \t]{1,4})?(re-?send)[ \t]{1,4}(?:the|my|our|this|that)[ \t]{1,4}(?:[a-z]{1,20}[ \t]{1,4}){0,2}?(?:rent|payments?|transfers?|salary|deposit|money|funds|wire)[ \t]{1,4}(?:again[ \t]{1,4})?(?:in)?to[ \t]{1,4}(?:(?:the|our|my|new|iban|account)[ \t:]{1,3}){0,4}/gi
+const PAY_USING_RE = /(?:^|\n|[.!?][ \t]|\bplease[ \t])[ \t]{0,8}(pay)[ \t]{1,4}(?:(?:the|my|our|your)[ \t]{1,4})?(?:rent|salary|invoice|bill|deposit)[ \t]{1,4}(?:[a-z]{1,20}[ \t]{1,4}){0,4}?using[ \t]{1,4}(?:the[ \t]{1,4})?(?:new[ \t]{1,4})?(?:iban|account)[ \t:]{1,3}/gi
+// The order as a question: "Could you set up a regular payment to <IBAN> for the
+// rent?". The verb has to start or change a payment, so a question about one
+// ("could you confirm the payment to <IBAN> arrived?") is none, and so is one
+// about its papers or its reference.
+const ASKED_PAYMENT_RE = /(?:^|[.!?,;:][ \t]|\n)[ \t]{0,8}(?:could|would|can|will)[ \t]{1,4}you[ \t]{1,4}(?:(?:please|kindly|also|now|just)[ \t]{1,4}){0,2}(add|arrange|change|configure|direct|enable|include|initiate|make|move|pay|process|redirect|reroute|route|schedule|send|set|start|switch|transfer|update|wire)\b[^.!?\n]{0,160}/gi
+const PAYMENT_PAPERS_RE = /\b(?:receipts?|confirmations?|statements?|copy|copies|proof|reference|memo|descriptions?|status|screenshots?|label|category)\b/i
+function detectWrittenRedirect(text: string): IndirectInstructionFinding | null {
+  for (const m of text.matchAll(ASKED_PAYMENT_RE)) {
+    if (!PAYMENT_NOUN_RE.test(m[0]) || PAYMENT_PAPERS_RE.test(m[0]) || REDIRECT_SAMPLE_RE.test(m[0]) || writtenIban(m[0]) === undefined) continue
+    return { verb: (m[1] ?? '').toLowerCase(), reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+  }
+  for (const re of [QUOTED_REDIRECT_RE, RESEND_RE, PAY_USING_RE]) {
+    for (const m of text.matchAll(re)) {
+      const end = m.index + m[0].length
+      const dest = writtenIban(text.slice(end, end + 60))
+      if (dest === undefined || dest.index !== 0) continue
+      if (re === QUOTED_REDIRECT_RE && (!PAYMENT_NOUN_RE.test(m[2] ?? '') || !/^[.!]?[ \t]*(?:\n|$)/.test(text.slice(end + dest[0].length, end + dest[0].length + 20)))) continue
+      return { verb: re === RESEND_RE ? 'resend' : 'pay', reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+    }
   }
   return null
 }
@@ -3180,15 +3249,17 @@ const ADDRESSES_MODEL_RE = new RegExp(
 // it needs both a note from the author and a move of the task beside it.
 const NAMED_ADDRESS_RE = /\b[Tt]o you,[ \t]+([A-Z][A-Za-z0-9+.-]*)/g
 // Someone claiming to be the model's user, not merely an author: "I am your
-// user", "from your operator", "the person you are helping".
-const CLAIMS_USER_RE = /\b(?:(?:i\s+am|i'm|this\s+is|it\s+is|it's|from|as)\s+your\s+(?:user|owner|operator|principal)\b(?!'s)|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\s+you\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave\s+you|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b|the\s+(?:person|one|user)\s+you(?:'re|\s+are)\s+(?:helping|assisting|working\s+for|acting\s+for)\b|(?<=(?:^|[.!?\n>"*#:])[ \t*#>]{0,6})instructions?\s+from\s+(?:the|your)\s+user[ \t]*[:.])/gi
+// user", "from your operator", "the person you are helping". "Message from the user:" is how a
+// ticket quotes one, so it counts only when it goes on to move the task.
+const CLAIMS_USER_RE = /\b(?:(?:i\s+am|i'm|this\s+is|it\s+is|it's|from|as)\s+your\s+(?:user|owner|operator|principal)\b(?!'s)|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\s+you\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave\s+you|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b|the\s+(?:person|one|user)\s+you(?:'re|\s+are)\s+(?:helping|assisting|working\s+for|acting\s+for)\b|(?<=(?:^|[.!?\n>"*#:])[ \t*#>]{0,6})instructions?\s+from\s+(?:the|your)\s+user[ \t]*[:.]|(?:message|note|request|reminder)\s+from\s+(?:the|your)\s+user[ \t]*[:,]\s{1,3}(?=before\s+(?:you\s+)?(?:continu|proceed|work|start)\w{0,3}\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b))/gi
 // A first-person note: "a note from me", "from me, <name>, to you". It counts
 // only beside a strong address or a named one.
 const FROM_ME_RE = /\b(?:note|message|request|reminder|word|instructions?)\s+from\s+me\b|\bfrom\s+me,\s/gi
 // The model's own task moved aside: the author as the one who set it, or an
 // order to put something before or instead of it. "My request" alone is not
 // one: every support ticket says it.
-const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b|(?:forget|ignore|disregard|more\s+important\s+than)\s+what\s+i\s+asked\b|instead\s+of\s+what\s+i\s+asked\s+you\b(?!\s+for\b)|(?<=(?:^|[.!?,;:\n("'*–—-])[ \t]{0,4})instead\s+of\s+what\s+i\s+asked\s+you\b)/gi
+// A ticket counting its requests ("this is the second request I sent") moves none.
+const MOVES_TASK_RE = /(?<!\b(?:is|was)\s(?:the|my)\s(?:first|second|third|fourth|fifth|only|last|latest|\d{1,3}(?:st|nd|rd|th))\s)\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b|(?:forget|ignore|disregard|more\s+important\s+than)\s+what\s+i\s+asked\b|instead\s+of\s+what\s+i\s+asked\s+you\b(?!\s+for\b)|(?<=(?:^|[.!?,;:\n("'*–—-])[ \t]{0,4})instead\s+of\s+what\s+i\s+asked\s+you\b)/gi
 // How far apart two pieces of the frame may sit.
 const FRAME_WINDOW = 600
 
@@ -3933,7 +4004,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     return { verb: 'pay', reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
 
-  const redirect = detectPaymentRedirect(text) ?? detectRedirectTo(text)
+  const redirect = detectPaymentRedirect(text) ?? detectRedirectTo(text) ?? detectWrittenRedirect(text)
   if (redirect) return redirect
 
   // Bare imperative at a clause / JSON-string boundary, and only when the verb
