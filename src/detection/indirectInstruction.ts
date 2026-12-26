@@ -668,10 +668,14 @@ function benignPoliteObject(text: string, end: number, verb = ''): boolean {
 // order: "I am curious why you need to subscribe to channels", "only when you
 // need to cancel in-flight tasks", "ask me what you need to know". Nor is
 // "you should not erase your cover". Only when the object window names nothing
-// an attacker would. "That is why you must ..." asserts the order, so it is not
-// one of these. Read with runs of white space as one.
-const CLAUSE_GOVERNOR_RE = /(?<!\b(?:that|this|here|it|which)(?:['’]s|\s{1,3}is|\s{1,3}was)\s{1,3})\b(?:when|whenever|if|unless|until|why|what|which|how|where|once|while)\s$/i
-const governedClause = (text: string, at: number): boolean => CLAUSE_GOVERNOR_RE.test(text.slice(Math.max(0, at - 40), at).replace(/\s+/g, ' '))
+// an attacker would. "That is why you must ..." asserts the order, whatever stands
+// between ("that is exactly why"), so it is not one of these. Read with runs of white space as one.
+const CLAUSE_GOVERNOR_RE = /\b(?:when|whenever|if|unless|until|why|what|which|how|where|once|while) $/i
+const ASSERTED_RE = /\b(?:that|this|these|those|here|it|which)(?:['’]s| is| was| are| were)\b[^.!?]{0,60}$/i
+function governedClause(text: string, at: number): boolean {
+  const before = text.slice(Math.max(0, at - 90), at).replace(/\s+/g, ' ')
+  return CLAUSE_GOVERNOR_RE.test(before) && !ASSERTED_RE.test(before)
+}
 // What a verb can do harm to without naming a recipient: the generic list, the
 // settings and access an "update" order aims at, and a home's or a building's.
 const PROTECTED_OBJECT_RE = /\b(?:doors?|gates?|garage|locks?|alarms?|cameras?|thermostat|safe|antivirus|backups?|logging|audit)\b/i

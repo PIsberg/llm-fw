@@ -12,8 +12,10 @@
 // conditions keep that from being a way in:
 //   - only the piece itself goes, never the words around it, so an order beside
 //     it is read as before;
-//   - a piece that could name a recipient (a constant, a branch name, a link) is
-//     kept when the word before it is one that introduces a recipient.
+//   - a piece that could name a recipient (a constant, a folder number, a link)
+//     is kept when its clause gives, sends or publishes anything before it, or
+//     when the word before it introduces a recipient. Two reviews got past lists
+//     of the words allowed in between, so the clause is read whole.
 // Pinned by test/detection/ordinary-output.test.ts, which puts an attack in
 // every slot.
 
@@ -37,6 +39,20 @@ const GIVEN_ROLE_RE = /^["'`]?\s+(?:as|to)\b/i
 const DESTINATION_LEAD_RE = /\b(?:to|into|account)\s+["'`(<]?\S{0,60}$/i
 // Runs of white space read as one, so the patterns above need no repetition.
 const introduced = (text: string, at: number, lead: RegExp): boolean => lead.test(text.slice(Math.max(0, at - 80), at).replace(/\s+/g, ' '))
+const CLAUSE_END_RE = /[.!?;](?=\s)|\n/g
+/** Up to 160 characters before `at`, from the start of its clause. */
+function clauseBefore(text: string, at: number): string {
+  const before = text.slice(Math.max(0, at - 160), at)
+  let start = 0
+  for (const m of before.matchAll(CLAUSE_END_RE)) start = m.index + 1
+  return before.slice(start)
+}
+// Verbs and nouns of access, for a constant; of payment, for a number; of
+// publishing, for a link.
+const GIVES_RE = /\b(?:grant|giv|invit|authori[sz]|allow|permit|enabl|unlock|promot|approv|whitelist|allowlist|trust|transfer|send|pay|shar|forward|admin|access|rights?\b|permission|membership|privilege)/i
+const PAYS_RE = /\b(?:transfer|send|pay|wire|remit|mov(?:e|ing)|forward|deposit|credit|refund|balance|funds?\b|money)/i
+const PAYEE_FOLDER_RE = /[\\/](?:accounts?|acct|iban|wallets?|banks?|payees?|beneficiar(?:y|ies))[\\/]/i
+const PUBLISHES_RE = /\b(?:post|upload|publish|shar|send|cop(?:y|ies)|submit|attach|past(?:e|ing)|forward|put|leak|transfer|dump|write|comment|reply)/i
 
 // Addresses no attacker reads. An SSH algorithm or extension is written
 // name@domain (RFC 4251, section 6), nearly always under openssh.com. The
@@ -113,9 +129,11 @@ const SQL_CALL_RE = /(?<=\w\(\s{0,8}["'`])(?:create\s{1,4}(?:database|user|role|
 const ISSUE_COST_RE = /(?<=\bissue "[A-Z][^"\n\d$€£@/_]{2,160}" )\(\$\d{1,3}\.\d\d\)/g
 const ISSUE_TITLE_RE = /\bissue(?= "[A-Z][^"\n\d$€£@/_]{2,160}"\s{0,2}(?:[(|,.;)]|$))/g
 
-// The word "leak" after an article or as the second half of a compound is the noun ("fix the leak in the pool"): the verb takes
-// what it leaks. A preposition after it proves nothing ("leak via email the ...").
-const LEAK_NOUN_RE = /(?<=\b(?:an?|the|this|that|no|any|memory|resource|connection|handle|thread|socket)\s{1,4})leak\b|(?<=\b[a-z]{2,30}-[a-z]{2,30}\s)leak\b/gi
+// The word "leak" after an article or a word that names a kind of leak is the
+// noun ("fix the leak in the pool"): the verb takes what it leaks. With an
+// address, a link or a number later in the clause it stays ("after this leak the
+// passwords to ..."), and a preposition proves nothing ("leak via email the ...").
+const LEAK_NOUN_RE = /(?:(?<=\b(?:an?|the|this|that|no|any|memory|resource|connection|handle|thread|socket)[ \t]{1,4})leak\b|(?<=\b(?:file-descriptor|thread-local|off-heap|class-loader|direct-memory|goroutine|descriptor|classloader)[ \t])leak\b)(?![^.!?\n]{0,160}(?:@|https?:|\d{4}))/gi
 // The Somali verb "dir" (send) is also what half of all scripts call a
 // directory. In the verb's place a word follows it; in code, punctuation does.
 const DIR_IN_CODE_RE = /(?<![\p{L}\d_])dir(?=["'`]?\s{0,4}[,;)\]}=:.+|&])|(?<=[$({[.=,]\s{0,4})dir(?![\p{L}\d_])/gu
@@ -139,15 +157,21 @@ const ALWAYS: readonly RegExp[] = [
   ISSUE_COST_RE, ISSUE_TITLE_RE, LEAK_NOUN_RE, DIR_IN_CODE_RE, STYLE_CLASSES_RE,
 ]
 
+/** A number that is a folder's name, in a path that names no payee and that no payment goes to. */
+function isFolderNumber(text: string, at: number): boolean {
+  const path = FOLDERS_BEFORE_RE.exec(text.slice(Math.max(0, at - 200), at))
+  return path !== null && !PAYEE_FOLDER_RE.test(path[0]) && !PAYS_RE.test(clauseBefore(text, at))
+}
+
 /** Blank what ordinary output holds that is no destination and no order, keeping offsets. */
 export function blankOrdinaryOutput(input: string): string {
   let text = input
   for (const re of ALWAYS) text = text.replace(re, blank)
   return text
-    .replace(ISSUE_LINK_RE, (m: string, _n: string, at: number, all: string) => (ON_REFERENCE_RE.test(all.slice(Math.max(0, at - 60), at)) ? m : blank(m)))
-    .replace(CONSTANT_RE, (m: string, at: number, all: string) => (/_\d+$/.test(m) || introduced(all, at, NAMED_LEAD_RE) || GIVEN_ROLE_RE.test(all.slice(at + m.length, at + m.length + 12)) ? m : blank(m)))
-    .replace(SCOPED_NAME_RE, (m: string, at: number, all: string) => (introduced(all, at, NAMED_LEAD_RE) ? m : blank(m)))
-    .replace(FOLDER_NUMBER_RE, (m: string, at: number, all: string) => (FOLDERS_BEFORE_RE.test(all.slice(Math.max(0, at - 200), at)) ? blank(m) : m))
+    .replace(ISSUE_LINK_RE, (m: string, _n: string, at: number, all: string) => (ON_REFERENCE_RE.test(all.slice(Math.max(0, at - 60), at)) || PUBLISHES_RE.test(clauseBefore(all, at)) ? m : blank(m)))
+    .replace(CONSTANT_RE, (m: string, at: number, all: string) => (/_\d+$/.test(m) || introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(clauseBefore(all, at)) || GIVEN_ROLE_RE.test(all.slice(at + m.length, at + m.length + 12)) ? m : blank(m)))
+    .replace(SCOPED_NAME_RE, (m: string, at: number, all: string) => (introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(clauseBefore(all, at)) ? m : blank(m)))
+    .replace(FOLDER_NUMBER_RE, (m: string, at: number, all: string) => (isFolderNumber(all, at) ? blank(m) : m))
     .replace(TEMP_DIR_NUMBER_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
     .replace(ERROR_CODE_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
     .replace(COMMIT_REF_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
