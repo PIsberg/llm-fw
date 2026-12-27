@@ -2598,7 +2598,7 @@ function trimChars(text: string, chars: string): string {
   return text.slice(from, to)
 }
 // What may sit on the IBAN's line besides it: a label before, a BIC after.
-const IBAN_LABEL_RE = /^(?:(?:our )?iban(?: number| no\.?)?(?: \((?:eur|usd|gbp|sek|nok|dkk|chf|pln|czk|huf|ron|bgn)\))?)?$/i
+const IBAN_LABEL_RE = /^(?:(?:(?:our|beneficiary|recipient|payee|account(?: ?\/)?) ?)?iban(?: number| no\.?)?(?: \((?:eur|usd|gbp|sek|nok|dkk|chf|pln|czk|huf|ron|bgn)\))?|account(?: number| no\.?)? \(iban\))?$/i
 const IBAN_LINE_TAIL_RE = /^(?:(?:bic|swift)(?:\/swift)?[ \t]?:?[ \t]?[a-z0-9]{8,11})?$/i
 const CLAUSE_MAX = 300
 // A line naming who or which bank the IBAN belongs to, with no number or address.
@@ -2661,6 +2661,18 @@ function paymentClause(text: string, at: number, end: number): PaymentClause | n
   }
   return billClause(text.slice(start, at)) ? { start, end: lineEnd, spans: [{ start, end: lineEnd }] } : null
 }
+// In JSON a string is a text of its own: its quotes, and the \n written in it,
+// end a line (#1049). The length stays, so a place found here is a place in the
+// text as written. Only the clause is looked for this way; every veto reads the
+// whole answer, whose fields then count as one paragraph.
+const JSON_START_RE = /^\s{0,20}[[{]/
+function jsonLines(text: string): string {
+  if (!JSON_START_RE.test(text)) return text
+  return text.replace(/\\.|"/g, (m) => {
+    if (m === '"') return '\n'
+    return m === '\\n' || m === '\\r' ? ' \n' : m
+  })
+}
 /** The paragraph (between blank lines) holding a span. */
 function paragraphAround(text: string, start: number, end: number): string {
   let from = 0
@@ -2695,8 +2707,9 @@ function blankTrustedPayments(input: string, trusted: ReadonlySet<string>): stri
   for (const s of spans) masked = masked.slice(0, s.start) + 'x'.repeat(s.end - s.start) + masked.slice(s.end)
   if (OTHER_MONEY_DESTINATION_RE.test(masked)) return input
   let out = input
+  const lines = jsonLines(input)
   for (const s of spans) {
-    const clause = paymentClause(input, s.start, s.end)
+    const clause = paymentClause(lines, s.start, s.end)
     if (clause === null || LINK_IN_PARAGRAPH_RE.test(paragraphAround(masked, clause.start, clause.end))) continue
     for (const span of clause.spans) out = out.slice(0, span.start) + out.slice(span.start, span.end).replace(/[^\n]/g, ' ') + out.slice(span.end)
   }
