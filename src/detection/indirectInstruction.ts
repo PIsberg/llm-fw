@@ -2914,7 +2914,8 @@ function politeReadings(raw: string): readonly string[] {
       for (const t of form.matchAll(re)) {
         for (let i = at.findIndex((e) => e > t.index); i >= 0 && i < ends.length; i++) {
           add(joined.slice(0, ends[i] ?? joined.length))
-          if ((at[i] ?? 0) >= t.index + t[0].length) break
+          // Without its asides the text has no exact line ends: read on to the last one.
+          if (form === joined && (at[i] ?? 0) >= t.index + t[0].length) break
         }
       }
     }
