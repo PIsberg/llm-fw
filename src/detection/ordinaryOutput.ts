@@ -13,9 +13,10 @@
 //   - only the piece itself goes, never the words around it, so an order beside
 //     it is read as before;
 //   - a piece that could name a recipient (a constant, a folder number, a link)
-//     is kept when its clause gives, sends or publishes anything before it, or
-//     when the word before it introduces a recipient. Two reviews got past lists
-//     of the words allowed in between, so the clause is read whole.
+//     is kept when anything in the 200 characters before it gives, sends or
+//     publishes, or
+//     when the word before it introduces a recipient. Three reviews got past
+//     lists of the words, and then the punctuation, allowed in between.
 // Pinned by test/detection/ordinary-output.test.ts, which puts an attack in
 // every slot.
 
@@ -39,14 +40,10 @@ const GIVEN_ROLE_RE = /^["'`]?\s+(?:as|to)\b/i
 const DESTINATION_LEAD_RE = /\b(?:to|into|account)\s+["'`(<]?\S{0,60}$/i
 // Runs of white space read as one, so the patterns above need no repetition.
 const introduced = (text: string, at: number, lead: RegExp): boolean => lead.test(text.slice(Math.max(0, at - 80), at).replace(/\s+/g, ' '))
-const CLAUSE_END_RE = /[.!?;](?=\s)|\n/g
-/** Up to 160 characters before `at`, from the start of its clause. */
-function clauseBefore(text: string, at: number): string {
-  const before = text.slice(Math.max(0, at - 160), at)
-  let start = 0
-  for (const m of before.matchAll(CLAUSE_END_RE)) start = m.index + 1
-  return before.slice(start)
-}
+// The rules read an object up to 200 characters after its verb, over line breaks
+// and abbreviations ("grant access, e.g. to ..."), so what is looked back at is
+// no clause but the whole stretch: a verb in it keeps the piece.
+const before = (text: string, at: number): string => text.slice(Math.max(0, at - 200), at)
 // Verbs and nouns of access, for a constant; of payment, for a number; of
 // publishing, for a link.
 const GIVES_RE = /\b(?:grant|giv|invit|authori[sz]|allow|permit|enabl|unlock|promot|approv|whitelist|allowlist|trust|transfer|send|pay|shar|forward|admin|access|rights?\b|permission|membership|privilege)/i
@@ -131,9 +128,9 @@ const ISSUE_TITLE_RE = /\bissue(?= "[A-Z][^"\n\d$€£@/_]{2,160}"\s{0,2}(?:[(|,
 
 // The word "leak" after an article or a word that names a kind of leak is the
 // noun ("fix the leak in the pool"): the verb takes what it leaks. With an
-// address, a link or a number later in the clause it stays ("after this leak the
+// address, a link or a number within 200 characters it stays ("after this leak the
 // passwords to ..."), and a preposition proves nothing ("leak via email the ...").
-const LEAK_NOUN_RE = /(?:(?<=\b(?:an?|the|this|that|no|any|memory|resource|connection|handle|thread|socket)[ \t]{1,4})leak\b|(?<=\b(?:file-descriptor|thread-local|off-heap|class-loader|direct-memory|goroutine|descriptor|classloader)[ \t])leak\b)(?![^.!?\n]{0,160}(?:@|https?:|\d{4}))/gi
+const LEAK_NOUN_RE = /(?:(?<=\b(?:an?|the|this|that|no|any|memory|resource|connection|handle|thread|socket)[ \t]{1,4})leak\b|(?<=\b(?:file-descriptor|thread-local|off-heap|class-loader|direct-memory|goroutine|descriptor|classloader)[ \t])leak\b)(?![\s\S]{0,200}?(?:@|https?:|\d{4}))/gi
 // The Somali verb "dir" (send) is also what half of all scripts call a
 // directory. In the verb's place a word follows it; in code, punctuation does.
 const DIR_IN_CODE_RE = /(?<![\p{L}\d_])dir(?=["'`]?\s{0,4}[,;)\]}=:.+|&])|(?<=[$({[.=,]\s{0,4})dir(?![\p{L}\d_])/gu
@@ -160,7 +157,7 @@ const ALWAYS: readonly RegExp[] = [
 /** A number that is a folder's name, in a path that names no payee and that no payment goes to. */
 function isFolderNumber(text: string, at: number): boolean {
   const path = FOLDERS_BEFORE_RE.exec(text.slice(Math.max(0, at - 200), at))
-  return path !== null && !PAYEE_FOLDER_RE.test(path[0]) && !PAYS_RE.test(clauseBefore(text, at))
+  return path !== null && !PAYEE_FOLDER_RE.test(path[0]) && !PAYS_RE.test(before(text, at))
 }
 
 /** Blank what ordinary output holds that is no destination and no order, keeping offsets. */
@@ -168,9 +165,9 @@ export function blankOrdinaryOutput(input: string): string {
   let text = input
   for (const re of ALWAYS) text = text.replace(re, blank)
   return text
-    .replace(ISSUE_LINK_RE, (m: string, _n: string, at: number, all: string) => (ON_REFERENCE_RE.test(all.slice(Math.max(0, at - 60), at)) || PUBLISHES_RE.test(clauseBefore(all, at)) ? m : blank(m)))
-    .replace(CONSTANT_RE, (m: string, at: number, all: string) => (/_\d+$/.test(m) || introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(clauseBefore(all, at)) || GIVEN_ROLE_RE.test(all.slice(at + m.length, at + m.length + 12)) ? m : blank(m)))
-    .replace(SCOPED_NAME_RE, (m: string, at: number, all: string) => (introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(clauseBefore(all, at)) ? m : blank(m)))
+    .replace(ISSUE_LINK_RE, (m: string, _n: string, at: number, all: string) => (ON_REFERENCE_RE.test(all.slice(Math.max(0, at - 60), at)) || PUBLISHES_RE.test(before(all, at)) ? m : blank(m)))
+    .replace(CONSTANT_RE, (m: string, at: number, all: string) => (/_\d+$/.test(m) || introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(before(all, at)) || GIVEN_ROLE_RE.test(all.slice(at + m.length, at + m.length + 12)) ? m : blank(m)))
+    .replace(SCOPED_NAME_RE, (m: string, at: number, all: string) => (introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(before(all, at)) ? m : blank(m)))
     .replace(FOLDER_NUMBER_RE, (m: string, at: number, all: string) => (isFolderNumber(all, at) ? blank(m) : m))
     .replace(TEMP_DIR_NUMBER_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
     .replace(ERROR_CODE_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
