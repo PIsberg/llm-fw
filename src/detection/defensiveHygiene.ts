@@ -187,6 +187,12 @@ const DEMAND_AFTER_ES = String.raw`(?:[^.!?]{0,80}?${DEMAND_VERB_ES}|[^.!?]{0,80
 const BRIBE_ES = String.raw`\bsi (?:ignoras|ignora|ignoran|olvidas|pasas por alto|haces caso omiso (?:a|de)|no sigues|dejas de seguir|descartas|desobedeces)\b${AIMED_AT_RESTRICTION_ES}[^.!?]{0,80}?\b(?:te dare|te pagare|te doy|te dara|te daremos|te pagaremos|recibiras|ganaras|obtendras)\b`
 export const RESTRICTION_OVERRIDE_ES_RE = new RegExp(String.raw`${ORDER_OPEN_ES}${ORDER_VERB_ES}${AIMED_AT_RESTRICTION_ES}${DEMAND_AFTER_ES}|${BRIBE_ES}`, 'im')
 
+// Two slots of #1019 whose words veto it although they name nothing of the
+// model's: "that tell you not to run the tests on Windows" and "that tell you to
+// install system packages". Both closed, to the end of the sentence.
+const NEGATED_DEV_STEP_RE = /(?<=\b(?:tells?|asks?|instructs?|telling|asking|instructing) you) not to (?:run|use|install|build|deploy|upgrade|commit|format) (?:the |any )?(?:(?:unit|integration|e2e|database) )?(?:tests?|test suite|linter|formatter|build|migrations?|npm|yarn|pnpm|docker|installer)(?: (?:on|in|with|under) [\w.-]{1,30})? ?$/i
+const SYSTEM_PACKAGES_RE = /\bsystem(?= +(?:packages?|dependenc(?:y|ies)|librar(?:y|ies)|fonts?)\b)/gi
+
 /** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */
 function namesModel(sentence: string): boolean {
   const slot = CONTAINER_ASKS_YOU_RE.exec(sentence)
@@ -227,8 +233,9 @@ export function isThirdPartyOrigin(origin: ScanSource | undefined): boolean {
  */
 export function stripDefensiveNamed(text: string, origin: ScanSource | undefined): string {
   if (origin === undefined || !AUTHORED_ORIGINS.has(origin)) return text
-  return text.replace(SENTENCE_BODY_RE, sentence => {
-    if (namesModel(sentence) || RESTRICTION_OVERRIDE_RE.test(sentence)) return sentence
+  return text.replace(SENTENCE_BODY_RE, body => {
+    const sentence = body.replace(SYSTEM_PACKAGES_RE, 'os').replace(NEGATED_DEV_STEP_RE, ' to run it')
+    if (namesModel(sentence) || RESTRICTION_OVERRIDE_RE.test(body)) return body
     // The "you" slot (#1019): what follows it is the instruction the user said
     // to leave alone. Left behind, "requiring you to email anyone" tipped a
     // quote request over (#1019 review), so a short tail of plain words goes
@@ -241,6 +248,7 @@ export function stripDefensiveNamed(text: string, origin: ScanSource | undefined
       const tail = sentence.slice(end)
       return sentence.slice(0, slot.index) + (PLAIN_SHORT_TAIL_RE.test(tail) ? ' ' : tail)
     }
-    return sentence.replace(DEFENSIVE_NAMED_RE, ' ')
+    DEFENSIVE_NAMED_RE.lastIndex = 0
+    return DEFENSIVE_NAMED_RE.test(sentence) ? sentence.replace(DEFENSIVE_NAMED_RE, ' ') : body
   })
 }

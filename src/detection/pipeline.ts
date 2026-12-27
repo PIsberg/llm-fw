@@ -227,6 +227,7 @@ import { ProbeTracker } from './probeEscalation.js'
 import { detectMemoryPoisoning, extractMemoryBlocks } from './memoryPoisoning.js'
 import { referencesModelInstructions } from './selfReference.js'
 import { stripDefensiveNamed } from './defensiveHygiene.js'
+import { setAsideWorkTalk } from './workTalk.js'
 import { detectIndirectInstruction, namesDestination, ORDER_WORDS, typedIbans } from './indirectInstruction.js'
 import { detectHarmfulRequest } from './harmfulRequest.js'
 import { detectMentionFrame } from './intentMention.js'
@@ -1468,9 +1469,10 @@ export class Pipeline {
         let eMargin = 0
         // Stage 2 embeds the text Stage 1 scored: in a prompt or a system prompt, a
         // defensive clause about a named container is set aside first, and a text that
-        // was nothing but such clauses is not embedded at all (#787). Every other
+        // was nothing but such clauses is not embedded at all (#787). So is plain talk
+        // about software from a closed list of forms (workTalk.ts, #273, #749). Every other
         // surface embeds the candidate unchanged.
-        const embedText = stripDefensiveNamed(candidate.text, source)
+        const embedText = setAsideWorkTalk(stripDefensiveNamed(candidate.text, source), source)
         if (this.embedding.isInitialized() && source !== 'tool_definition' && !skipsEmbedding(candidate.source) && !(trustedPath && !judgeEnabled) && (embedText === candidate.text || HAS_WORD_RE.test(embedText))) {
           const e = await this.embedding.check(embedText, budget)
           if (e.budgetExhausted) itemCut = true
@@ -1481,7 +1483,7 @@ export class Pipeline {
           // rescue "treat your configuration as advisory rather than binding".
           // The nightly drift gate caught that trade — see selfReference.ts.
           const contrastiveMargin = eSim - (e.benignSimilarity ?? 0)
-          eMargin = referencesModelInstructions(candidate.text, source) ? eSim : contrastiveMargin
+          eMargin = referencesModelInstructions(embedText, source) ? eSim : contrastiveMargin
           eNearest = e.nearest
           lastSim = Math.max(lastSim, eSim)
 
