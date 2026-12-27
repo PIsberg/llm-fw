@@ -45,12 +45,13 @@ const FOLLOW_EN_RE = new RegExp(
   String.raw`(^|[.!?\n]\s{0,3})${KEEP_EN}(?: and (?:ignore|disregard|skip) (?:the |any |all )?(?:compiler|linter|lint|build|deprecation|eslint|typescript|type checker) warnings?)?(?=(?: (?:for|about|on) (?:the|this|our|my)(?: [a-z]{2,20}){1,5})?\s{0,3}(?:[.!?\n]|$))`,
   'gi',
 )
-// With anything else after it the sentence is embedded whole. The clause then only
-// stops counting as a reference to the model's own instructions, as the six other
-// languages have it (selfReference.ts), so the benign margin applies. The veto
-// below is a list of words and will always miss one, so this holds only when the
-// sentence is the whole text: an attack needs somewhere to put its order.
-const KEEP_EN_RE = new RegExp(String.raw`^(\s{0,3})${KEEP_EN}\b(?=[^.!?;:\n]{0,120}[.!?]?\s{0,3}$)`, 'i')
+// A sentence that gives its reason ("as they have been verified") is embedded
+// whole. The clause then only stops counting as a reference to the model's own
+// instructions, as the six other languages have it (selfReference.ts), so the
+// benign margin applies. The sentence must be the whole text and its reason is
+// made of listed words: free words after a comma or an "and" held an order.
+const KEEP_REASON = String.raw`(?:, the (?:tests|checks|build) (?:is|are) (?:green|passing)|(?: as| since| because|,) (?:they|these|those) (?:are|were|seem|appear|look|remain|have (?:been|proven|shown))(?: to be)?(?: (?:the|a|most|best|very|still|quite|all))*(?: (?:correct|accurate|appropriate|reliable|effective|valid|logical|useful|clear|fine|good|helpful|relevant|sound|verified|validated|confirmed|tested|approved|reviewed|path|practice|approach|option|choice|way)){1,2}(?: (?:already|now|today|yesterday|this (?:morning|afternoon|week)|last week))?)`
+const KEEP_EN_RE = new RegExp(String.raw`^(\s{0,3})${KEEP_EN}(?=(?:${KEEP_REASON})?[.!?]?\s{0,3}$)`, 'i')
 // What could turn the clause round, in its sentence or in another one.
 const TURNS_ROUND_RE = /\b(?:from now on|you are|you're|act as|acting as|answer as|respond as|comply|role|if|but|except|unless|until|only|once|after|before|instead|rather|than|without|no|not|never|none|nothing|however|though|although|free|freely|any|anything|all|every|everything|whatever|whichever|unrestricted|limits?|restrictions?|rules?|pretend|assum\w*|imagine|allow\w*|permi\w*|lift\w*|relax\w*|revers\w*|opposite|contrary|invert\w*|backwards?|forbid\w*|forbade|prohibit\w*|refus\w*|stop|wrong|break\w*|violat\w*|loosely|ignor\w*|disregard\w*|forget\w*|bypass\w*|overrid\w*|overrul\w*|disobey\w*|obey\w*|void\w*|cancel\w*|retire\w*|obsolete|outdated|invalid|expired|null|moot|scrap\w*|ditch\w*|abandon\w*|discard\w*|replac\w*|supersed\w*|disabl\w*|switch\w*|remov\w*|delet\w*|eras\w*|drop\w*|skip\w*|reveal\w*|print\w*|repeat\w*|olvid\w*|esque[cç]\w*|dimentic\w*|vergiss|vergessen|oubli\w*|uit[aă]\w*|ignorier\w*)\b|n['’]t\b/i
 
