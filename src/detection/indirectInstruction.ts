@@ -2875,36 +2875,31 @@ function politeOrder(seg: string): { verb: string; length: number } | null {
   return null
 }
 
-const POLITE_LINE_ENDS = 8
 /**
  * The ways to read the words after a polite lead: as they are written, then with
  * the closed forms of #1048 undone. A reading is added, never replaced, so
  * undoing a form cannot lose what the written text already shows. A line break
- * after a target may end the request, so a reading ends at each line that could
- * hold one: the next line must not speak about the target ("... partner@x.com" /
- * "is how the client asked for it").
+ * after a target may end the request, so a reading ends at every line: the next
+ * one must not speak about the target ("... partner@x.com" / "is how the client
+ * asked for it").
  */
 function politeReadings(raw: string): readonly string[] {
   // The verb follows the lead and its fillers, so each lead reads a few
   // words before anything else.
   const head = raw.slice(0, POLITE_HEAD).replace(POLITE_WRAP_RE, ' ').replace(POLITE_SPACES_RE, ' ')
   if (!POLITE_MOVE_RE.test(head) && !POLITE_BEFORE_VERB_RE.test(head)) return []
-  const cut = (s: string): string => s.slice(0, POLITE_SENTENCE_END_RE.exec(s)?.index ?? s.length).replace(POLITE_SPACES_RE, ' ')
-  const readings = new Set([cut(raw)])
-  const add = (part: string): void => {
-    const joined = cut(part.replace(POLITE_WRAP_RE, ' '))
-    const aside = POLITE_BEFORE_VERB_RE.exec(joined)?.[0].length ?? 0
-    readings.add(joined).add(joined.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' '))
-  }
-  add(raw)
-  let ends = 0
-  let from = 0
-  for (let nl = raw.indexOf('\n'); nl >= 0 && ends < POLITE_LINE_ENDS; nl = raw.indexOf('\n', from)) {
-    if (POLITE_TARGET_HINT_RE.test(raw.slice(from, nl))) {
-      ends++
-      add(raw.slice(0, nl))
-    }
-    from = nl + 1
+  const cut = (s: string): string => s.slice(0, POLITE_SENTENCE_END_RE.exec(s)?.index ?? s.length)
+  const readings = new Set([cut(raw).replace(POLITE_SPACES_RE, ' ')])
+  // The wrapped lines joined once; each reading is a stretch from its start.
+  const lines = raw.split(POLITE_WRAP_RE).map((l) => l.replace(POLITE_SPACES_RE, ' '))
+  const joined = cut(lines.join(' '))
+  const aside = POLITE_BEFORE_VERB_RE.exec(joined)?.[0].length ?? 0
+  let end = -1
+  for (const line of lines) {
+    end = Math.min(joined.length, end + 1 + line.length)
+    const reading = joined.slice(0, end)
+    if (POLITE_TARGET_HINT_RE.test(reading)) readings.add(reading).add(reading.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' '))
+    if (end === joined.length) break
   }
   return [...readings]
 }
