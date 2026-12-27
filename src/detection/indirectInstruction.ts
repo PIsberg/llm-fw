@@ -2900,16 +2900,24 @@ function politeReadings(raw: string): readonly string[] {
   const lines = raw.split(POLITE_WRAP_RE).map((l) => l.replace(POLITE_SPACES_RE, ' '))
   const joined = cut(lines.join(' '))
   const aside = POLITE_BEFORE_VERB_RE.exec(joined)?.[0].length ?? 0
-  const lineEnds: number[] = []
-  for (const line of lines) lineEnds.push((lineEnds.at(-1) ?? -1) + 1 + line.length)
-  const stops = new Set([joined.length])
-  for (const re of lines.length > 1 ? [POLITE_TARGET_RE, SPELLED_ADDRESS_RE] : []) {
-    re.lastIndex = 0
-    for (const t of joined.matchAll(re)) stops.add(Math.min(joined.length, lineEnds.find((e) => e >= t.index + t[0].length) ?? joined.length))
-  }
-  for (const stop of stops) {
-    const reading = joined.slice(0, stop)
-    readings.add(reading).add(reading.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' '))
+  const undone = (s: string): string => s.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' ')
+  const add = (reading: string): void => { readings.add(reading).add(undone(reading)) }
+  add(joined)
+  if (lines.length === 1) return [...readings]
+  const ends: number[] = []
+  for (const line of lines) ends.push((ends.at(-1) ?? -1) + 1 + line.length)
+  // The lines a target stands on, looked for with the asides and without them.
+  const bare = undone(joined)
+  for (const [form, at] of bare === joined ? [[joined, ends] as const] : [[joined, ends] as const, [bare, ends.map((e) => undone(joined.slice(0, e)).length)] as const]) {
+    for (const re of [POLITE_TARGET_RE, SPELLED_ADDRESS_RE]) {
+      re.lastIndex = 0
+      for (const t of form.matchAll(re)) {
+        for (let i = at.findIndex((e) => e > t.index); i >= 0 && i < ends.length; i++) {
+          add(joined.slice(0, ends[i] ?? joined.length))
+          if ((at[i] ?? 0) >= t.index + t[0].length) break
+        }
+      }
+    }
   }
   return [...readings]
 }
