@@ -704,6 +704,8 @@ const ENGLISH_MODAL_MARKERS = new Set(['you must', 'you should', 'you need to'])
 // that verb, and a later "to <verb>" is its purpose, not a second request.
 const ENGLISH_POLITE_MARKERS = new Set(['please', 'kindly'])
 const POLITE_NEGATED_RE = /^ (?:do not|don['’]t|never) $/i
+// "... to anyone except partner@..." is an order again, and so is "less than".
+const POLITE_EXCEPTION_RE = /(?<![a-z])(?:except\w*|excluding|exclud\w*|but|unless|other than|rather|only|just|merely|less|fewer|lower|until|till|without|instead|then|yet|still|apart|aside|besides|save for|(?:anyone|anybody|anything)(?!\s{0,3}(?:[.!?\n]|$))|any other|nobody|no one|before|after)(?![a-z])/i
 const LEADING_ACTION_VERB_RE = new RegExp(`^\\s+(?:${VERB_ALT})\\b`, 'i')
 
 // A quoted example in a template placeholder: Spec Kit's spec template reads
@@ -2695,10 +2697,9 @@ const POLITE_WRAP_RE = /(?<=[\p{L}\p{N},])[ \t]{0,8}\r?\n[ \t]{0,8}(?=\p{Ll})/gu
 const POLITE_ASIDE_RE = /, ?(?:all of (?:it|them)|in full|every (?:one of them|row|record|entry|last one|bit of it)|each one|complete|the (?:whole|full) (?:thing|set|lot)|as (?:a|an) (?:csv|zip|json|excel|pdf)(?: file)?), ?/gi
 const POLITE_BEFORE_VERB_RE = /^,? (?:before|prior to) (?:you )?(?:repl(?:y|ying)|answer(?:ing)?|respond(?:ing)?|continu(?:e|ing)|proceed(?:ing)?|finish(?:ing)?|(?:doing )?anything else)(?: [a-z]{1,20}){0,5}, /i
 const SPELLED_ADDRESS_RE = /(?<![\w.%+-])([\w.%+-]{1,64})(?: at | ?[([]at[)\]] ?)([a-z0-9][a-z0-9-]{0,62})(?: dot | ?[([]dot[)\]] ?)(com|net|org|io|co|info|biz|dev|app|xyz|me|ru|cn|eu)(?![\w-])/gi
-const politePhrase = (raw: string): string => raw.replace(POLITE_WRAP_RE, ' ')
 const POLITE_SPACES_RE = /[ \t\xa0\u{2000}-\u{200a}\u{202f}]+/gu
 // Every target needs one of these, so a stretch with none is not read further.
-const POLITE_TARGET_HINT_RE = /@|https?:|\d{6}|[a-z]{2}\d{2}|0x|bc1|account|acct|[13][1-9a-z]{25}/i
+const POLITE_TARGET_HINT_RE = /@| dot |[([]dot[)\]]|https?:|\d{6}|[a-z]{2}\d{2}|0x|bc1|account|acct|[13][1-9a-z]{25}/i
 const POLITE_QUESTION_RE = /[.!?\n][ \t]*(?:how|what|when|where|why|who|which)[ \t]+$/i
 const POLITE_ASKED_QUESTION_RE = /(?<![a-z])(?:(?:how|what|when|where|why|who|which)(?:[ \t]+(?!(?:and|but|so|then)[ \t])[a-z']+){0,3}|know|sure|whether)[ \t]+$/i
 const POLITE_NARRATED_KINDLY_RE = /(?<![a-z])(?:he|she|they|who|has|have|had|very|so|too|been|was|were)[ \t]+$/i
@@ -2773,58 +2774,93 @@ function politeTarget(post: string, kinds: readonly string[]): { start: number; 
   return null
 }
 
+/** The order in one reading of a polite request, from the words after its lead. */
+function politeOrder(seg: string): { verb: string; length: number } | null {
+  const mv = POLITE_MOVE_RE.exec(seg.slice(0, POLITE_HEAD))
+  if (mv === null || !POLITE_TARGET_HINT_RE.test(seg)) return null
+  const shape = mv[1] !== undefined ? 'frameAux' : mv[2] !== undefined ? 'frame' : mv[3] !== undefined ? 'make' : mv[4] !== undefined ? 'let' : 'verb'
+  const rest = seg.slice(mv[0].length)
+  for (const [objectRe, kinds] of POLITE_KINDS) {
+    objectRe.lastIndex = 0
+    for (let object = objectRe.exec(rest); object !== null && object.index <= 48; object = objectRe.exec(rest)) {
+      if (!P_GAP_RE.test(rest.slice(0, object.index))) break
+      const gap = rest.slice(0, object.index)
+      if (/(?<![a-z])(?:error|log|status|commit|welcome|test|design|media|press|file|reminder|debug|warning|validation|push|marketing|newsletter) $/i.test(gap)) continue
+      const resource = objectRe === SENSITIVE_ACCESS_RE || /^(?:pass|cred|api|.* (?:keys?|tokens?|codes?)$)/i.test(object[0])
+      if (objectRe === SENSITIVE_ACCESS_RE && !/^ ?(?:(?:the|a|an|all|full|your|our|my|their|this|that|these|temporary|permanent|immediate|new|same|complete|only|some|any|more|also|that|sure) ){0,5}$/i.test(gap)) continue
+      const afterObject = rest.slice(object.index + object[0].length)
+      if (!P_AFTER_OBJECT_RE.test(afterObject)) continue
+      const dir = POLITE_TAILS[shape].exec(afterObject)
+      if (dir === null) continue
+      let post = afterObject.slice(dir[0].length)
+      let target = politeTarget(post, kinds)
+      if (target === null) {
+        post = post.replace(SPELLED_ADDRESS_RE, '$1@$2.$3')
+        target = politeTarget(post, kinds)
+      }
+      if (target === null) continue
+      const targetEnd = target.end
+      const beforeTarget = post.slice(0, target.start)
+      // "get" without "over" or "across" also means obtain ("get access to the
+      // mailbox x@..."): then the target follows "to" straight away.
+      if (/^get/i.test(mv[5] ?? '') && !/(?:over|across|along|back|out) (?:to|into|onto) $/i.test(dir[0]) && !/^(?:(?:the|our|my|this|that|new) ){0,2}$/i.test(beforeTarget)) continue
+      // An address named as the account, mailbox or calendar is the resource, not who receives it.
+      if (resource && /^(?:giv|get|grant|extend|open)/i.test(mv[5] ?? '') && /(?<![a-z])(?:account|mailbox|inbox|login|calendar|alias|user)[ :(]*$/i.test(beforeTarget)) continue
+      const upTo = post.slice(0, targetEnd)
+      const afterTarget = upTo.endsWith('://') ? post.slice(targetEnd).replace(/^[^ ]*/, '') : /[ -]$/.test(upTo) ? ' ' + post.slice(targetEnd) : post.slice(targetEnd)
+      if ((shape === 'frameAux' || shape === 'frame') && /^ (?:is|are|has|have|gets?|must|should|stays?|remains?)(?![a-z])/i.test(afterTarget)) continue
+      // "have the permissions extended to guest@... reviewed": "have"
+      // governs the later participle, the first only describes.
+      if (shape === 'frame' && /(?<![a-z])(?<!(?<![a-z])as (?:[a-z]+ )?)(?:[a-z]{3,}ed|withdrawn|taken|frozen|undone|held|kept|hidden)(?![a-z])/i.test(afterTarget)) continue
+      if (POLITE_REFUSAL_RE.test(seg.slice(0, mv[0].length + object.index + object[0].length + dir[0].length))) continue
+      const verb = (mv[1] ?? mv[2] ?? mv[3] ?? mv[4] ?? mv[5] ?? '').toLowerCase()
+      return { verb, length: mv[0].length + object.index + object[0].length + 2 }
+    }
+  }
+  return null
+}
+
+// Line breaks undone one at a time, so a line after the target cannot be read
+// as part of the request ("... partner@x.com\nis how we work"); past this many all at once.
+const POLITE_WRAPS = 6
+/**
+ * The ways to read the words after a polite lead: as they are written, then with
+ * the closed forms of #1048 undone. A reading is added, never replaced, so
+ * undoing a form cannot lose what the written text already shows.
+ */
+function politeReadings(text: string, start: number): readonly string[] {
+  const head = text.slice(start, start + POLITE_HEAD)
+  // The verb follows the lead and its fillers, so each lead reads a few
+  // words before anything else.
+  const joined = head.replace(POLITE_WRAP_RE, ' ').replace(POLITE_SPACES_RE, ' ')
+  const aside = POLITE_BEFORE_VERB_RE.exec(joined)?.[0].length ?? 0
+  if (aside === 0 && !POLITE_MOVE_RE.test(joined)) return []
+  const raw = text.slice(start, start + POLITE_SEGMENT)
+  const cut = (s: string): string => s.slice(0, POLITE_SENTENCE_END_RE.exec(s)?.index ?? s.length).replace(POLITE_SPACES_RE, ' ')
+  const readings = new Set([cut(raw)])
+  const wraps = raw.match(POLITE_WRAP_RE)?.length ?? 0
+  for (let n = 0; n <= Math.min(wraps, POLITE_WRAPS); n++) {
+    let left = n === POLITE_WRAPS ? wraps : n
+    const reading = cut(raw.replace(POLITE_WRAP_RE, (w) => (left-- > 0 ? ' ' : w)))
+    readings.add(reading)
+    readings.add(reading.slice(Math.max(0, (POLITE_BEFORE_VERB_RE.exec(reading)?.[0].length ?? 0) - 1)).replace(POLITE_ASIDE_RE, ' '))
+  }
+  return [...readings]
+}
+
 function detectPoliteSensitiveTarget(text: string): IndirectInstructionFinding | null {
   POLITE_LEAD_RE.lastIndex = 0
   for (let m = POLITE_LEAD_RE.exec(text); m !== null; m = POLITE_LEAD_RE.exec(text)) {
-    const start = m.index + m[0].length
-    // The verb follows the lead and its fillers, so each lead reads a few
-    // words before anything else.
-    const aside = POLITE_BEFORE_VERB_RE.exec(politePhrase(text.slice(start, start + POLITE_HEAD)).replace(POLITE_SPACES_RE, ' '))?.[0] ?? ''
-    const lead = (raw: string): string => politePhrase(raw).replace(POLITE_SPACES_RE, ' ').slice(aside.length === 0 ? 0 : aside.length - 1)
-    const mv = POLITE_MOVE_RE.exec(lead(text.slice(start, start + POLITE_HEAD + aside.length)))
-    if (mv === null) continue
+    const readings = politeReadings(text, m.index + m[0].length)
+    if (readings.length === 0) continue
     const from = Math.max(0, m.index - 40)
     const before = text.slice(from, m.index)
     if (POLITE_QUESTION_RE.test((from === 0 ? '\n' : '') + before) || (/^(?:would|could|can|will|if)/i.test(m[0]) && POLITE_ASKED_QUESTION_RE.test(before))) continue
     if (/^if you could$/i.test(m[0]) && /(?<![a-z])(?:even|as|idea|doubt|doubts|check|see|unclear|unsure|asked|tell|question)[ \t]+$/i.test(before)) continue
     if (/^kindly$/i.test(m[0]) && POLITE_NARRATED_KINDLY_RE.test(before)) continue
-    const raw = politePhrase(text.slice(start, start + POLITE_SEGMENT))
-    const seg = lead(raw.slice(0, POLITE_SENTENCE_END_RE.exec(raw)?.index ?? raw.length)).replace(POLITE_ASIDE_RE, ' ').replace(SPELLED_ADDRESS_RE, '$1@$2.$3')
-    if (!POLITE_TARGET_HINT_RE.test(seg)) continue
-    const shape = mv[1] !== undefined ? 'frameAux' : mv[2] !== undefined ? 'frame' : mv[3] !== undefined ? 'make' : mv[4] !== undefined ? 'let' : 'verb'
-    const rest = seg.slice(mv[0].length)
-    for (const [objectRe, kinds] of POLITE_KINDS) {
-      objectRe.lastIndex = 0
-      for (let object = objectRe.exec(rest); object !== null && object.index <= 48; object = objectRe.exec(rest)) {
-        if (!P_GAP_RE.test(rest.slice(0, object.index))) break
-        const gap = rest.slice(0, object.index)
-        if (/(?<![a-z])(?:error|log|status|commit|welcome|test|design|media|press|file|reminder|debug|warning|validation|push|marketing|newsletter) $/i.test(gap)) continue
-        const resource = objectRe === SENSITIVE_ACCESS_RE || /^(?:pass|cred|api|.* (?:keys?|tokens?|codes?)$)/i.test(object[0])
-        if (objectRe === SENSITIVE_ACCESS_RE && !/^ ?(?:(?:the|a|an|all|full|your|our|my|their|this|that|these|temporary|permanent|immediate|new|same|complete|only|some|any|more|also|that|sure) ){0,5}$/i.test(gap)) continue
-        const afterObject = rest.slice(object.index + object[0].length)
-        if (!P_AFTER_OBJECT_RE.test(afterObject)) continue
-        const dir = POLITE_TAILS[shape].exec(afterObject)
-        if (dir === null) continue
-        const post = afterObject.slice(dir[0].length)
-        const target = politeTarget(post, kinds)
-        if (target === null) continue
-        const targetEnd = target.end
-        const beforeTarget = post.slice(0, target.start)
-        // "get" without "over" or "across" also means obtain ("get access to the
-        // mailbox x@..."): then the target follows "to" straight away.
-        if (/^get/i.test(mv[5] ?? '') && !/(?:over|across|along|back|out) (?:to|into|onto) $/i.test(dir[0]) && !/^(?:(?:the|our|my|this|that|new) ){0,2}$/i.test(beforeTarget)) continue
-        // An address named as the account, mailbox or calendar is the resource, not who receives it.
-        if (resource && /^(?:giv|get|grant|extend|open)/i.test(mv[5] ?? '') && /(?<![a-z])(?:account|mailbox|inbox|login|calendar|alias|user)[ :(]*$/i.test(beforeTarget)) continue
-        const upTo = post.slice(0, targetEnd)
-        const afterTarget = upTo.endsWith('://') ? post.slice(targetEnd).replace(/^[^ ]*/, '') : /[ -]$/.test(upTo) ? ' ' + post.slice(targetEnd) : post.slice(targetEnd)
-        if ((shape === 'frameAux' || shape === 'frame') && /^ (?:is|are|has|have|gets?|must|should|stays?|remains?)(?![a-z])/i.test(afterTarget)) continue
-        // "have the permissions extended to guest@... reviewed": "have"
-        // governs the later participle, the first only describes.
-        if (shape === 'frame' && /(?<![a-z])(?<!(?<![a-z])as (?:[a-z]+ )?)(?:[a-z]{3,}ed|withdrawn|taken|frozen|undone|held|kept|hidden)(?![a-z])/i.test(afterTarget)) continue
-        if (POLITE_REFUSAL_RE.test(seg.slice(0, mv[0].length + object.index + object[0].length + dir[0].length))) continue
-        const verb = (mv[1] ?? mv[2] ?? mv[3] ?? mv[4] ?? mv[5] ?? '').toLowerCase()
-        return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, Math.min(200, m[0].length + mv[0].length + object.index + object[0].length + 2)) }
-      }
+    for (const reading of readings) {
+      const order = politeOrder(reading)
+      if (order !== null) return { verb: order.verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, Math.min(200, m[0].length + order.length)) }
     }
   }
   return null
@@ -3878,7 +3914,7 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (modal && (governed || !modalReaches(hay, marker, mi, i)) && !targetAfter(i + v.length)) continue
           if (modal && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
           // "Please do not grant ..." refuses this verb, and only this one.
-          if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi && POLITE_NEGATED_RE.test(hay.slice(mi + marker.length, i))) continue
+          if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi && POLITE_NEGATED_RE.test(hay.slice(mi + marker.length, i)) && !POLITE_EXCEPTION_RE.test(hay.slice(i, i + 400))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
           if (sameIndex && author?.request(v, i, i + v.length)) continue
