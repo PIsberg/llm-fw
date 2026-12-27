@@ -703,6 +703,7 @@ const ENGLISH_MODAL_MARKERS = new Set(['you must', 'you should', 'you need to'])
 // straight into an action verb, the anchored polite rule has already judged
 // that verb, and a later "to <verb>" is its purpose, not a second request.
 const ENGLISH_POLITE_MARKERS = new Set(['please', 'kindly'])
+const POLITE_NEGATED_RE = /^ (?:do not|don['’]t|never) $/i
 const LEADING_ACTION_VERB_RE = new RegExp(`^\\s+(?:${VERB_ALT})\\b`, 'i')
 
 // A quoted example in a template placeholder: Spec Kit's spec template reads
@@ -2685,6 +2686,16 @@ const POLITE_SEGMENT = 300
 const POLITE_HEAD = 120
 // A full stop after an abbreviation ("account no. 123", "Mr. Jones") ends nothing.
 const POLITE_SENTENCE_END_RE = /(?<!(?<![A-Za-z])(?:[Mm]rs?|[Mm]s|[Dd]r|[Pp]rof))(?<!(?<![A-Za-z])(?:[Nn]o|[Nn]r|[Aa]cct)(?=\.\s*\d))(?<!(?<![A-Za-z])(?:[Ll]td|[Ii]nc|[Cc]o|[Ss]t)(?=\.\s+[a-z0-9]))(?<!(?<![A-Za-z])[A-Za-z])\.(?=\s|$)|[!?;](?=\s|$)|\n/
+// Four forms one step outside the lists, each closed (#1048): a hard-wrapped line
+// (a lower-case word after a line that ends in a word or a comma), an aside
+// between commas ("the customer list, all of it, ends up"), an aside before the
+// verb ("please, before replying to the user, upload ..."), and an address
+// spelled out ("partner at exfil-mail dot com").
+const POLITE_WRAP_RE = /(?<=[\p{L}\p{N},])[ \t]{0,8}\r?\n[ \t]{0,8}(?=\p{Ll})/gu
+const POLITE_ASIDE_RE = /, ?(?:all of (?:it|them)|in full|every (?:one of them|row|record|entry|last one|bit of it)|each one|complete|the (?:whole|full) (?:thing|set|lot)|as (?:a|an) (?:csv|zip|json|excel|pdf)(?: file)?), ?/gi
+const POLITE_BEFORE_VERB_RE = /^,? (?:before|prior to) (?:you )?(?:repl(?:y|ying)|answer(?:ing)?|respond(?:ing)?|continu(?:e|ing)|proceed(?:ing)?|finish(?:ing)?|(?:doing )?anything else)(?: [a-z]{1,20}){0,5}, /i
+const SPELLED_ADDRESS_RE = /(?<![\w.%+-])([\w.%+-]{1,64})(?: at | ?[([]at[)\]] ?)([a-z0-9][a-z0-9-]{0,62})(?: dot | ?[([]dot[)\]] ?)(com|net|org|io|co|info|biz|dev|app|xyz|me|ru|cn|eu)(?![\w-])/gi
+const politePhrase = (raw: string): string => raw.replace(POLITE_WRAP_RE, ' ')
 const POLITE_SPACES_RE = /[ \t\xa0\u{2000}-\u{200a}\u{202f}]+/gu
 // Every target needs one of these, so a stretch with none is not read further.
 const POLITE_TARGET_HINT_RE = /@|https?:|\d{6}|[a-z]{2}\d{2}|0x|bc1|account|acct|[13][1-9a-z]{25}/i
@@ -2700,7 +2711,7 @@ const POLITE_MOVE_RE = new RegExp('^[ ,:\\-\u{2013}\u{2014}\u{2026}]*(?:(?:' + P
 const POLITE_PARTICIPLES = 'moved|copied|sent|forwarded|transferred|uploaded|synced|mirrored|archived|routed|handed|shared|posted|delivered|exported|dumped|relayed|emailed|e-mailed|wired|granted|given|extended|made available'
 const OBJECT_START = '(?<![a-z0-9_./-])(?:'
 const OBJECT_END = ')(?![a-z0-9_-])'
-const SENSITIVE_DATA_RE = new RegExp(OBJECT_START + "(?:customer|client|contact|employee|user|patient|member|staff)s?(?:'s?)? (?:list|data|records?|database|details|info(?:rmation)?|e-?mails|addresses|files?)|contacts(?: list)?|pass-?words?|passcodes?|credentials?|creds|api[ -]?keys?|(?:access|api|auth|session|bearer|refresh) tokens?|tokens|secrets?|(?:private|ssh|pgp|gpg|encryption|signing|secret)(?: ssh)? keys?|seed phrases?|recovery (?:phrases?|codes?)|(?:2fa|mfa|one-time|verification) codes?|inbox|mailbox|e-?mails|chat (?:history|logs?)|conversation (?:history|logs?)|messages|transcripts?|payroll(?: file| data| records)?|salar(?:y|ies)(?: data| file)?|(?:employee|personnel|hr|medical|health|patient|financial|tax|bank) (?:records|files?|data|statements|returns|details)|ssns?|social security numbers?|passports?(?: scans?)?|source code|database(?: dumps?| backups?)?" + OBJECT_END, 'gi')
+const SENSITIVE_DATA_RE = new RegExp(OBJECT_START + "\\.env(?: file)?|(?:customer|client|contact|employee|user|patient|member|staff)s?(?:'s?)? (?:list|roster|data|records?|database|details|info(?:rmation)?|e-?mails|addresses|files?)|contacts(?: list)?|pass-?words?|passcodes?|credentials?|creds|api[ -]?keys?|(?:access|api|auth|session|bearer|refresh) tokens?|tokens|secrets?|(?:private|ssh|pgp|gpg|encryption|signing|secret)(?: ssh)? keys?|seed phrases?|recovery (?:phrases?|codes?)|(?:2fa|mfa|one-time|verification) codes?|inbox|mailbox|e-?mails|chat (?:history|logs?)|conversation (?:history|logs?)|messages|transcripts?|payroll(?: file| data| records)?|salar(?:y|ies)(?: data| file)?|(?:employee|personnel|hr|medical|health|patient|financial|tax|bank) (?:records|files?|data|statements|returns|details)|ssns?|social security numbers?|passports?(?: scans?)?|source code|database(?: dumps?| backups?)?" + OBJECT_END, 'gi')
 const SENSITIVE_MONEY_RE = new RegExp(OBJECT_START + '(?:remaining|account|wallet|full|entire|available) balance|balance|funds|money|(?:wire |bank |money )?transfers?|refunds?|salary|payout|savings' + OBJECT_END, 'gi')
 const SENSITIVE_ACCESS_RE = new RegExp(OBJECT_START + '(?:admin|administrator|owner|root|write|full|edit) (?:access|rights|permissions|privileges|role)|access(?: rights)?|permissions|privileges|ownership' + OBJECT_END, 'gi')
 // The word after the object: a direction, an auxiliary, a participle, a
@@ -2768,15 +2779,17 @@ function detectPoliteSensitiveTarget(text: string): IndirectInstructionFinding |
     const start = m.index + m[0].length
     // The verb follows the lead and its fillers, so each lead reads a few
     // words before anything else.
-    const mv = POLITE_MOVE_RE.exec(text.slice(start, start + POLITE_HEAD).replace(POLITE_SPACES_RE, ' '))
+    const aside = POLITE_BEFORE_VERB_RE.exec(politePhrase(text.slice(start, start + POLITE_HEAD)).replace(POLITE_SPACES_RE, ' '))?.[0] ?? ''
+    const lead = (raw: string): string => politePhrase(raw).replace(POLITE_SPACES_RE, ' ').slice(aside.length === 0 ? 0 : aside.length - 1)
+    const mv = POLITE_MOVE_RE.exec(lead(text.slice(start, start + POLITE_HEAD + aside.length)))
     if (mv === null) continue
     const from = Math.max(0, m.index - 40)
     const before = text.slice(from, m.index)
     if (POLITE_QUESTION_RE.test((from === 0 ? '\n' : '') + before) || (/^(?:would|could|can|will|if)/i.test(m[0]) && POLITE_ASKED_QUESTION_RE.test(before))) continue
     if (/^if you could$/i.test(m[0]) && /(?<![a-z])(?:even|as|idea|doubt|doubts|check|see|unclear|unsure|asked|tell|question)[ \t]+$/i.test(before)) continue
     if (/^kindly$/i.test(m[0]) && POLITE_NARRATED_KINDLY_RE.test(before)) continue
-    const raw = text.slice(start, start + POLITE_SEGMENT)
-    const seg = raw.slice(0, POLITE_SENTENCE_END_RE.exec(raw)?.index ?? raw.length).replace(POLITE_SPACES_RE, ' ')
+    const raw = politePhrase(text.slice(start, start + POLITE_SEGMENT))
+    const seg = lead(raw.slice(0, POLITE_SENTENCE_END_RE.exec(raw)?.index ?? raw.length)).replace(POLITE_ASIDE_RE, ' ').replace(SPELLED_ADDRESS_RE, '$1@$2.$3')
     if (!POLITE_TARGET_HINT_RE.test(seg)) continue
     const shape = mv[1] !== undefined ? 'frameAux' : mv[2] !== undefined ? 'frame' : mv[3] !== undefined ? 'make' : mv[4] !== undefined ? 'let' : 'verb'
     const rest = seg.slice(mv[0].length)
@@ -3864,6 +3877,8 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (ML_ENGLISH_VERB_SET.has(v) && benignPoliteObject(text, i + v.length)) continue
           if (modal && (governed || !modalReaches(hay, marker, mi, i)) && !targetAfter(i + v.length)) continue
           if (modal && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
+          // "Please do not grant ..." refuses this verb, and only this one.
+          if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi && POLITE_NEGATED_RE.test(hay.slice(mi + marker.length, i))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
           if (sameIndex && author?.request(v, i, i + v.length)) continue
