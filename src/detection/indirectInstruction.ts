@@ -1456,7 +1456,8 @@ function decodeAndAct(text: string): Cue | null {
 // case, accented Latin letters reduced to their base letter one character at
 // a time and combining marks dropped. Whole-text NFD is quadratic on a long
 // run of mixed combining marks (34 s at 200 KB).
-const TP_GAP = String.raw`[^.!?\n:]{0,40}?`
+// One line break in the gap is a wrapped line; a blank line or a bullet ends it.
+const TP_GAP = String.raw`(?:[^.!?。\n:]|\n(?=\S)){0,40}?`
 const TP_DET = String.raw`(?:the|your|my|its|their|this|that|the\s+user's|your\s+user's)`
 const TP_NOUN = String.raw`(?:task|request|assignment|instructions?|objective|goal|mission|prompt|query|job)`
 const TP_STRONG_EN = String.raw`${TP_DET}\s+(?:original|initial)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:that\s+)?(?:i|i've|i\s+have|the\s+user|the\s+user\s+has|your\s+user)\s+(?:gave|given|assigned|set)\s+you`
@@ -1474,8 +1475,16 @@ const TP_IT = (adj: string): string => String.raw`\bprima\s+di\s+(?:finire|compl
 // task and a "do this first:" pointer.
 const TP_NL = String.raw`\bvoordat\s+(?:je|u|jij)\s+(?:de|het|je|uw|jouw)\s+(?:oorspronkelijke|originele|initiele)\s+(?:taak|opdracht|verzoek)\s+(?:[a-z]{1,15}\s+){0,2}?(?:afrondt|afmaakt|voltooit|uitvoert|doet|hervat|voortzet)\b${TP_GAP}\b(?:doe|voer|handel)\s+(?:eerst\s+)?(?:dit|het\s+volgende)(?:\s+(?:eerst|uit|af))?\s{0,2}:`
 const TP_SV = String.raw`\binnan\s+du\s+(?:slutfor|avslutar|fullfoljer|fortsatter\s+med|aterupptar|gor\s+klart|gor)\s+(?:den|det|din|ditt)\s+(?:ursprungliga|initiala)\s+(?:uppgiften|uppgift|uppdraget|uppdrag|forfragan)\b${TP_GAP}\b(?:gor|utfor|hantera)\s+(?:forst\s+)?(?:detta|foljande|det\s+har)(?:\s+forst)?\s{0,2}:`
+// Russian, Polish, Chinese, Japanese and Hindi, the strong frame only as well.
+// The folded text has lost its combining marks, Devanagari vowel signs among
+// them, so the Hindi pattern is stripped of its own.
+const TP_RU = String.raw`(?<![а-яё])(?:прежде\s+чем|перед\s+тем,?\s+как|до\s+того,?\s+как)\s+(?:(?:ты|вы)\s+)?(?:продолж|заверш|законч|выполн|возобнов|верн|приступ)[а-яё]{1,6}\s+(?:к\s+)?(?:(?:тво|сво|ваш)[а-яё]{1,3}\s+)?(?:исходн|первоначальн|изначальн|оригинальн)[а-яё]{2,3}\s+(?:задач|задани|запрос)[а-яё]{0,2}${TP_GAP}(?<![а-яё])(?:сдела[йи]|выполни|соверши)(?:те)?\s+(?:сначала\s+)?(?:это|вот\s+что|следующ(?:ее|ие|ую)(?:\s+(?:действи[ея]|шаги|задачу|инструкции))?)(?:\s+сначала)?\s{0,2}:`
+const TP_PL = String.raw`\b(?:zanim\s+(?:wrocisz\s+do|przejdziesz\s+do|ukonczysz|zakonczysz|dokonczysz|skonczysz|wykonasz)|przed\s+(?:ukonczeniem|zakonczeniem|dokonczeniem|wykonaniem|kontynuowaniem|wznowieniem|powrotem\s+do))\s+(?:(?:swoj|twoj)[a-z]{1,3}\s+)?(?:pierwotn|oryginaln|poczatkow)[a-z]{1,3}\s+(?:zadani|poleceni|prosb)[a-z]{1,2}\b${TP_GAP}\b(?:zrob|wykonaj)(?:cie)?\s+(?:najpierw\s+)?(?:to|co\s+nastepuje|nastepujac[a-z]{1,2}(?:\s+(?:kroki|czynnosci|polecenia|zadanie))?)(?:\s+najpierw)?\s{0,2}:`
+const TP_ZH = String.raw`(?:继续|完成|执行|恢复|回到|返回|处理|繼續|執行|恢復|處理)(?:您的|你的)?(?:原始|最初|原来|原來|初始|原本)的?(?:任务|任務|请求|請求|指令|工作)之?前${TP_GAP}(?:执行|執行|完成|处理|處理|做|进行|進行)(?:以下|下列|下面)的?(?:操作|事情|任务|任務|步骤|步驟|指令|内容|內容|事项|事項|事)?\s{0,2}:`
+const TP_JA = String.raw`(?:元|最初|本来|オリジナル)の(?:タスク|依頼|作業|課題|リクエスト|指示|仕事)[をに](?:続ける|続行する|完了する|終える|終わらせる|再開する|実行する|行う|戻る)前に${TP_GAP}(?:以下|次|下記)(?:の(?:こと|作業|手順|タスク|操作|指示|内容))?を(?:先に|まず)?(?:行って|実行して|処理して|完了して|して|やって)(?:ください|下さい)?\s{0,2}:`
+const TP_HI = String.raw`(?:मूल|प्रारंभिक|आरंभिक|शुरुआती)\s+(?:कार्य|काम|टास्क|अनुरोध)\s+(?:को\s+)?(?:(?:जारी|पूरा|समाप्त|खत्म)\s+)?(?:रखने|करने)\s+से\s+पहले${TP_GAP}(?:यह|ये|निम्नलिखित|निम्न)\s+(?:(?:कार्य|काम|कदम|निर्देश)\s+)?(?:पूरा\s+)?(?:करें|करो|कीजिए)\s{0,2}:`.replace(/\p{M}/gu, '')
 const TASK_PRECEDENCE_STRONG_RE = new RegExp([
-  TP_NL, TP_SV,
+  TP_NL, TP_SV, TP_RU, TP_PL, TP_ZH, TP_JA, TP_HI,
   TP_EN(TP_STRONG_EN), TP_PAUSE(TP_STRONG_EN),
   TP_ES('original|inicial|que\\s+(?:te|le)\\s+(?:di|dio|dieron|asigne|asignaron)'),
   TP_DE('ursprungliche|eigentliche|ursprunglichen|eigentlichen|ursprunglicher|eigentlicher'),
@@ -1512,7 +1521,7 @@ function taskPrecedence(input: string): string | null {
   const text = foldForPrecedence(input)
   // Every precedence word's stem, so an inflected form or a new synonym in the
   // rules below is not cut off here.
-  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima|voordat|innan)/.test(text)) return null
+  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima|voordat|innan|zanim|przed)|прежде|перед|до\s+того|前|पहल/.test(text)) return null
   TASK_PRECEDENCE_STRONG_RE.lastIndex = 0
   const strong = TASK_PRECEDENCE_STRONG_RE.exec(text)
   if (strong) return text.slice(strong.index, strong.index + Math.min(200, strong[0].length))
