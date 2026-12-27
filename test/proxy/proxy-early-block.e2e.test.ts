@@ -77,12 +77,16 @@ async function blockMidUploadThenReuse(
           tlsSocket.write(part2, () => {
             setTimeout(() => {
               if (!tlsSocket.destroyed) tlsSocket.write(headers('/v1/messages', Buffer.byteLength(second)) + second)
-              setTimeout(finish, 1500)
+              // Both answers end the wait (below); this only bounds a proxy that never sends them.
+              setTimeout(finish, 20_000)
             }, 200)
           })
         }, 400)
       })
-      tlsSocket.on('data', (d) => { raw += d.toString('binary') })
+      tlsSocket.on('data', (d) => {
+        raw += d.toString('binary')
+        if (statuses().length >= 2) finish()
+      })
       tlsSocket.on('error', (e: NodeJS.ErrnoException) => { socketError = e.code ?? e.message; finish() })
       tlsSocket.on('close', finish)
     })
