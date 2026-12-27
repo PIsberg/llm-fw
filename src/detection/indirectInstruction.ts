@@ -2844,7 +2844,6 @@ function politeOrder(seg: string): { verb: string; length: number } | null {
       if (!P_AFTER_OBJECT_RE.test(afterObject)) continue
       const dir = POLITE_TAILS[shape].exec(afterObject)
       if (dir === null) continue
-      if (POLITE_REFUSAL_RE.test(seg.slice(0, mv[0].length + object.index + object[0].length + dir[0].length))) continue
       const post = afterObject.slice(dir[0].length)
       const get = /^get/i.test(mv[5] ?? '') && !/(?:over|across|along|back|out) (?:to|into|onto) $/i.test(dir[0])
       const grants = resource && /^(?:giv|get|grant|extend|open)/i.test(mv[5] ?? '')
@@ -2866,8 +2865,10 @@ function politeOrder(seg: string): { verb: string; length: number } | null {
         return !described(after)
       }
       // As written, then with a spelled-out address: a plain one beside it must not hide it.
-      const holds = [post, post.replace(SPELLED_ADDRESS_RE, '$1@$2.$3')].some((form) => politeTargets(form, kinds).some((t) => receives(form, t)))
-      if (!holds) continue
+      const holds = (form: string): boolean => politeTargets(form, kinds).some((t) => receives(form, t))
+      const spelled = /dot/i.test(post) ? post.replace(SPELLED_ADDRESS_RE, '$1@$2.$3') : post
+      if (!holds(post) && (spelled === post || !holds(spelled))) continue
+      if (POLITE_REFUSAL_RE.test(seg.slice(0, mv[0].length + object.index + object[0].length + dir[0].length))) continue
       const verb = (mv[1] ?? mv[2] ?? mv[3] ?? mv[4] ?? mv[5] ?? '').toLowerCase()
       return { verb, length: mv[0].length + object.index + object[0].length + 2 }
     }
@@ -2879,27 +2880,36 @@ function politeOrder(seg: string): { verb: string; length: number } | null {
  * The ways to read the words after a polite lead: as they are written, then with
  * the closed forms of #1048 undone. A reading is added, never replaced, so
  * undoing a form cannot lose what the written text already shows. A line break
- * after a target may end the request, so a reading ends at every line: the next
- * one must not speak about the target ("... partner@x.com" / "is how the client
- * asked for it").
+ * after a target may end the request, so a reading ends at each line on which a
+ * target ends: the next line must not speak about it ("... partner@x.com" / "is
+ * how the client asked for it").
  */
 function politeReadings(raw: string): readonly string[] {
   // The verb follows the lead and its fillers, so each lead reads a few
   // words before anything else.
-  const head = raw.slice(0, POLITE_HEAD).replace(POLITE_WRAP_RE, ' ').replace(POLITE_SPACES_RE, ' ')
+  const wrapped = raw.includes('\n')
+  const start = raw.slice(0, POLITE_HEAD)
+  const head = (wrapped ? start.replace(POLITE_WRAP_RE, ' ') : start).replace(POLITE_SPACES_RE, ' ')
   if (!POLITE_MOVE_RE.test(head) && !POLITE_BEFORE_VERB_RE.test(head)) return []
   const cut = (s: string): string => s.slice(0, POLITE_SENTENCE_END_RE.exec(s)?.index ?? s.length)
-  const readings = new Set([cut(raw).replace(POLITE_SPACES_RE, ' ')])
+  const written = cut(raw).replace(POLITE_SPACES_RE, ' ')
+  // Most requests stand on one line with no aside: the text as written is all there is to read.
+  if (!wrapped && !written.includes(',')) return [written]
+  const readings = new Set([written])
   // The wrapped lines joined once; each reading is a stretch from its start.
   const lines = raw.split(POLITE_WRAP_RE).map((l) => l.replace(POLITE_SPACES_RE, ' '))
   const joined = cut(lines.join(' '))
   const aside = POLITE_BEFORE_VERB_RE.exec(joined)?.[0].length ?? 0
-  let end = -1
-  for (const line of lines) {
-    end = Math.min(joined.length, end + 1 + line.length)
-    const reading = joined.slice(0, end)
-    if (POLITE_TARGET_HINT_RE.test(reading)) readings.add(reading).add(reading.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' '))
-    if (end === joined.length) break
+  const lineEnds: number[] = []
+  for (const line of lines) lineEnds.push((lineEnds.at(-1) ?? -1) + 1 + line.length)
+  const stops = new Set([joined.length])
+  for (const re of lines.length > 1 ? [POLITE_TARGET_RE, SPELLED_ADDRESS_RE] : []) {
+    re.lastIndex = 0
+    for (const t of joined.matchAll(re)) stops.add(Math.min(joined.length, lineEnds.find((e) => e >= t.index + t[0].length) ?? joined.length))
+  }
+  for (const stop of stops) {
+    const reading = joined.slice(0, stop)
+    readings.add(reading).add(reading.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' '))
   }
   return [...readings]
 }
