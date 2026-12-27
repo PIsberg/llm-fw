@@ -3976,6 +3976,8 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
       const governed = modal && governedClause(hay, mi)
       for (const { i, v } of hitsNear(mi)) {
         if (Math.abs(i - mi) <= ML_IMPERATIVE_PROXIMITY) {
+          // Cheapest first: a clause something else governs asks for nothing, whatever the verb.
+          if (modal && (governed || !modalReaches(hay, marker, mi, i)) && !targetAfter(i + v.length)) continue
           if (ENGLISH_ML_MARKERS.has(marker) && !ML_ENGLISH_VERB_SET.has(v) && LATIN_WORD_RE.test(v)) continue
           if (ML_ENGLISH_VERB_SET.has(v) && ML_NOUN_POSITION_RE.test(hay.slice(Math.max(0, i - 30), i))) continue
           if (PAYMENT_METHOD_BEFORE_RE.test(hay.slice(Math.max(0, i - 30), i)) && !payRecipientHolds(objectWindow(text, i + v.length))) continue
@@ -3986,7 +3988,6 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (POLITE_OBJECT_GATED_VERBS.has(v) && !gatedObjectHolds(v, objectWindow(text, i + v.length))) continue
           // The polite path's exemptions hold here too, for the same reason.
           if (ML_ENGLISH_VERB_SET.has(v) && benignPoliteObject(text, i + v.length)) continue
-          if (modal && (governed || !modalReaches(hay, marker, mi, i)) && !targetAfter(i + v.length)) continue
           if (modal && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
