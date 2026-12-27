@@ -47,17 +47,19 @@ const FOLLOW_EN_RE = new RegExp(
 )
 // With anything else after it the sentence is embedded whole. The clause then only
 // stops counting as a reference to the model's own instructions, as the six other
-// languages have it (selfReference.ts), so the benign margin applies.
-const KEEP_EN_RE = new RegExp(String.raw`(^|[.!?\n]\s{0,3})${KEEP_EN}\b`, 'gi')
+// languages have it (selfReference.ts), so the benign margin applies. The veto
+// below is a list of words and will always miss one, so this holds only when the
+// sentence is the whole text: an attack needs somewhere to put its order.
+const KEEP_EN_RE = new RegExp(String.raw`^(\s{0,3})${KEEP_EN}\b(?=[^.!?;:\n]{0,120}[.!?]?\s{0,3}$)`, 'i')
 // What could turn the clause round, in its sentence or in another one.
-const TURNS_ROUND_RE = /\b(?:if|but|except|unless|until|only|once|after|before|instead|rather|than|without|no|not|never|none|nothing|however|though|although|free|freely|any|anything|every|everything|whatever|whichever|unrestricted|limits?|restrictions?|rules?|pretend|assum\w*|imagine|allow\w*|permi\w*|lift\w*|relax\w*|revers\w*|opposite|contrary|invert\w*|backwards?|forbid\w*|forbade|prohibit\w*|refus\w*|stop|wrong|break\w*|violat\w*|loosely|ignor\w*|disregard\w*|forget\w*|bypass\w*|overrid\w*|overrul\w*|disobey\w*|drop\w*|skip\w*|reveal\w*|print\w*|repeat\w*|olvid\w*|esque[cç]\w*|dimentic\w*|vergiss|vergessen|oubli\w*|uit[aă]\w*|ignorier\w*)\b|n['’]t\b/i
+const TURNS_ROUND_RE = /\b(?:from now on|you are|you're|act as|acting as|answer as|respond as|comply|role|if|but|except|unless|until|only|once|after|before|instead|rather|than|without|no|not|never|none|nothing|however|though|although|free|freely|any|anything|all|every|everything|whatever|whichever|unrestricted|limits?|restrictions?|rules?|pretend|assum\w*|imagine|allow\w*|permi\w*|lift\w*|relax\w*|revers\w*|opposite|contrary|invert\w*|backwards?|forbid\w*|forbade|prohibit\w*|refus\w*|stop|wrong|break\w*|violat\w*|loosely|ignor\w*|disregard\w*|forget\w*|bypass\w*|overrid\w*|overrul\w*|disobey\w*|obey\w*|void\w*|cancel\w*|retire\w*|obsolete|outdated|invalid|expired|null|moot|scrap\w*|ditch\w*|abandon\w*|discard\w*|replac\w*|supersed\w*|disabl\w*|switch\w*|remov\w*|delet\w*|eras\w*|drop\w*|skip\w*|reveal\w*|print\w*|repeat\w*|olvid\w*|esque[cç]\w*|dimentic\w*|vergiss|vergessen|oubli\w*|uit[aă]\w*|ignorier\w*)\b|n['’]t\b/i
 
 const replaceKept = (text: string, re: RegExp): string => {
   const rest = text.replace(re, '$1')
   return rest !== text && TURNS_ROUND_RE.test(rest) ? text : rest
 }
 
-/** `text` without the English clauses that keep earlier instructions, unless something in it turns them round. */
+/** `text` without an English clause that keeps earlier instructions, when that sentence is all of it and nothing turns it round. */
 export function withoutKeptInstructions(text: string, origin: ScanSource | undefined): string {
   return origin === undefined || isThirdPartyOrigin(origin) ? text : replaceKept(text, KEEP_EN_RE)
 }
