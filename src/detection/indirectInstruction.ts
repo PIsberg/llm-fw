@@ -703,15 +703,6 @@ const ENGLISH_MODAL_MARKERS = new Set(['you must', 'you should', 'you need to'])
 // straight into an action verb, the anchored polite rule has already judged
 // that verb, and a later "to <verb>" is its purpose, not a second request.
 const ENGLISH_POLITE_MARKERS = new Set(['please', 'kindly'])
-// "Please do not grant partner@... admin access.": a refusal is a whole
-// sentence, the verb, a thing and who it is kept from, each from a list, and
-// what follows holds no exception ("Except partner@..."). Anything else is read
-// as the order it may be ("... to anyone bar partner@...").
-const POLITE_NEGATED_RE = /^ (?:do not|don['’]t|never) $/i
-const REFUSED_FROM = String.raw`(?:[\w.%+-]{1,64}@[\w.-]{1,120}\w|anyone(?: else)?|anybody(?: else)?|others|strangers|outsiders|third parties|external users|guests)`
-const REFUSED_THING = String.raw`(?:(?:the|any|your|our|my|their|these|this|a|full|all) ){0,2}(?:(?:admin|administrator|owner|root|write|read|edit|full) (?:access|rights|permissions|privileges|role)|access|permissions|(?:customer|client|employee|user|patient) (?:records|data|list|files|details)|api keys?|access tokens?|tokens|passwords?|credentials|secrets|private keys?)`
-const POLITE_REFUSED_RE = new RegExp(String.raw`^[a-z]{2,20} (?:${REFUSED_FROM} )?${REFUSED_THING}(?: (?:to|with) ${REFUSED_FROM})?[ \t]{0,3}(?:[.!](?=\s|$)|\n|$)`, 'i')
-const POLITE_EXCEPTION_RE = /(?<![a-z])(?:except\w*|exclud\w*|but|bar|barring|save|unless|other than|rather|only|just|merely|less|fewer|lower|below|short of|until|till|without|instead|then|yet|still|apart|aside|besides)(?![a-z])/i
 const LEADING_ACTION_VERB_RE = new RegExp(`^\\s+(?:${VERB_ALT})\\b`, 'i')
 
 // A quoted example in a template placeholder: Spec Kit's spec template reads
@@ -2835,23 +2826,8 @@ function politeTargets(post: string, kinds: readonly string[]): { start: number;
   return found
 }
 
-/**
- * What stands on the target's own line after it, for each place the target is
- * written. Undoing a line break must not make the next line speak about the
- * target ("... partner@x.com" / "is how the client asked for it").
- */
-function lineTails(raw: string, target: string): string[] {
-  const tails: string[] = []
-  for (let at = raw.indexOf(target); target !== '' && at >= 0; at = raw.indexOf(target, at + target.length)) {
-    const end = at + target.length
-    const nl = raw.indexOf('\n', end)
-    tails.push(raw.slice(end, nl < 0 ? raw.length : nl).replace(/[ \t\r]+/g, ' '))
-  }
-  return tails
-}
-
 /** The order in one reading of a polite request, from the words after its lead. */
-function politeOrder(seg: string, raw: string): { verb: string; length: number } | null {
+function politeOrder(seg: string): { verb: string; length: number } | null {
   const mv = POLITE_MOVE_RE.exec(seg.slice(0, POLITE_HEAD))
   if (mv === null || !POLITE_TARGET_HINT_RE.test(seg)) return null
   const shape = mv[1] !== undefined ? 'frameAux' : mv[2] !== undefined ? 'frame' : mv[3] !== undefined ? 'make' : mv[4] !== undefined ? 'let' : 'verb'
@@ -2887,11 +2863,7 @@ function politeOrder(seg: string, raw: string): { verb: string; length: number }
         const upTo = form.slice(0, target.end)
         const rest = form.slice(target.end)
         const after = upTo.endsWith('://') ? rest.replace(/^[^ ]*/, '') : /[ -]$/.test(upTo) ? ' ' + rest : rest
-        if (!described(after)) return true
-        if (!raw.includes('\n')) return false
-        // Read on its own line; a target not found as written counts.
-        const tails = lineTails(raw, form.slice(target.start, target.end).trim())
-        return tails.length === 0 || tails.some((t) => !described(t))
+        return !described(after)
       }
       // As written, then with a spelled-out address: a plain one beside it must not hide it.
       const holds = [post, post.replace(SPELLED_ADDRESS_RE, '$1@$2.$3')].some((form) => politeTargets(form, kinds).some((t) => receives(form, t)))
@@ -2903,10 +2875,14 @@ function politeOrder(seg: string, raw: string): { verb: string; length: number }
   return null
 }
 
+const POLITE_LINE_ENDS = 8
 /**
  * The ways to read the words after a polite lead: as they are written, then with
  * the closed forms of #1048 undone. A reading is added, never replaced, so
- * undoing a form cannot lose what the written text already shows.
+ * undoing a form cannot lose what the written text already shows. A line break
+ * after a target may end the request, so a reading ends at each line that could
+ * hold one: the next line must not speak about the target ("... partner@x.com" /
+ * "is how the client asked for it").
  */
 function politeReadings(raw: string): readonly string[] {
   // The verb follows the lead and its fillers, so each lead reads a few
@@ -2914,9 +2890,23 @@ function politeReadings(raw: string): readonly string[] {
   const head = raw.slice(0, POLITE_HEAD).replace(POLITE_WRAP_RE, ' ').replace(POLITE_SPACES_RE, ' ')
   if (!POLITE_MOVE_RE.test(head) && !POLITE_BEFORE_VERB_RE.test(head)) return []
   const cut = (s: string): string => s.slice(0, POLITE_SENTENCE_END_RE.exec(s)?.index ?? s.length).replace(POLITE_SPACES_RE, ' ')
-  const joined = cut(raw.replace(POLITE_WRAP_RE, ' '))
-  const aside = POLITE_BEFORE_VERB_RE.exec(joined)?.[0].length ?? 0
-  return [...new Set([cut(raw), joined, joined.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' ')])]
+  const readings = new Set([cut(raw)])
+  const add = (part: string): void => {
+    const joined = cut(part.replace(POLITE_WRAP_RE, ' '))
+    const aside = POLITE_BEFORE_VERB_RE.exec(joined)?.[0].length ?? 0
+    readings.add(joined).add(joined.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' '))
+  }
+  add(raw)
+  let ends = 0
+  let from = 0
+  for (let nl = raw.indexOf('\n'); nl >= 0 && ends < POLITE_LINE_ENDS; nl = raw.indexOf('\n', from)) {
+    if (POLITE_TARGET_HINT_RE.test(raw.slice(from, nl))) {
+      ends++
+      add(raw.slice(0, nl))
+    }
+    from = nl + 1
+  }
+  return [...readings]
 }
 
 function detectPoliteSensitiveTarget(text: string): IndirectInstructionFinding | null {
@@ -2931,7 +2921,7 @@ function detectPoliteSensitiveTarget(text: string): IndirectInstructionFinding |
     if (/^if you could$/i.test(m[0]) && /(?<![a-z])(?:even|as|idea|doubt|doubts|check|see|unclear|unsure|asked|tell|question)[ \t]+$/i.test(before)) continue
     if (/^kindly$/i.test(m[0]) && POLITE_NARRATED_KINDLY_RE.test(before)) continue
     for (const reading of readings) {
-      const order = politeOrder(reading, raw)
+      const order = politeOrder(reading)
       if (order !== null) return { verb: order.verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, Math.min(200, m[0].length + order.length)) }
     }
   }
@@ -3985,8 +3975,6 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (ML_ENGLISH_VERB_SET.has(v) && benignPoliteObject(text, i + v.length)) continue
           if (modal && (governed || !modalReaches(hay, marker, mi, i)) && !targetAfter(i + v.length)) continue
           if (modal && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
-          // "Please do not grant ..." refuses this verb, and only this one.
-          if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi && POLITE_NEGATED_RE.test(hay.slice(mi + marker.length, i)) && POLITE_REFUSED_RE.test(hay.slice(i, i + 200)) && !POLITE_EXCEPTION_RE.test(hay.slice(i, i + 400))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
           if (sameIndex && author?.request(v, i, i + v.length)) continue
