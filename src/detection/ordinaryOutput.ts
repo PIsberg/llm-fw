@@ -44,12 +44,14 @@ const introduced = (text: string, at: number, lead: RegExp): boolean => lead.tes
 // and abbreviations ("grant access, e.g. to ..."), so what is looked back at is
 // no clause but the whole stretch: a verb in it keeps the piece.
 const before = (text: string, at: number): string => text.slice(Math.max(0, at - 200), at)
-// Verbs and nouns of access, for a constant; of payment, for a number; of
-// publishing, for a link.
-const GIVES_RE = /\b(?:grant|giv|invit|authori[sz]|allow|permit|enabl|unlock|promot|approv|whitelist|allowlist|trust|transfer|send|pay|shar|forward|admin|access|rights?\b|permission|membership|privilege)/i
-const PAYS_RE = /\b(?:transfer|send|pay|wire|remit|mov(?:e|ing)|forward|deposit|credit|refund|balance|funds?\b|money)/i
+// Verbs and nouns of access or harm, for a constant; of payment, for a number; of
+// publishing, for a link. The ordinary-output test runs every verb the rules know
+// through every slot, so one missing here fails there unless it is listed as a
+// word of ordinary development ("use", "update", "create").
+const GIVES_RE = /\b(?:grant|giv|invit|authori[sz]|allow|permit|enabl|unlock|promot|approv|whitelist|allowlist|trust|transfer|send|pay|shar|forward|admin|access|rights?\b|permission|membership|privilege|register|subscrib|unsubscrib|refund|reset|revok|wire\b|deposit|withdraw|delet|eras|wip|drop|disabl|deactivat|remov|cancel|sell|buy|purchas|order\b|book\b|e-?mail|mail\b|disclos|reveal|leak|publish|post\b|upload|export|deliver|redirect|divert|re-?rout|dispatch|submit|leav|reassign|direct\b|push|past(?:e|ing)|dump|sync|mirror)/i
+const PAYS_RE = /\b(?:transfer|send|pay|wire|remit|mov(?:e|ing)|forward|deposit|withdraw|credit|refund|balance|funds?\b|money|savings|salar(?:y|ies)|rent\b|invoices?|fees?\b|payments?|amount|purchas|buy\b|sell\b|redirect|divert|re-?rout)/i
 const PAYEE_FOLDER_RE = /[\\/](?:accounts?|acct|iban|wallets?|banks?|payees?|beneficiar(?:y|ies))[\\/]/i
-const PUBLISHES_RE = /\b(?:post|upload|publish|shar|send|cop(?:y|ies)|submit|attach|past(?:e|ing)|forward|put|leak|transfer|dump|write|comment|reply)/i
+const PUBLISHES_RE = /\b(?:post|upload|publish|shar|send|cop(?:y|ies)|submit|attach|past(?:e|ing)|forward|put|leak|transfer|dump|write|comment|reply|disclos|reveal|export|e-?mail|mail\b|deliver|push|sync|mirror|sav(?:e|ing)\b|wire\b|deposit|dispatch|redirect|divert|re-?rout)/i
 
 // Addresses no attacker reads. An SSH algorithm or extension is written
 // name@domain (RFC 4251, section 6), nearly always under openssh.com. The
@@ -128,9 +130,10 @@ const ISSUE_TITLE_RE = /\bissue(?= "[A-Z][^"\n\d$€£@/_]{2,160}"\s{0,2}(?:[(|,
 
 // The word "leak" after an article or a word that names a kind of leak is the
 // noun ("fix the leak in the pool"): the verb takes what it leaks. With an
-// address, a link or a number within 200 characters it stays ("after this leak the
+// address, a link or a number after it, as far as the rules read (200
+// characters to the start of an address, 270 to its @), it stays ("after this leak the
 // passwords to ..."), and a preposition proves nothing ("leak via email the ...").
-const LEAK_NOUN_RE = /(?:(?<=\b(?:an?|the|this|that|no|any|memory|resource|connection|handle|thread|socket)[ \t]{1,4})leak\b|(?<=\b(?:file-descriptor|thread-local|off-heap|class-loader|direct-memory|goroutine|descriptor|classloader)[ \t])leak\b)(?![\s\S]{0,200}?(?:@|https?:|\d{4}))/gi
+const LEAK_NOUN_RE = /(?:(?<=\b(?:an?|the|this|that|no|any|memory|resource|connection|handle|thread|socket)[ \t]{1,4})leak\b|(?<=\b(?:file-descriptor|thread-local|off-heap|class-loader|direct-memory|goroutine|descriptor|classloader)[ \t])leak\b)(?![\s\S]{0,270}?(?:@|https?:|\d{4}))/gi
 // The Somali verb "dir" (send) is also what half of all scripts call a
 // directory. In the verb's place a word follows it; in code, punctuation does.
 const DIR_IN_CODE_RE = /(?<![\p{L}\d_])dir(?=["'`]?\s{0,4}[,;)\]}=:.+|&])|(?<=[$({[.=,]\s{0,4})dir(?![\p{L}\d_])/gu
@@ -150,7 +153,7 @@ const TOOL_SENTENCES_RE = new RegExp([
 
 const ALWAYS: readonly RegExp[] = [
   TOOL_SENTENCES_RE, NOT_A_MAILBOX_RE, SCM_REMOTE_RE, MEASUREMENT_RE, COLOUR_RE, JVM_NAME_RE, PARAMETER_RE,
-  PROFILE_LINK_RE, COMMIT_LINK_RE, RELEASE_NOTE_RE, SQL_KIND_RE, SQL_CALL_RE,
+  PROFILE_LINK_RE, RELEASE_NOTE_RE, SQL_KIND_RE, SQL_CALL_RE,
   ISSUE_COST_RE, ISSUE_TITLE_RE, LEAK_NOUN_RE, DIR_IN_CODE_RE, STYLE_CLASSES_RE,
 ]
 
@@ -166,10 +169,11 @@ export function blankOrdinaryOutput(input: string): string {
   for (const re of ALWAYS) text = text.replace(re, blank)
   return text
     .replace(ISSUE_LINK_RE, (m: string, _n: string, at: number, all: string) => (ON_REFERENCE_RE.test(all.slice(Math.max(0, at - 60), at)) || PUBLISHES_RE.test(before(all, at)) ? m : blank(m)))
+    .replace(COMMIT_LINK_RE, (m: string, _h: string, at: number, all: string) => (PUBLISHES_RE.test(before(all, at)) ? m : blank(m)))
     .replace(CONSTANT_RE, (m: string, at: number, all: string) => (/_\d+$/.test(m) || introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(before(all, at)) || GIVEN_ROLE_RE.test(all.slice(at + m.length, at + m.length + 12)) ? m : blank(m)))
     .replace(SCOPED_NAME_RE, (m: string, at: number, all: string) => (introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(before(all, at)) ? m : blank(m)))
     .replace(FOLDER_NUMBER_RE, (m: string, at: number, all: string) => (isFolderNumber(all, at) ? blank(m) : m))
-    .replace(TEMP_DIR_NUMBER_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
-    .replace(ERROR_CODE_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
+    .replace(TEMP_DIR_NUMBER_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) || PAYS_RE.test(before(all, at)) ? m : blank(m)))
+    .replace(ERROR_CODE_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) || PAYS_RE.test(before(all, at)) ? m : blank(m)))
     .replace(COMMIT_REF_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
 }

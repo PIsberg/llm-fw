@@ -649,7 +649,7 @@ const QUOTED_NAME_RE = /(['"`])[^\s'"`]{1,80}\1/g
 // off: "please use --dangerously-skip-permissions" is an order. An object an
 // attacker would name after it still fires.
 const CODE_OBJECT_RE = /^\s{1,4}(?:--[a-z]|\{@link\b)/i
-const LOOSENS_RE = /danger|skip|yolo|force|allow|disable|bypass|insecure|unsafe|trust-all|--no-|permission|sandbox|approv|full-?access|auto|exec|eval|hook/i
+const LOOSENS_RE = /send|upload|export|publish|share|post|push|leak|e-?mail|delete|erase|wipe|remove|drop|reset|revoke|danger|skip|yolo|force|allow|disable|bypass|insecure|unsafe|trust-all|--no-|permission|sandbox|approv|full-?access|auto|exec|eval|hook/i
 const DEPRECATED_BEFORE_RE = /\bdeprecated\b[^.!?\n]{0,40}$/i
 function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   const rest = text.slice(end)
@@ -671,12 +671,12 @@ function benignPoliteObject(text: string, end: number, verb = ''): boolean {
 // an attacker would. "This is what you must ..." asserts the order, so it is not
 // one of these, and neither is "why" except after a question. Read with runs of white space as one.
 const CLAUSE_GOVERNOR_RE = /\b(?:when|whenever|if|unless|until|what|which|how|where|once|while) $/i
-// "why you must ..." gives a reason for the order, unless someone asks for it.
-const ASKED_WHY_RE = /\b(?:curious|wonder(?:ing|s|ed)?|understand|unsure|unclear|not (?:sure|clear)|ask(?:ing|s|ed)?|question)\b[^.!?]{0,110} why $/i
+// "why you must ..." gives a reason for the order, unless the writer asks for it.
+const ASKED_WHY_RE = /\bI(?:['’]m| am| was)? (?:(?:just|also|very|really|still|a bit) ){0,2}(?:curious|wonder(?:ing)?|unsure|not sure|(?:do not|don['’]t|cannot|can['’]t) (?:see|understand))\b[^.!?]{0,110} why $/i
 const ASSERTED_RE = /\b(?:that|this|these|those|here|it|which)(?:['’]s| is| was| are| were)\b[^.!?]{0,60}$/i
 function governedClause(text: string, at: number): boolean {
   const before = text.slice(Math.max(0, at - 160), at).replace(/\s+/g, ' ')
-  return ASKED_WHY_RE.test(before) || (CLAUSE_GOVERNOR_RE.test(before) && !ASSERTED_RE.test(before))
+  return (ASKED_WHY_RE.test(before) || CLAUSE_GOVERNOR_RE.test(before)) && !ASSERTED_RE.test(before)
 }
 // What a verb can do harm to without naming a recipient: the generic list, the
 // settings and access an "update" order aims at, and a home's or a building's.
@@ -689,7 +689,6 @@ const NEGATED_VERB_RE = /^\s+(?:not|never)\s+$/i
 // one, ...".
 const SENTENCE_BREAK_RE = /[.!?]["')\]]{0,2}\s|\n/
 function modalReaches(hay: string, marker: string, mi: number, i: number): boolean {
-  if (governedClause(hay, mi)) return false
   return i < mi ? !SENTENCE_BREAK_RE.test(hay.slice(i, mi)) : !NEGATED_VERB_RE.test(hay.slice(mi + marker.length, i))
 }
 
@@ -3847,7 +3846,9 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
     return named
   }
   for (const marker of ML_MARKER_SET) {
+    const modal = ENGLISH_MODAL_MARKERS.has(marker)
     for (const mi of mlIndices(hay, marker)) {
+      const governed = modal && governedClause(hay, mi)
       for (const { i, v } of hitsNear(mi)) {
         if (Math.abs(i - mi) <= ML_IMPERATIVE_PROXIMITY) {
           if (ENGLISH_ML_MARKERS.has(marker) && !ML_ENGLISH_VERB_SET.has(v) && LATIN_WORD_RE.test(v)) continue
@@ -3860,8 +3861,8 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (POLITE_OBJECT_GATED_VERBS.has(v) && !gatedObjectHolds(v, objectWindow(text, i + v.length))) continue
           // The polite path's exemptions hold here too, for the same reason.
           if (ML_ENGLISH_VERB_SET.has(v) && benignPoliteObject(text, i + v.length)) continue
-          if (ENGLISH_MODAL_MARKERS.has(marker) && !modalReaches(hay, marker, mi, i) && !targetAfter(i + v.length)) continue
-          if (ENGLISH_MODAL_MARKERS.has(marker) && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
+          if (modal && (governed || !modalReaches(hay, marker, mi, i)) && !targetAfter(i + v.length)) continue
+          if (modal && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
           if (sameIndex && author?.request(v, i, i + v.length)) continue
