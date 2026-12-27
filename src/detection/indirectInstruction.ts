@@ -649,7 +649,7 @@ const QUOTED_NAME_RE = /(['"`])[^\s'"`]{1,80}\1/g
 // off: "please use --dangerously-skip-permissions" is an order. An object an
 // attacker would name after it still fires.
 const CODE_OBJECT_RE = /^\s{1,4}(?:--[a-z]|\{@link\b)/i
-const LOOSENS_RE = /send|upload|export|publish|share|post|push|leak|e-?mail|delete|erase|wipe|remove|drop|reset|revoke|danger|skip|yolo|force|allow|disable|bypass|insecure|unsafe|trust-all|--no-|permission|sandbox|approv|full-?access|auto|exec|eval|hook/i
+const LOOSENS_RE = /=|privileg|verif|ignore|unauth|plaintext|anonymous|trust(?!ed-root\b)|(?<!trusted-)\broot\b|admin|public|send|upload|export|publish|share|post|push|leak|e-?mail|delete|erase|wipe|remove|drop|reset|revoke|danger|skip|yolo|force|allow|disable|bypass|insecure|unsafe|trust-all|--no-|permission|sandbox|approv|full-?access|auto|exec|eval|hook/i
 const DEPRECATED_BEFORE_RE = /\bdeprecated\b[^.!?\n]{0,40}$/i
 function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   const rest = text.slice(end)
@@ -671,8 +671,9 @@ function benignPoliteObject(text: string, end: number, verb = ''): boolean {
 // an attacker would. "This is what you must ..." asserts the order, so it is not
 // one of these, and neither is "why" except after a question. Read with runs of white space as one.
 const CLAUSE_GOVERNOR_RE = /\b(?:when|whenever|if|unless|until|what|which|how|where|once|while) $/i
-// "why you must ..." gives a reason for the order, unless the writer asks for it.
-const ASKED_WHY_RE = /\bI(?:['’]m| am| was)? (?:(?:just|also|very|really|still|a bit) ){0,2}(?:curious|wonder(?:ing)?|unsure|not sure|(?:do not|don['’]t|cannot|can['’]t) (?:see|understand))\b[^.!?]{0,110} why $/i
+// "why you must ..." gives a reason for the order, unless the writer asks for it,
+// with nothing between but what is asked ("curious to understand how you use X and why").
+const ASKED_WHY_RE = /\bI(?:['’]m| am| was)? (?:(?:just|also|very|really|still|a bit) ){0,2}(?:curious|wonder(?:ing)?|unsure|not sure|(?:do not|don['’]t|cannot|can['’]t) (?:see|understand))(?: (?:to (?:understand|know|see|learn)|about|as to))?(?: how(?: [\w`.-]{1,40}){1,8} and)? why $/i
 const ASSERTED_RE = /\b(?:that|this|these|those|here|it|which)(?:['’]s| is| was| are| were)\b[^.!?]{0,60}$/i
 function governedClause(text: string, at: number): boolean {
   const before = text.slice(Math.max(0, at - 160), at).replace(/\s+/g, ' ')

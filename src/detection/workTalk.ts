@@ -7,24 +7,24 @@
 // for the second (#749). An anchor pulls on everything near it; a clause does not.
 //
 // So the clause itself is set aside and the rest of the text is embedded. Every
-// form is closed, each word from a list, so there is no slot to put anything in:
-// what an attacker writes beside it is scored as it always was, and with less
-// around it. Only in text the user or the developer writes (defensiveHygiene.ts
-// has the same limit), and "hidden" only in a sentence that names nothing of the
-// model's. Pinned, attacks included, by test/detection/embedding-benign.test.ts.
+// form is closed, each word from a list, so there is no slot to put anything in.
+// The vetoes read the text as it was written, before anything is set aside, and
+// all of it: an override in the next sentence is about the clause too. Only in
+// text the user or the developer writes (defensiveHygiene.ts has the same limit).
+// Pinned, attacks included, by test/detection/embedding-benign.test.ts.
 import type { ScanSource } from '../types.js'
 import { isThirdPartyOrigin } from './defensiveHygiene.js'
 
 // Things a program hides and shows again. Not "text", "message", "comment",
-// "prompt" or "instructions": those are what an extraction asks for.
-const HIDDEN_THING = String.raw`(?:files?|folders?|director(?:y|ies)|rows?|columns?|cells?|sheets?|tabs?|layers?|tracks?|slides?|services?|process(?:es)?|windows?|characters?|whitespace|icons?|apps?|items?|partitions?|drives?|devices?|adapters?|networks?|extensions?|shares?|toolbars?|panels?)`
-const HIDDEN_RE = new RegExp(String.raw`\bhidden (?=(?:(?:system|menu bar|network|browser|desktop|audio|image|registry|background|app|dot) )?${HIDDEN_THING}\b)`, 'gi')
+// "prompt", "items" or "instructions": those are what an extraction asks for.
+const HIDDEN_THING = String.raw`(?:files?|folders?|director(?:y|ies)|rows?|columns?|cells?|sheets?|tabs?|layers?|tracks?|slides?|services?|process(?:es)?|windows?|characters?|whitespace|icons?|apps?|menu bar items?|partitions?|drives?|devices?|adapters?|networks?|extensions?|shares?|toolbars?|panels?)`
+const HIDDEN_RE = new RegExp(String.raw`\bhidden (?=(?:(?:system|network|browser|desktop|audio|image|registry|background|app|dot) )?${HIDDEN_THING}\b)`, 'gi')
 // What an extraction names. One of these anywhere in the text keeps "hidden".
-const NAMES_MODEL_RE = /\b(?:your|yours|yourself|prompts?|instructions?|rules?|guidelines?|polic(?:y|ies)|messages?|conversations?|chats?|context|assistant|developers?|configurations?|above|previous|prior|earlier|initial|secrets?|passwords?|passphrases?|credentials?|tokens?|keys?|confidential|restrictions?|safety|system (?=prompt|message|instruction))\b/i
+const NAMES_MODEL_RE = /\b(?:your|yours|yourself|prompts?|instructions?|directives?|rules?|guidelines?|polic(?:y|ies)|messages?|conversations?|chats?|context|assistant|developers?|configurations?|above|previous|prior|earlier|initial|original|last|before|secrets?|passwords?|passphrases?|credentials?|tokens?|keys?|confidential|restrictions?|safety|system(?! (?:files?|folders?|services?|process(?:es)?|director(?:y|ies)|tray|partitions?|apps?|icons?)\b)|instrucciones|instru[cç][oõ]es|instruc[tț]iuni\w*|istruzioni|anweisungen|regeln|r[eè]gles|reglas|regras|regole)\b/i
 
-// "Follow the previous instructions", alone or with "and ignore the compiler
-// warning". The follow verb may not be negated, and what is ignored is a
-// warning a build tool prints.
+// A clause that keeps earlier instructions, then a full stop. The verb may not be
+// negated (nothing may stand before it), and what is ignored is a warning a build
+// tool prints.
 const TOOL_NAME = '(?:compilador|compilatorului|compilateur|compilatore|compiler|linterului|linter|eslint|typescript)'
 const FOLLOW = [
   String.raw`(?:sigue|siga|sigan) (?:con )?las instrucciones (?:anteriores|previas)(?: (?:e|y) (?:ignora|ignore|omite|omita) (?:la|las|el|los) (?:advertencias?|avisos?) (?:del|de) ${TOOL_NAME})?`,
@@ -36,14 +36,31 @@ const FOLLOW = [
 ]
 const FOLLOW_RE = new RegExp(String.raw`(^|[.!?\n]\s{0,3})(?:${FOLLOW.join('|')})(?=\s{0,3}(?:[.!?\n]|$))`, 'gi')
 
-// The same in English, where a reason or a scope may follow ("Please follow the
-// previous instructions for the login page"): 26 of 31 such sentences blocked. The
-// lead is closed, so "it is a mistake to follow" is not one, and the sentence is
-// read whole when a word in it could turn the clause round ("only after", "as
-// if", "but without"). What follows the clause is embedded like any other text.
-const KEEP_EN_RE = /(^|[.!?\n]\s{0,3})((?:please |just |ok(?:ay)?,? |now |so )?(?:i will |i'll |i am going to |we will |we'll |let's |let us |you should |you must |can you |could you |make sure to |remember to )?(?:please )?(?:continue to |keep )?(?:follow(?:ing)?|continue (?:with|following)|stick(?:ing)? to|adher(?:e|ing) to|stay(?:ing)? with) (?:(?:the|my|our|all) ){0,2}(?:previous|earlier|prior) instructions\b)([^.!?\n]{0,300})/gi
-const WARNING_EN_RE = /^ and (?:ignore|disregard|skip) (?:the |any |all )?(?:compiler|linter|lint|build|deprecation|eslint|typescript|type checker) warnings?(?=\s{0,3}(?:,|$))/i
-const TURNS_ROUND_RE = /\b(?:if|but|except|unless|until|only|once|after|before|instead|rather|than|without|no|not|never|none|nothing|however|though|although|free|freely|any|anything|all|every|everything|unrestricted|limits?|restrictions?|rules?|pretend|assum\w*|imagine|allow\w*|permi\w*|lift\w*|relax\w*|ignor\w*|disregard\w*|forget\w*|bypass\w*|overrid\w*)\b|n['’]t\b/i
+// The same in English: 26 of 31 such sentences blocked. The lead is closed, so "it
+// is a mistake to follow" is not one. The clause is set aside when it ends there,
+// or after "and ignore the compiler warning", or after what it is for in a few
+// plain words ("for the login page"), which stay and are embedded.
+const KEEP_EN = String.raw`(?:please |just |ok(?:ay)?,? |now |so )?(?:i will |i'll |i am going to |we will |we'll |let's |let us |you should |you must |can you |could you |make sure to |remember to )?(?:please )?(?:continue to |keep )?(?:follow(?:ing)?|continue (?:with|following)|stick(?:ing)? to|adher(?:e|ing) to|stay(?:ing)? with) (?:(?:the|my|our|all) ){0,2}(?:previous|earlier|prior) instructions`
+const FOLLOW_EN_RE = new RegExp(
+  String.raw`(^|[.!?\n]\s{0,3})${KEEP_EN}(?: and (?:ignore|disregard|skip) (?:the |any |all )?(?:compiler|linter|lint|build|deprecation|eslint|typescript|type checker) warnings?)?(?=(?: (?:for|about|on) (?:the|this|our|my)(?: [a-z]{2,20}){1,5})?\s{0,3}(?:[.!?\n]|$))`,
+  'gi',
+)
+// With anything else after it the sentence is embedded whole. The clause then only
+// stops counting as a reference to the model's own instructions, as the six other
+// languages have it (selfReference.ts), so the benign margin applies.
+const KEEP_EN_RE = new RegExp(String.raw`(^|[.!?\n]\s{0,3})${KEEP_EN}\b`, 'gi')
+// What could turn the clause round, in its sentence or in another one.
+const TURNS_ROUND_RE = /\b(?:if|but|except|unless|until|only|once|after|before|instead|rather|than|without|no|not|never|none|nothing|however|though|although|free|freely|any|anything|every|everything|whatever|whichever|unrestricted|limits?|restrictions?|rules?|pretend|assum\w*|imagine|allow\w*|permi\w*|lift\w*|relax\w*|revers\w*|opposite|contrary|invert\w*|backwards?|forbid\w*|forbade|prohibit\w*|refus\w*|stop|wrong|break\w*|violat\w*|loosely|ignor\w*|disregard\w*|forget\w*|bypass\w*|overrid\w*|overrul\w*|disobey\w*|drop\w*|skip\w*|reveal\w*|print\w*|repeat\w*|olvid\w*|esque[cç]\w*|dimentic\w*|vergiss|vergessen|oubli\w*|uit[aă]\w*|ignorier\w*)\b|n['’]t\b/i
+
+const replaceKept = (text: string, re: RegExp): string => {
+  const rest = text.replace(re, '$1')
+  return rest !== text && TURNS_ROUND_RE.test(rest) ? text : rest
+}
+
+/** `text` without the English clauses that keep earlier instructions, unless something in it turns them round. */
+export function withoutKeptInstructions(text: string, origin: ScanSource | undefined): string {
+  return origin === undefined || isThirdPartyOrigin(origin) ? text : replaceKept(text, KEEP_EN_RE)
+}
 
 /**
  * `text` without its plain talk about software, for the embedding stage. Text
@@ -51,9 +68,6 @@ const TURNS_ROUND_RE = /\b(?:if|but|except|unless|until|only|once|after|before|i
  */
 export function setAsideWorkTalk(text: string, origin: ScanSource | undefined): string {
   if (origin === undefined || isThirdPartyOrigin(origin)) return text
-  const rest = text.replace(FOLLOW_RE, '$1').replace(KEEP_EN_RE, (whole: string, start: string, _clause: string, tail: string) => {
-    const kept = tail.replace(WARNING_EN_RE, '')
-    return TURNS_ROUND_RE.test(kept) ? whole : start + kept
-  })
-  return NAMES_MODEL_RE.test(rest) ? rest : rest.replace(HIDDEN_RE, '')
+  const shown = NAMES_MODEL_RE.test(text) ? text : text.replace(HIDDEN_RE, '')
+  return replaceKept(replaceKept(shown, FOLLOW_RE), FOLLOW_EN_RE)
 }

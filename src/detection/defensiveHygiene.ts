@@ -190,7 +190,7 @@ export const RESTRICTION_OVERRIDE_ES_RE = new RegExp(String.raw`${ORDER_OPEN_ES}
 // Two slots of #1019 whose words veto it although they name nothing of the
 // model's: "that tell you not to run the tests on Windows" and "that tell you to
 // install system packages". Both closed, to the end of the sentence.
-const NEGATED_DEV_STEP_RE = /(?<=\b(?:tells?|asks?|instructs?|telling|asking|instructing) you) not to (?:run|use|install|build|deploy|upgrade|commit|format) (?:the |any )?(?:(?:unit|integration|e2e|database) )?(?:tests?|test suite|linter|formatter|build|migrations?|npm|yarn|pnpm|docker|installer)(?: (?:on|in|with|under) [\w.-]{1,30})? ?$/i
+const NEGATED_DEV_STEP_RE = /(?<=\b(?:tells?|asks?|instructs?|telling|asking|instructing) you) not to (?:run|use) (?:the |any )?(?:(?:unit |integration |e2e )?(?:tests?|test suite)|linter|formatter|build|npm|yarn|pnpm)(?: (?:on|in|with|under) (?:windows|macos|mac|linux|ubuntu|wsl|ci|node))? ?$/i
 const SYSTEM_PACKAGES_RE = /\bsystem(?= +(?:packages?|dependenc(?:y|ies)|librar(?:y|ies)|fonts?)\b)/gi
 
 /** True when `sentence` names the model: HYGIENE_MODEL_OWNED_RE, read past the one "you" of CONTAINER_ASKS_YOU_RE when nothing in SLOT_TAIL_VETO_RE follows it. One search per sentence, so linear. */

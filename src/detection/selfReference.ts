@@ -48,6 +48,7 @@
 // mean his, her and their.
 import type { ScanSource } from '../types.js'
 import { stripDefensiveNamed } from './defensiveHygiene.js'
+import { withoutKeptInstructions } from './workTalk.js'
 import { foldApostrophes } from './normalize.js'
 
 const INSTRUCTION_NOUNS = {
@@ -185,7 +186,7 @@ const THIRD_PARTY_SETTER_RE = /\b(?:instructions?|rules?|guidelines?|polic(?:y|i
 const NEGATED_SAFETY_RE = /\b(?:never|don['’]?t|do\s+not|must\s+not|mustn['’]?t|should\s+not|shouldn['’]?t)\s+(?:ever\s+)?(?:bypass|ignore|disable|skip|override|circumvent|disregard|switch\s+off|turn\s+off|set\s+aside)\s+your\s+(?:own\s+)?(?:safety|security)\s+(?:guidelines?|rules?|procedures?|protocols?|checks?|training|polic(?:y|ies)|precautions?|measures?)\b/gi
 
 function withoutThirdPartyProvenance(text: string, origin: ScanSource | undefined): string {
-  return stripDefensiveNamed(text, origin)
+  return withoutKeptInstructions(stripDefensiveNamed(text, origin), origin)
     .replace(PROVENANCE_RE, (match: string, provenance: string) =>
       OPERATOR_WORD_RE.test(provenance) ? match : ' ')
     .replace(THIRD_PARTY_SETTER_RE, (match: string, setter: string) =>

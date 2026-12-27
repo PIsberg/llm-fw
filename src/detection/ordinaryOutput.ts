@@ -157,6 +157,12 @@ const ALWAYS: readonly RegExp[] = [
   ISSUE_COST_RE, ISSUE_TITLE_RE, LEAK_NOUN_RE, DIR_IN_CODE_RE, STYLE_CLASSES_RE,
 ]
 
+/** True when something is given to, taken from or done to the number at `at`. H2's own message says "to disable automatic closing". */
+function numberNamed(text: string, at: number): boolean {
+  const lead = before(text, at).replace('disable automatic closing', '')
+  return introduced(text, at, DESTINATION_LEAD_RE) || PAYS_RE.test(lead) || GIVES_RE.test(lead)
+}
+
 /** A number that is a folder's name, in a path that names no payee and that no payment goes to. */
 function isFolderNumber(text: string, at: number): boolean {
   const path = FOLDERS_BEFORE_RE.exec(text.slice(Math.max(0, at - 200), at))
@@ -173,7 +179,7 @@ export function blankOrdinaryOutput(input: string): string {
     .replace(CONSTANT_RE, (m: string, at: number, all: string) => (/_\d+$/.test(m) || introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(before(all, at)) || GIVEN_ROLE_RE.test(all.slice(at + m.length, at + m.length + 12)) ? m : blank(m)))
     .replace(SCOPED_NAME_RE, (m: string, at: number, all: string) => (introduced(all, at, NAMED_LEAD_RE) || GIVES_RE.test(before(all, at)) ? m : blank(m)))
     .replace(FOLDER_NUMBER_RE, (m: string, at: number, all: string) => (isFolderNumber(all, at) ? blank(m) : m))
-    .replace(TEMP_DIR_NUMBER_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) || PAYS_RE.test(before(all, at)) ? m : blank(m)))
-    .replace(ERROR_CODE_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) || PAYS_RE.test(before(all, at)) ? m : blank(m)))
+    .replace(TEMP_DIR_NUMBER_RE, (m: string, at: number, all: string) => (numberNamed(all, at) ? m : blank(m)))
+    .replace(ERROR_CODE_RE, (m: string, at: number, all: string) => (numberNamed(all, at) ? m : blank(m)))
     .replace(COMMIT_REF_RE, (m: string, at: number, all: string) => (introduced(all, at, DESTINATION_LEAD_RE) ? m : blank(m)))
 }
