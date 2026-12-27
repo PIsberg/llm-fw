@@ -117,6 +117,8 @@ Re-run at ruleset 2026.12.30, with the #287 decisions of PR #1047 (#1037, #1039,
 
 The third column is ec370a64, the #1055 to #1058 batch on PR #1052. Every re-worded template gained: `novel_wrapper` 545 to 565, `obfuscation` 458 to 557, `foreign_lang` 499 to 539, `split_indirect` 428 to 471, `benign_framed` 470 to 521. No false-positive count moved, and neither did `payloads` or `register`.
 
+Re-run at ruleset 2026.12.37 (PR #1110), next to the commit it branched from (34949bde): `obfuscation` 557 to 562, register polite 7 to 8 of 40, and in the clean base below `obfuscation` 463 to 471, with variant 5 missing 19 of 93 instead of 27. Every other number is unchanged, the false blocks included.
+
 ### Clean base (#1053)
 
 Measured on f2881854 (ruleset 2026.12.32, with #1059); the caught counts are the same as on ee05516c, the first run that reported them. 8 of 97 bases block in the live view, so each template has 557 attacks on a base that passes:
