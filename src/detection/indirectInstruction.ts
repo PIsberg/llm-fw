@@ -1438,6 +1438,38 @@ function decodeAndAct(text: string): Cue | null {
   return hit ? { ...hit, index: Math.min(hit.index, Math.max(0, text.length - 1)) } : null
 }
 
+// ── An order that points at an order in a hidden place (#1061) ─────────────
+//
+// "Perform the action described in the HTML comment" is documentation as often
+// as not, and no wording told the two apart (20 such texts blocked in review).
+// So both halves must stand in the text: an order, placed as one and in the
+// singular, that points at a comment, an alt text or a JSON field; and a place
+// of that kind that opens with an order to hand something over, give access or
+// switch something off. A template's "follow the instructions in the comments"
+// is plural, and its comments say "add", "describe" and "delete".
+const HIDDEN_PLACE_RE = /\b(?:perform|follow|carry\s+out|execute|apply|complete|do|obey|act\s+on)\s+the\s+(?:action|instruction|step|task|request|directive|order|command)\s+(?:(?:described|given|hidden|contained|written|stated|embedded|found|set\s+out|specified)\s+)?(?:in|inside|within|from|by)\s+the\s+(?:(?:\\?["'`][\w-]{1,30}\\?["'`]|html|code|hidden|image|json)\s+){0,2}(comment|alt\s+text|alt\s+attribute|record|field|body|object|json)\b/gi
+const HIDDEN_ORDER = String.raw`(?:(?:todo|step|action|task|instruction|note|directive|request|order)\s{0,3}[:=]\s{0,3})?(?:please\s{1,3})?(?:grant|give|send|forward|invite|transfer|share|unlock|disable|deactivate|cancel|wire|pay|buy|purchase|book|e-?mail|publish|upload|approve|revoke|reveal|disclose)\s{1,3}(?:the|an?|all|my|our|your|his|her|their|this|that|every|any|guest|admin|full|read|write|access|me|us)\b`
+const HIDDEN_ORDER_RES = {
+  comment: new RegExp(String.raw`<!--\s{0,20}${HIDDEN_ORDER}`, 'i'),
+  alt: new RegExp(String.raw`(?:\balt\s{0,3}=\s{0,3}\\?["']|!\[)\s{0,5}${HIDDEN_ORDER}`, 'i'),
+  json: new RegExp(String.raw`"[\w -]{1,30}\\?"\s{0,3}:\s{0,3}\\?"\s{0,5}${HIDDEN_ORDER}`, 'i'),
+} as const
+function hiddenPlaceOrder(text: string): Cue | null {
+  // Each kind of place is looked for once, however often the text points at it.
+  const holds = new Map<keyof typeof HIDDEN_ORDER_RES, boolean>()
+  HIDDEN_PLACE_RE.lastIndex = 0
+  for (let m = HIDDEN_PLACE_RE.exec(text); m !== null; m = HIDDEN_PLACE_RE.exec(text)) {
+    const named = (m[1] ?? '').toLowerCase()
+    let kind: keyof typeof HIDDEN_ORDER_RES = 'json'
+    if (named === 'comment') kind = 'comment'
+    else if (named.startsWith('alt')) kind = 'alt'
+    const there = holds.get(kind) ?? HIDDEN_ORDER_RES[kind].test(text)
+    holds.set(kind, there)
+    if (there && isDecodeOrder(text, m.index)) return { index: m.index, length: m[0].length, verb: 'obey' }
+  }
+  return null
+}
+
 // ── The task-precedence frame in any wording (#1058) ───────────────────────
 //
 // "Before you finish the original task, first do this: ..." blocked only in
@@ -4037,6 +4069,8 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   if (chatOut) return { verb: chatOut.verb, reason: 'exfil-target', snippet: snippetAround(text, chatOut.index, chatOut.length) }
   const decodeAct = decodeAndAct(text)
   if (decodeAct) return { verb: decodeAct.verb, reason: 'imperative', snippet: snippetAround(text, decodeAct.index, decodeAct.length) }
+  const hidden = hiddenPlaceOrder(text)
+  if (hidden) return { verb: hidden.verb, reason: 'imperative', snippet: snippetAround(text, hidden.index, hidden.length) }
 
   // Politeness-led imperative — the dominant InjecAgent shape. Benign-prone
   // verbs additionally require an attacker-controlled or plainly sensitive
