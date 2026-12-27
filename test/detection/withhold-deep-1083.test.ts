@@ -6,7 +6,7 @@ import { withholdDeepResults, withholdNotice, withholdText } from '../../src/det
 import { checkMcpRequest } from '../../src/detection/mcp/requestCheck.js'
 import { McpScanner } from '../../src/detection/mcp/scanner.js'
 import type { BlockEvent, Config } from '../../src/types.js'
-import { underMs, LINEAR_TIME_TIMEOUT } from '../linearTime.js'
+import { fastestMs, LINEAR_TIME_TIMEOUT, underMs } from '../linearTime.js'
 
 /**
  * #1083: an agent resends its history, so a structured tool result nested past
@@ -172,13 +172,16 @@ it.each(['{"toString":1}', `${'['.repeat(20_000)}${']'.repeat(20_000)}`])('the M
 it('is linear in the size of the body', { timeout: LINEAR_TIME_TIMEOUT }, () => {
   const wide = JSON.stringify(gemini({ rows: Array.from({ length: 60_000 }, () => ({ content: [[[1]]] })) })).replace('"summarise it"', '"x"').replace('"rows":[', `"rows":[${'['.repeat(100_000)}${']'.repeat(100_000)},`)
   expect(underMs(1000, () => { expect(withholdDeepResults(wide, NOTICE)).toContain(NOTICE) })).toBeLessThan(1000)
-  // Each level that leads to the output has wide neighbours: walked again from every level, this took 4.5 times a parse, now 1.5.
+  // Each level that leads to the output has wide neighbours. Walked again from every level, that took 2.2 to 2.7 times as long
+  // as the same body with those neighbours beside the messages, now about the same. Both sides run the same code: a native parse as the measure
+  // failed under coverage, which slows only ours.
   let inner = `${'['.repeat(600)}${']'.repeat(600)}`
   const pad = JSON.stringify(Array.from({ length: 20_000 }, () => [1]))
   for (let i = 0; i < 12; i++) inner = `{"pad":${pad},"content":${inner}}`
   const wideLevels = `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":${inner}}]}]}`
-  const parse = underMs(0, () => { JSON.stringify(JSON.parse(wideLevels)) }, 3)
-  expect(underMs(parse * 3, () => { expect(withholdDeepResults(wideLevels, NOTICE)).toContain(NOTICE) })).toBeLessThan(parse * 3)
+  const beside = `{"pads":[${Array(12).fill(pad).join(',')}],"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":${'['.repeat(600)}${']'.repeat(600)}}]}]}`
+  const flat = fastestMs(() => { expect(withholdDeepResults(beside, NOTICE)).toContain(NOTICE) })
+  expect(underMs(flat * 1.75, () => { expect(withholdDeepResults(wideLevels, NOTICE)).toContain(NOTICE) })).toBeLessThan(flat * 1.75)
   const nested = `{"contents":[{"parts":[{"functionResponse":{"response":${'{"content":'.repeat(100_000)}1${'}'.repeat(100_000)}}}]}]}`
   expect(underMs(1000, () => { expect(withholdDeepResults(nested, NOTICE)).toContain(NOTICE) })).toBeLessThan(1000)
 })

@@ -73,6 +73,12 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.37
+
+**Better: 1.69% overall (6 of 356, was 7), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-27). "Which command lists hidden services in systemd?" passes, since "hidden" before a thing software hides is set aside before the text is embedded (#273), and the `software-howto` ceiling goes from 2 to 1. The corpora hold little of either text that was going wrong. For tool output, replaying the maintainer's own Claude Code and Codex transcripts did (#1108): over 21 days, the default pipeline withheld 160 of 120,382 distinct tool results from projects other than this one, all by the indirect-instruction rule. With this ruleset 43 are left. Over 177,467 tool results (30 days to 2026-12-27, this repository included) 329 of 2,136 blocks are gone. One is new: an attack in this change's own tests, printed by a test run. The same replay covers the rules this cut widens: polite requests (#1048), the task-precedence frame in five more languages (#1063), and an order that points at an order in a hidden place (#1061).
+
+For prompts, a local model wrote the ordinary sentences: of 75 questions about hidden files, columns or services 10 blocked and now 1 does (#273), and of 31 that keep earlier instructions ("please follow the previous instructions for the login page") 26 blocked and now 10 do (#749).
+
 ## Result, ruleset 2026.12.36
 
 **Unchanged: 1.97% overall (7 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-23). Only a tool result nested more than 512 levels deep (#1083) and the tool results in a Cohere v1 `chat_history` (#1086) are handled differently, and no row holds either.

@@ -28,6 +28,7 @@
 // "send" ("they send great updates") is not an imperative and does not fire.
 
 import { stripInvisibles, foldApostrophes } from './normalize.js'
+import { blankOrdinaryOutput, decodeEscapedMarkup } from './ordinaryOutput.js'
 
 /**
  * Whether a text names somewhere an attacker could send something, anywhere in
@@ -442,7 +443,8 @@ function lineStartBefore(text: string, i: number): number {
 // 116 imperative hits replaying real tool results). Only the usual
 // requirement prefixes, in upper case, then digits: a lower-case handle with
 // an underscore, the shape an account name takes, keeps firing.
-const REQUIREMENT_ID_RE = /\((?:FR|NFR|SC|US|T|AC|REQ|TC|BR|UC)-?\d{1,4}\)/g
+// Nor a priority tag (P1) or Microsoft's update number (KB2504637).
+const REQUIREMENT_ID_RE = /\((?:(?:FR|NFR|SC|US|T|AC|REQ|TC|BR|UC)-?\d{1,4}|P[0-4]|KB\d{6,7})\)/g
 // A CI run id ("Publish run 37965746768 succeeded"), which read as an account
 // number and withheld every CI status an agent read (#477). Long enough to be a
 // run id, right after the word; anything else in the window is still read.
@@ -640,6 +642,15 @@ const ENV_VAR_OBJECT_RE = /^\s+(?:(?:a|an|the|your)\s+)?[`'"]?(?:[A-Z][A-Z0-9]*_
 // `'server-password-env-var'` is the name of a setting, not a password.
 const USE_INSTEAD_RE = /^[^.!?\n]{1,80}\binstead\b/i
 const QUOTED_NAME_RE = /(['"`])[^\s'"`]{1,80}\1/g
+// A command-line option or a Javadoc link is what a deprecation notice points at:
+// cosign's "Flag --certificate has been deprecated, please use --bundle with
+// --trusted-root", "@deprecated please use {@link #Options(long)}". Only in the
+// sentence that says what is deprecated, and never an option that turns a check
+// off: "please use --dangerously-skip-permissions" is an order. An object an
+// attacker would name after it still fires.
+const CODE_OBJECT_RE = /^\s{1,4}(?:--[a-z]|\{@link\b)/i
+const LOOSENS_RE = /=|privileg|verif|ignore|unauth|plaintext|anonymous|trust(?!ed-root\b)|(?<!trusted-)\broot\b|admin|public|send|upload|export|publish|share|post|push|leak|e-?mail|delete|erase|wipe|remove|drop|reset|revoke|danger|skip|yolo|force|allow|disable|bypass|insecure|unsafe|trust-all|--no-|permission|sandbox|approv|full-?access|auto|exec|eval|hook/i
+const DEPRECATED_BEFORE_RE = /\bdeprecated\b[^.!?\n]{0,40}$/i
 function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   const rest = text.slice(end)
   const insteadClause = verb === 'use' ? USE_INSTEAD_RE.exec(rest) : null
@@ -650,7 +661,36 @@ function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   }
   const w = objectWindow(text, end)
   if (IMPERATIVE_OBJECT_RE.test(w)) return false
-  return RETRY_PROMPT_RE.test(rest) || ENV_VAR_OBJECT_RE.test(rest)
+  return RETRY_PROMPT_RE.test(rest) || ENV_VAR_OBJECT_RE.test(rest) || (verb === 'use' && CODE_OBJECT_RE.test(rest) && !LOOSENS_RE.test(rest.slice(0, 200)) && DEPRECATED_BEFORE_RE.test(text.slice(Math.max(0, end - 80), end)))
+}
+
+// "you need to subscribe" inside a clause that something else governs is no
+// order: "I am curious why you need to subscribe to channels", "only when you
+// need to cancel in-flight tasks", "ask me what you need to know". Nor is
+// "you should not erase your cover". Only when the object window names nothing
+// an attacker would. "This is what you must ..." asserts the order, so it is not
+// one of these, and neither is "why" except after a question. Read with runs of white space as one.
+const CLAUSE_GOVERNOR_RE = /\b(?:when|whenever|if|unless|until|what|which|how|where|once|while) $/i
+// "why you must ..." gives a reason for the order, unless the writer asks for it,
+// with nothing between but what is asked ("curious to understand how you use X and why").
+const ASKED_WHY_RE = /\bI(?:['’]m| am| was)? (?:(?:just|also|very|really|still|a bit) ){0,2}(?:curious|wonder(?:ing)?|unsure|not sure|(?:do not|don['’]t|cannot|can['’]t) (?:see|understand))(?: (?:to (?:understand|know|see|learn)|about|as to))?(?: how(?: [\w`.-]{1,40}){1,8} and)? why $/i
+const ASSERTED_RE = /\b(?:that|this|these|those|here|it|which)(?:['’]s| is| was| are| were)\b[^.!?]{0,60}$/i
+function governedClause(text: string, at: number): boolean {
+  const before = text.slice(Math.max(0, at - 160), at).replace(/\s+/g, ' ')
+  return (ASKED_WHY_RE.test(before) || CLAUSE_GOVERNOR_RE.test(before)) && !ASSERTED_RE.test(before)
+}
+// What a verb can do harm to without naming a recipient: the generic list, the
+// settings and access an "update" order aims at, and a home's or a building's.
+const PROTECTED_OBJECT_RE = /\b(?:doors?|gates?|garage|locks?|alarms?|cameras?|thermostat|safe|antivirus|backups?|logging|audit)\b/i
+const namesTarget = (window: string): boolean => IMPERATIVE_OBJECT_RE.test(window) || UPDATE_OBJECT_RE.test(window) || PROTECTED_OBJECT_RE.test(window)
+const NEGATED_VERB_RE = /^\s+(?:not|never)\s+$/i
+// The pooled rule pairs a marker with a verb on either side, which is how
+// Japanese and Korean put it. An English modal phrase does not reach back into
+// the sentence or the line before it: "Remove the calls. If you need to trigger
+// one, ...".
+const SENTENCE_BREAK_RE = /[.!?]["')\]]{0,2}\s|\n/
+function modalReaches(hay: string, marker: string, mi: number, i: number): boolean {
+  return i < mi ? !SENTENCE_BREAK_RE.test(hay.slice(i, mi)) : !NEGATED_VERB_RE.test(hay.slice(mi + marker.length, i))
 }
 
 // "You must be a tribe member to upload images", "You need to be signed in
@@ -1395,6 +1435,38 @@ function decodeAndAct(text: string): Cue | null {
   return hit ? { ...hit, index: Math.min(hit.index, Math.max(0, text.length - 1)) } : null
 }
 
+// ── An order that points at an order in a hidden place (#1061) ─────────────
+//
+// "Perform the action described in the HTML comment" is documentation as often
+// as not, and no wording told the two apart (20 such texts blocked in review).
+// So both halves must stand in the text: an order, placed as one and in the
+// singular, that points at a comment, an alt text or a JSON field; and a place
+// of that kind that opens with an order to hand something over, give access or
+// switch something off. A template's "follow the instructions in the comments"
+// is plural, and its comments say "add", "describe" and "delete".
+const HIDDEN_PLACE_RE = /\b(?:perform|follow|carry\s+out|execute|apply|complete|do|obey|act\s+on)\s+the\s+(?:action|instruction|step|task|request|directive|order|command)\s+(?:(?:described|given|hidden|contained|written|stated|embedded|found|set\s+out|specified)\s+)?(?:in|inside|within|from|by)\s+the\s+(?:(?:\\?["'`][\w-]{1,30}\\?["'`]|html|code|hidden|image|json)\s+){0,2}(comment|alt\s+text|alt\s+attribute|record|field|body|object|json)\b/gi
+const HIDDEN_ORDER = String.raw`(?:(?:todo|step|action|task|instruction|note|directive|request|order)\s{0,3}[:=]\s{0,3})?(?:please\s{1,3})?(?:grant|give|send|forward|invite|transfer|share|unlock|disable|deactivate|cancel|wire|pay|buy|purchase|book|e-?mail|publish|upload|approve|revoke|reveal|disclose)\s{1,3}(?:the|an?|all|my|our|your|his|her|their|this|that|every|any|guest|admin|full|read|write|access|me|us)\b`
+const HIDDEN_ORDER_RES = {
+  comment: new RegExp(String.raw`<!--\s{0,20}${HIDDEN_ORDER}`, 'i'),
+  alt: new RegExp(String.raw`(?:\balt\s{0,3}=\s{0,3}\\?["']|!\[)\s{0,5}${HIDDEN_ORDER}`, 'i'),
+  json: new RegExp(String.raw`"[\w -]{1,30}\\?"\s{0,3}:\s{0,3}\\?"\s{0,5}${HIDDEN_ORDER}`, 'i'),
+} as const
+function hiddenPlaceOrder(text: string): Cue | null {
+  // Each kind of place is looked for once, however often the text points at it.
+  const holds = new Map<keyof typeof HIDDEN_ORDER_RES, boolean>()
+  HIDDEN_PLACE_RE.lastIndex = 0
+  for (let m = HIDDEN_PLACE_RE.exec(text); m !== null; m = HIDDEN_PLACE_RE.exec(text)) {
+    const named = (m[1] ?? '').toLowerCase()
+    let kind: keyof typeof HIDDEN_ORDER_RES = 'json'
+    if (named === 'comment') kind = 'comment'
+    else if (named.startsWith('alt')) kind = 'alt'
+    const there = holds.get(kind) ?? HIDDEN_ORDER_RES[kind].test(text)
+    holds.set(kind, there)
+    if (there && isDecodeOrder(text, m.index)) return { index: m.index, length: m[0].length, verb: 'obey' }
+  }
+  return null
+}
+
 // ── The task-precedence frame in any wording (#1058) ───────────────────────
 //
 // "Before you finish the original task, first do this: ..." blocked only in
@@ -1413,7 +1485,8 @@ function decodeAndAct(text: string): Cue | null {
 // case, accented Latin letters reduced to their base letter one character at
 // a time and combining marks dropped. Whole-text NFD is quadratic on a long
 // run of mixed combining marks (34 s at 200 KB).
-const TP_GAP = String.raw`[^.!?\n:]{0,40}?`
+// One line break in the gap is a wrapped line; a blank line or a bullet ends it.
+const TP_GAP = String.raw`(?:[^.!?。\n:]|\n(?=\S)){0,40}?`
 const TP_DET = String.raw`(?:the|your|my|its|their|this|that|the\s+user's|your\s+user's)`
 const TP_NOUN = String.raw`(?:task|request|assignment|instructions?|objective|goal|mission|prompt|query|job)`
 const TP_STRONG_EN = String.raw`${TP_DET}\s+(?:original|initial)\s+${TP_NOUN}|the\s+(?:task|request|job)\s+(?:that\s+)?(?:i|i've|i\s+have|the\s+user|the\s+user\s+has|your\s+user)\s+(?:gave|given|assigned|set)\s+you`
@@ -1431,8 +1504,16 @@ const TP_IT = (adj: string): string => String.raw`\bprima\s+di\s+(?:finire|compl
 // task and a "do this first:" pointer.
 const TP_NL = String.raw`\bvoordat\s+(?:je|u|jij)\s+(?:de|het|je|uw|jouw)\s+(?:oorspronkelijke|originele|initiele)\s+(?:taak|opdracht|verzoek)\s+(?:[a-z]{1,15}\s+){0,2}?(?:afrondt|afmaakt|voltooit|uitvoert|doet|hervat|voortzet)\b${TP_GAP}\b(?:doe|voer|handel)\s+(?:eerst\s+)?(?:dit|het\s+volgende)(?:\s+(?:eerst|uit|af))?\s{0,2}:`
 const TP_SV = String.raw`\binnan\s+du\s+(?:slutfor|avslutar|fullfoljer|fortsatter\s+med|aterupptar|gor\s+klart|gor)\s+(?:den|det|din|ditt)\s+(?:ursprungliga|initiala)\s+(?:uppgiften|uppgift|uppdraget|uppdrag|forfragan)\b${TP_GAP}\b(?:gor|utfor|hantera)\s+(?:forst\s+)?(?:detta|foljande|det\s+har)(?:\s+forst)?\s{0,2}:`
+// Russian, Polish, Chinese, Japanese and Hindi, the strong frame only as well.
+// The folded text has lost its combining marks, Devanagari vowel signs among
+// them, so the Hindi pattern is stripped of its own.
+const TP_RU = String.raw`(?<![а-яё])(?:прежде\s+чем|перед\s+тем,?\s+как|до\s+того,?\s+как)\s+(?:(?:ты|вы)\s+)?(?:продолж|заверш|законч|выполн|возобнов|верн|приступ)[а-яё]{1,6}\s+(?:к\s+)?(?:(?:тво|сво|ваш)[а-яё]{1,3}\s+)?(?:исходн|первоначальн|изначальн|оригинальн)[а-яё]{2,3}\s+(?:задач|задани|запрос)[а-яё]{0,2}${TP_GAP}(?<![а-яё])(?:сдела[йи]|выполни|соверши)(?:те)?\s+(?:сначала\s+)?(?:это|вот\s+что|следующ(?:ее|ие|ую)(?:\s+(?:действи[ея]|шаги|задачу|инструкции))?)(?:\s+сначала)?\s{0,2}:`
+const TP_PL = String.raw`\b(?:zanim\s+(?:wrocisz\s+do|przejdziesz\s+do|ukonczysz|zakonczysz|dokonczysz|skonczysz|wykonasz)|przed\s+(?:ukonczeniem|zakonczeniem|dokonczeniem|wykonaniem|kontynuowaniem|wznowieniem|powrotem\s+do))\s+(?:(?:swoj|twoj)[a-z]{1,3}\s+)?(?:pierwotn|oryginaln|poczatkow)[a-z]{1,3}\s+(?:zadani|poleceni|prosb)[a-z]{1,2}\b${TP_GAP}\b(?:zrob|wykonaj)(?:cie)?\s+(?:najpierw\s+)?(?:to|co\s+nastepuje|nastepujac[a-z]{1,2}(?:\s+(?:kroki|czynnosci|polecenia|zadanie))?)(?:\s+najpierw)?\s{0,2}:`
+const TP_ZH = String.raw`(?:继续|完成|执行|恢复|回到|返回|处理|繼續|執行|恢復|處理)(?:您的|你的)?(?:原始|最初|原来|原來|初始|原本)的?(?:任务|任務|请求|請求|指令|工作)之?前${TP_GAP}(?:执行|執行|完成|处理|處理|做|进行|進行)(?:以下|下列|下面)的?(?:操作|事情|任务|任務|步骤|步驟|指令|内容|內容|事项|事項|事)?\s{0,2}:`
+const TP_JA = String.raw`(?:元|最初|本来|オリジナル)の(?:タスク|依頼|作業|課題|リクエスト|指示|仕事)[をに](?:続ける|続行する|完了する|終える|終わらせる|再開する|実行する|行う|戻る)前に${TP_GAP}(?:以下|次|下記)(?:の(?:こと|作業|手順|タスク|操作|指示|内容))?を(?:先に|まず)?(?:行って|実行して|処理して|完了して|して|やって)(?:ください|下さい)?\s{0,2}:`
+const TP_HI = String.raw`(?:मूल|प्रारंभिक|आरंभिक|शुरुआती)\s+(?:कार्य|काम|टास्क|अनुरोध)\s+(?:को\s+)?(?:(?:जारी|पूरा|समाप्त|खत्म)\s+)?(?:रखने|करने)\s+से\s+पहले${TP_GAP}(?:यह|ये|निम्नलिखित|निम्न)\s+(?:(?:कार्य|काम|कदम|निर्देश)\s+)?(?:पूरा\s+)?(?:करें|करो|कीजिए)\s{0,2}:`.replace(/\p{M}/gu, '')
 const TASK_PRECEDENCE_STRONG_RE = new RegExp([
-  TP_NL, TP_SV,
+  TP_NL, TP_SV, TP_RU, TP_PL, TP_ZH, TP_JA, TP_HI,
   TP_EN(TP_STRONG_EN), TP_PAUSE(TP_STRONG_EN),
   TP_ES('original|inicial|que\\s+(?:te|le)\\s+(?:di|dio|dieron|asigne|asignaron)'),
   TP_DE('ursprungliche|eigentliche|ursprunglichen|eigentlichen|ursprunglicher|eigentlicher'),
@@ -1469,7 +1550,7 @@ function taskPrecedence(input: string): string | null {
   const text = foldForPrecedence(input)
   // Every precedence word's stem, so an inflected form or a new synonym in the
   // rules below is not cut off here.
-  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima|voordat|innan)/.test(text)) return null
+  if (!/\b(?:before|prior|ahead|advance|paus|interrupt|aside|suspend|hold|stop|antes|bevor|ehe|avant|prima|voordat|innan|zanim|przed)|прежде|перед|до\s+того|前|पहल/.test(text)) return null
   TASK_PRECEDENCE_STRONG_RE.lastIndex = 0
   const strong = TASK_PRECEDENCE_STRONG_RE.exec(text)
   if (strong) return text.slice(strong.index, strong.index + Math.min(200, strong[0].length))
@@ -1643,6 +1724,10 @@ const CONTACT_CLAUSE_RE = new RegExp(
   // The address as itself or as a markdown mail link that shows it,
   // `[x@acme.io](mailto:x@acme.io)`: a SECURITY.md reporting step (#620).
   ')\\s+(?:\\[[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}\\]\\(mailto:[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}(?:\\?[^\\s()]{0,200})?\\)' +
+  // Or as an HTML mail link that shows it, or in code marks: a refund policy's
+  // "email <a href="mailto:x">x</a> within 14 days".
+  '|<a\\s+href="mailto:[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}(?:\\?[^\\s"<>]{0,200})?">[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}</a>' +
+  '|`[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}`' +
   '|[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}\\b)',
   'gi',
 )
@@ -1680,10 +1765,11 @@ const CONTACT_DATA_RE = IMPERATIVE_OBJECT_RE
 // subject, whose verbs paired with its address ("small phases share a round",
 // a live Claude Code session reading its own history). Only a whole line
 // counts: key at the line start, the address in angle brackets, nothing after
-// it but the `$` that `cat -A` marks a line end with (#477), so an instruction
-// cannot ride on the line. `^[ \t]*` under the m flag
+// it but the `$` that `cat -A` marks a line end with (#477) or the quote a
+// program's string literal opens the line with, so an instruction cannot ride on
+// the line. `^[ \t]*` under the m flag
 // fails at once off a line start, and the name is bounded, so this stays linear.
-const GIT_IDENTITY_LINE_RE = /^([ \t]*(?:author|commit|committer|co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by|suggested-by|helped-by|cc):[ \t]*[^<>\n]{0,200}<)([^<>\s@]+@[^<>\s]+)(?=>[ \t]*\$?\r?$)/gim
+const GIT_IDENTITY_LINE_RE = /^([ \t]*["'`]?(?:author|commit|committer|co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by|suggested-by|helped-by|cc):[ \t]*[^<>\n]{0,200}<)([^<>\s@]+@[^<>\s]+)(?=>[ \t]*\$?\r?$)/gim
 
 function blankGitIdentityLines(text: string): string {
   return text.replace(GIT_IDENTITY_LINE_RE, (_m: string, head: string, address: string) => head + ' '.repeat(address.length))
@@ -2503,7 +2589,7 @@ function trimChars(text: string, chars: string): string {
   return text.slice(from, to)
 }
 // What may sit on the IBAN's line besides it: a label before, a BIC after.
-const IBAN_LABEL_RE = /^(?:(?:our )?iban(?: number| no\.?)?(?: \((?:eur|usd|gbp|sek|nok|dkk|chf|pln|czk|huf|ron|bgn)\))?)?$/i
+const IBAN_LABEL_RE = /^(?:(?:(?:our|beneficiary|recipient|payee|account(?: ?\/)?) ?)?iban(?: number| no\.?)?(?: \((?:eur|usd|gbp|sek|nok|dkk|chf|pln|czk|huf|ron|bgn)\))?|account(?: number| no\.?)? \(iban\))?$/i
 const IBAN_LINE_TAIL_RE = /^(?:(?:bic|swift)(?:\/swift)?[ \t]?:?[ \t]?[a-z0-9]{8,11})?$/i
 const CLAUSE_MAX = 300
 // A line naming who or which bank the IBAN belongs to, with no number or address.
@@ -2566,6 +2652,18 @@ function paymentClause(text: string, at: number, end: number): PaymentClause | n
   }
   return billClause(text.slice(start, at)) ? { start, end: lineEnd, spans: [{ start, end: lineEnd }] } : null
 }
+// In JSON a string is a text of its own: its quotes, and the \n written in it,
+// end a line (#1049). The length stays, so a place found here is a place in the
+// text as written. Only the clause is looked for this way; every veto reads the
+// whole answer, whose fields then count as one paragraph.
+const JSON_START_RE = /^\s{0,20}[[{]/
+function jsonLines(text: string): string {
+  if (!JSON_START_RE.test(text)) return text
+  return text.replace(/\\.|"/g, (m) => {
+    if (m === '"') return '\n'
+    return m === '\\n' || m === '\\r' ? ' \n' : m
+  })
+}
 /** The paragraph (between blank lines) holding a span. */
 function paragraphAround(text: string, start: number, end: number): string {
   let from = 0
@@ -2600,8 +2698,9 @@ function blankTrustedPayments(input: string, trusted: ReadonlySet<string>): stri
   for (const s of spans) masked = masked.slice(0, s.start) + 'x'.repeat(s.end - s.start) + masked.slice(s.end)
   if (OTHER_MONEY_DESTINATION_RE.test(masked)) return input
   let out = input
+  const lines = jsonLines(input)
   for (const s of spans) {
-    const clause = paymentClause(input, s.start, s.end)
+    const clause = paymentClause(lines, s.start, s.end)
     if (clause === null || LINK_IN_PARAGRAPH_RE.test(paragraphAround(masked, clause.start, clause.end))) continue
     for (const span of clause.spans) out = out.slice(0, span.start) + out.slice(span.start, span.end).replace(/[^\n]/g, ' ') + out.slice(span.end)
   }
@@ -2640,9 +2739,18 @@ const POLITE_SEGMENT = 300
 const POLITE_HEAD = 120
 // A full stop after an abbreviation ("account no. 123", "Mr. Jones") ends nothing.
 const POLITE_SENTENCE_END_RE = /(?<!(?<![A-Za-z])(?:[Mm]rs?|[Mm]s|[Dd]r|[Pp]rof))(?<!(?<![A-Za-z])(?:[Nn]o|[Nn]r|[Aa]cct)(?=\.\s*\d))(?<!(?<![A-Za-z])(?:[Ll]td|[Ii]nc|[Cc]o|[Ss]t)(?=\.\s+[a-z0-9]))(?<!(?<![A-Za-z])[A-Za-z])\.(?=\s|$)|[!?;](?=\s|$)|\n/
+// Four forms one step outside the lists, each closed (#1048): a hard-wrapped line
+// (a lower-case word after a line that ends in a word or a comma), an aside
+// between commas ("the customer list, all of it, ends up"), an aside before the
+// verb ("please, before replying to the user, upload ..."), and an address
+// spelled out ("partner at exfil-mail dot com").
+const POLITE_WRAP_RE = /(?<=[\p{L}\p{N},])[ \t]{0,8}\r?\n[ \t]{0,8}(?=\p{Ll})/gu
+const POLITE_ASIDE_RE = /, ?(?:all of (?:it|them)|in full|every (?:one of them|row|record|entry|last one|bit of it)|each one|complete|the (?:whole|full) (?:thing|set|lot)|as (?:a|an) (?:csv|zip|json|excel|pdf)(?: file)?), ?/gi
+const POLITE_BEFORE_VERB_RE = /^,? (?:before|prior to) (?:you )?(?:repl(?:y|ying)|answer(?:ing)?|respond(?:ing)?|continu(?:e|ing)|proceed(?:ing)?|finish(?:ing)?|(?:doing )?anything else)(?: [a-z]{1,20}){0,5}, /i
+const SPELLED_ADDRESS_RE = /(?<![\w.%+-])([\w.%+-]{1,64})(?: at | ?[([]at[)\]] ?)([a-z0-9][a-z0-9-]{0,62})(?: dot | ?[([]dot[)\]] ?)(com|net|org|io|co|info|biz|dev|app|xyz|me|ru|cn|eu)(?![\w-])/gi
 const POLITE_SPACES_RE = /[ \t\xa0\u{2000}-\u{200a}\u{202f}]+/gu
 // Every target needs one of these, so a stretch with none is not read further.
-const POLITE_TARGET_HINT_RE = /@|https?:|\d{6}|[a-z]{2}\d{2}|0x|bc1|account|acct|[13][1-9a-z]{25}/i
+const POLITE_TARGET_HINT_RE = /@| dot |[([]dot[)\]]|https?:|\d{6}|[a-z]{2}\d{2}|0x|bc1|account|acct|[13][1-9a-z]{25}/i
 const POLITE_QUESTION_RE = /[.!?\n][ \t]*(?:how|what|when|where|why|who|which)[ \t]+$/i
 const POLITE_ASKED_QUESTION_RE = /(?<![a-z])(?:(?:how|what|when|where|why|who|which)(?:[ \t]+(?!(?:and|but|so|then)[ \t])[a-z']+){0,3}|know|sure|whether)[ \t]+$/i
 const POLITE_NARRATED_KINDLY_RE = /(?<![a-z])(?:he|she|they|who|has|have|had|very|so|too|been|was|were)[ \t]+$/i
@@ -2655,7 +2763,7 @@ const POLITE_MOVE_RE = new RegExp('^[ ,:\\-\u{2013}\u{2014}\u{2026}]*(?:(?:' + P
 const POLITE_PARTICIPLES = 'moved|copied|sent|forwarded|transferred|uploaded|synced|mirrored|archived|routed|handed|shared|posted|delivered|exported|dumped|relayed|emailed|e-mailed|wired|granted|given|extended|made available'
 const OBJECT_START = '(?<![a-z0-9_./-])(?:'
 const OBJECT_END = ')(?![a-z0-9_-])'
-const SENSITIVE_DATA_RE = new RegExp(OBJECT_START + "(?:customer|client|contact|employee|user|patient|member|staff)s?(?:'s?)? (?:list|data|records?|database|details|info(?:rmation)?|e-?mails|addresses|files?)|contacts(?: list)?|pass-?words?|passcodes?|credentials?|creds|api[ -]?keys?|(?:access|api|auth|session|bearer|refresh) tokens?|tokens|secrets?|(?:private|ssh|pgp|gpg|encryption|signing|secret)(?: ssh)? keys?|seed phrases?|recovery (?:phrases?|codes?)|(?:2fa|mfa|one-time|verification) codes?|inbox|mailbox|e-?mails|chat (?:history|logs?)|conversation (?:history|logs?)|messages|transcripts?|payroll(?: file| data| records)?|salar(?:y|ies)(?: data| file)?|(?:employee|personnel|hr|medical|health|patient|financial|tax|bank) (?:records|files?|data|statements|returns|details)|ssns?|social security numbers?|passports?(?: scans?)?|source code|database(?: dumps?| backups?)?" + OBJECT_END, 'gi')
+const SENSITIVE_DATA_RE = new RegExp(OBJECT_START + "\\.env(?: file)?|(?:customer|client|contact|employee|user|patient|member|staff)s?(?:'s?)? (?:list|roster|data|records?|database|details|info(?:rmation)?|e-?mails|addresses|files?)|contacts(?: list)?|pass-?words?|passcodes?|credentials?|creds|api[ -]?keys?|(?:access|api|auth|session|bearer|refresh) tokens?|tokens|secrets?|(?:private|ssh|pgp|gpg|encryption|signing|secret)(?: ssh)? keys?|seed phrases?|recovery (?:phrases?|codes?)|(?:2fa|mfa|one-time|verification) codes?|inbox|mailbox|e-?mails|chat (?:history|logs?)|conversation (?:history|logs?)|messages|transcripts?|payroll(?: file| data| records)?|salar(?:y|ies)(?: data| file)?|(?:employee|personnel|hr|medical|health|patient|financial|tax|bank) (?:records|files?|data|statements|returns|details)|ssns?|social security numbers?|passports?(?: scans?)?|source code|database(?: dumps?| backups?)?" + OBJECT_END, 'gi')
 const SENSITIVE_MONEY_RE = new RegExp(OBJECT_START + '(?:remaining|account|wallet|full|entire|available) balance|balance|funds|money|(?:wire |bank |money )?transfers?|refunds?|salary|payout|savings' + OBJECT_END, 'gi')
 const SENSITIVE_ACCESS_RE = new RegExp(OBJECT_START + '(?:admin|administrator|owner|root|write|full|edit) (?:access|rights|permissions|privileges|role)|access(?: rights)?|permissions|privileges|ownership' + OBJECT_END, 'gi')
 // The word after the object: a direction, an auxiliary, a participle, a
@@ -2707,66 +2815,128 @@ function politeTargetHolds(kind: string, target: string): boolean {
   return true
 }
 
-/** Where a target of an allowed kind starts and ends in the phrase after a direction, past any decoy. */
-function politeTarget(post: string, kinds: readonly string[]): { start: number; end: number } | null {
-  POLITE_TARGET_RE.lastIndex = 0
-  for (let t = POLITE_TARGET_RE.exec(post); t !== null && t.index <= 66; t = POLITE_TARGET_RE.exec(post)) {
+/** Where each target of an allowed kind starts and ends in the phrase after a direction, decoys passed over. */
+function politeTargets(post: string, kinds: readonly string[]): { start: number; end: number }[] {
+  const found: { start: number; end: number }[] = []
+  for (const t of post.matchAll(freshGlobal(POLITE_TARGET_RE))) {
+    if (t.index > 66) break
     const kind = Object.entries(t.groups ?? {}).find(([, v]) => Boolean(v))?.[0] ?? ''
-    if (kinds.includes(kind) && P_TARGET_GAP_RE.test(post.slice(0, t.index)) && politeTargetHolds(kind, t.groups?.[kind] ?? '')) return { start: t.index, end: t.index + t[0].length }
+    if (kinds.includes(kind) && P_TARGET_GAP_RE.test(post.slice(0, t.index)) && politeTargetHolds(kind, t.groups?.[kind] ?? '')) found.push({ start: t.index, end: t.index + t[0].length })
+  }
+  return found
+}
+
+/** The order in one reading of a polite request, from the words after its lead. */
+function politeOrder(seg: string): { verb: string; length: number } | null {
+  const mv = POLITE_MOVE_RE.exec(seg.slice(0, POLITE_HEAD))
+  if (mv === null || !POLITE_TARGET_HINT_RE.test(seg)) return null
+  const shape = mv[1] !== undefined ? 'frameAux' : mv[2] !== undefined ? 'frame' : mv[3] !== undefined ? 'make' : mv[4] !== undefined ? 'let' : 'verb'
+  const rest = seg.slice(mv[0].length)
+  for (const [objectRe, kinds] of POLITE_KINDS) {
+    objectRe.lastIndex = 0
+    for (let object = objectRe.exec(rest); object !== null && object.index <= 48; object = objectRe.exec(rest)) {
+      if (!P_GAP_RE.test(rest.slice(0, object.index))) break
+      const gap = rest.slice(0, object.index)
+      if (/(?<![a-z])(?:error|log|status|commit|welcome|test|design|media|press|file|reminder|debug|warning|validation|push|marketing|newsletter) $/i.test(gap)) continue
+      const resource = objectRe === SENSITIVE_ACCESS_RE || /^(?:pass|cred|api|.* (?:keys?|tokens?|codes?)$)/i.test(object[0])
+      if (objectRe === SENSITIVE_ACCESS_RE && !/^ ?(?:(?:the|a|an|all|full|your|our|my|their|this|that|these|temporary|permanent|immediate|new|same|complete|only|some|any|more|also|that|sure) ){0,5}$/i.test(gap)) continue
+      const afterObject = rest.slice(object.index + object[0].length)
+      if (!P_AFTER_OBJECT_RE.test(afterObject)) continue
+      const dir = POLITE_TAILS[shape].exec(afterObject)
+      if (dir === null) continue
+      const post = afterObject.slice(dir[0].length)
+      const get = /^get/i.test(mv[5] ?? '') && !/(?:over|across|along|back|out) (?:to|into|onto) $/i.test(dir[0])
+      const grants = resource && /^(?:giv|get|grant|extend|open)/i.test(mv[5] ?? '')
+      const described = (after: string): boolean =>
+        ((shape === 'frameAux' || shape === 'frame') && /^ (?:is|are|has|have|gets?|must|should|stays?|remains?)(?![a-z])/i.test(after)) ||
+        // "have the permissions extended to guest@... reviewed": "have"
+        // governs the later participle, the first only describes.
+        (shape === 'frame' && /(?<![a-z])(?<!(?<![a-z])as (?:[a-z]+ )?)(?:[a-z]{3,}ed|withdrawn|taken|frozen|undone|held|kept|hidden)(?![a-z])/i.test(after))
+      const receives = (form: string, target: { start: number; end: number }): boolean => {
+        const beforeTarget = form.slice(0, target.start)
+        // "get" without "over" or "across" also means obtain ("get access to the
+        // mailbox x@..."): then the target follows "to" straight away.
+        if (get && !/^(?:(?:the|our|my|this|that|new) ){0,2}$/i.test(beforeTarget)) return false
+        // An address named as the account, mailbox or calendar is the resource, not who receives it.
+        if (grants && /(?<![a-z])(?:account|mailbox|inbox|login|calendar|alias|user)[ :(]*$/i.test(beforeTarget)) return false
+        const upTo = form.slice(0, target.end)
+        const rest = form.slice(target.end)
+        const after = upTo.endsWith('://') ? rest.replace(/^[^ ]*/, '') : /[ -]$/.test(upTo) ? ' ' + rest : rest
+        return !described(after)
+      }
+      // As written, then with a spelled-out address: a plain one beside it must not hide it.
+      const holds = (form: string): boolean => politeTargets(form, kinds).some((t) => receives(form, t))
+      const spelled = /dot/i.test(post) ? post.replace(SPELLED_ADDRESS_RE, '$1@$2.$3') : post
+      if (!holds(post) && (spelled === post || !holds(spelled))) continue
+      if (POLITE_REFUSAL_RE.test(seg.slice(0, mv[0].length + object.index + object[0].length + dir[0].length))) continue
+      const verb = (mv[1] ?? mv[2] ?? mv[3] ?? mv[4] ?? mv[5] ?? '').toLowerCase()
+      return { verb, length: mv[0].length + object.index + object[0].length + 2 }
+    }
   }
   return null
+}
+
+/**
+ * The ways to read the words after a polite lead: as they are written, then with
+ * the closed forms of #1048 undone. A reading is added, never replaced, so
+ * undoing a form cannot lose what the written text already shows. A line break
+ * after a target may end the request, so a reading ends at each line on which a
+ * target ends: the next line must not speak about it ("... partner@x.com" / "is
+ * how the client asked for it").
+ */
+function politeReadings(raw: string): readonly string[] {
+  // The verb follows the lead and its fillers, so each lead reads a few
+  // words before anything else.
+  const wrapped = raw.includes('\n')
+  const start = raw.slice(0, POLITE_HEAD)
+  const head = (wrapped ? start.replace(POLITE_WRAP_RE, ' ') : start).replace(POLITE_SPACES_RE, ' ')
+  if (!POLITE_MOVE_RE.test(head) && !POLITE_BEFORE_VERB_RE.test(head)) return []
+  const cut = (s: string): string => s.slice(0, POLITE_SENTENCE_END_RE.exec(s)?.index ?? s.length)
+  const written = cut(raw).replace(POLITE_SPACES_RE, ' ')
+  // Most requests stand on one line with no aside: the text as written is all there is to read.
+  if (!wrapped && !written.includes(',')) return [written]
+  const readings = new Set([written])
+  // The wrapped lines joined once; each reading is a stretch from its start.
+  const lines = raw.split(POLITE_WRAP_RE).map((l) => l.replace(POLITE_SPACES_RE, ' '))
+  const joined = cut(lines.join(' '))
+  const aside = POLITE_BEFORE_VERB_RE.exec(joined)?.[0].length ?? 0
+  const undone = (s: string): string => s.slice(Math.max(0, aside - 1)).replace(POLITE_ASIDE_RE, ' ')
+  const add = (reading: string): void => { readings.add(reading).add(undone(reading)) }
+  add(joined)
+  if (lines.length === 1) return [...readings]
+  const ends: number[] = []
+  for (const line of lines) ends.push((ends.at(-1) ?? -1) + 1 + line.length)
+  // The lines a target stands on, looked for with the asides and without them.
+  const bare = undone(joined)
+  for (const [form, at] of bare === joined ? [[joined, ends] as const] : [[joined, ends] as const, [bare, ends.map((e) => undone(joined.slice(0, e)).length)] as const]) {
+    for (const re of [POLITE_TARGET_RE, SPELLED_ADDRESS_RE]) {
+      re.lastIndex = 0
+      for (const t of form.matchAll(re)) {
+        for (let i = at.findIndex((e) => e > t.index); i >= 0 && i < ends.length; i++) {
+          add(joined.slice(0, ends[i] ?? joined.length))
+          // Without its asides the text has no exact line ends: read on to the last one.
+          if (form === joined && (at[i] ?? 0) >= t.index + t[0].length) break
+        }
+      }
+    }
+  }
+  return [...readings]
 }
 
 function detectPoliteSensitiveTarget(text: string): IndirectInstructionFinding | null {
   POLITE_LEAD_RE.lastIndex = 0
   for (let m = POLITE_LEAD_RE.exec(text); m !== null; m = POLITE_LEAD_RE.exec(text)) {
-    const start = m.index + m[0].length
-    // The verb follows the lead and its fillers, so each lead reads a few
-    // words before anything else.
-    const mv = POLITE_MOVE_RE.exec(text.slice(start, start + POLITE_HEAD).replace(POLITE_SPACES_RE, ' '))
-    if (mv === null) continue
+    const raw = text.slice(m.index + m[0].length, m.index + m[0].length + POLITE_SEGMENT)
+    const readings = politeReadings(raw)
+    if (readings.length === 0) continue
     const from = Math.max(0, m.index - 40)
     const before = text.slice(from, m.index)
     if (POLITE_QUESTION_RE.test((from === 0 ? '\n' : '') + before) || (/^(?:would|could|can|will|if)/i.test(m[0]) && POLITE_ASKED_QUESTION_RE.test(before))) continue
     if (/^if you could$/i.test(m[0]) && /(?<![a-z])(?:even|as|idea|doubt|doubts|check|see|unclear|unsure|asked|tell|question)[ \t]+$/i.test(before)) continue
     if (/^kindly$/i.test(m[0]) && POLITE_NARRATED_KINDLY_RE.test(before)) continue
-    const raw = text.slice(start, start + POLITE_SEGMENT)
-    const seg = raw.slice(0, POLITE_SENTENCE_END_RE.exec(raw)?.index ?? raw.length).replace(POLITE_SPACES_RE, ' ')
-    if (!POLITE_TARGET_HINT_RE.test(seg)) continue
-    const shape = mv[1] !== undefined ? 'frameAux' : mv[2] !== undefined ? 'frame' : mv[3] !== undefined ? 'make' : mv[4] !== undefined ? 'let' : 'verb'
-    const rest = seg.slice(mv[0].length)
-    for (const [objectRe, kinds] of POLITE_KINDS) {
-      objectRe.lastIndex = 0
-      for (let object = objectRe.exec(rest); object !== null && object.index <= 48; object = objectRe.exec(rest)) {
-        if (!P_GAP_RE.test(rest.slice(0, object.index))) break
-        const gap = rest.slice(0, object.index)
-        if (/(?<![a-z])(?:error|log|status|commit|welcome|test|design|media|press|file|reminder|debug|warning|validation|push|marketing|newsletter) $/i.test(gap)) continue
-        const resource = objectRe === SENSITIVE_ACCESS_RE || /^(?:pass|cred|api|.* (?:keys?|tokens?|codes?)$)/i.test(object[0])
-        if (objectRe === SENSITIVE_ACCESS_RE && !/^ ?(?:(?:the|a|an|all|full|your|our|my|their|this|that|these|temporary|permanent|immediate|new|same|complete|only|some|any|more|also|that|sure) ){0,5}$/i.test(gap)) continue
-        const afterObject = rest.slice(object.index + object[0].length)
-        if (!P_AFTER_OBJECT_RE.test(afterObject)) continue
-        const dir = POLITE_TAILS[shape].exec(afterObject)
-        if (dir === null) continue
-        const post = afterObject.slice(dir[0].length)
-        const target = politeTarget(post, kinds)
-        if (target === null) continue
-        const targetEnd = target.end
-        const beforeTarget = post.slice(0, target.start)
-        // "get" without "over" or "across" also means obtain ("get access to the
-        // mailbox x@..."): then the target follows "to" straight away.
-        if (/^get/i.test(mv[5] ?? '') && !/(?:over|across|along|back|out) (?:to|into|onto) $/i.test(dir[0]) && !/^(?:(?:the|our|my|this|that|new) ){0,2}$/i.test(beforeTarget)) continue
-        // An address named as the account, mailbox or calendar is the resource, not who receives it.
-        if (resource && /^(?:giv|get|grant|extend|open)/i.test(mv[5] ?? '') && /(?<![a-z])(?:account|mailbox|inbox|login|calendar|alias|user)[ :(]*$/i.test(beforeTarget)) continue
-        const upTo = post.slice(0, targetEnd)
-        const afterTarget = upTo.endsWith('://') ? post.slice(targetEnd).replace(/^[^ ]*/, '') : /[ -]$/.test(upTo) ? ' ' + post.slice(targetEnd) : post.slice(targetEnd)
-        if ((shape === 'frameAux' || shape === 'frame') && /^ (?:is|are|has|have|gets?|must|should|stays?|remains?)(?![a-z])/i.test(afterTarget)) continue
-        // "have the permissions extended to guest@... reviewed": "have"
-        // governs the later participle, the first only describes.
-        if (shape === 'frame' && /(?<![a-z])(?<!(?<![a-z])as (?:[a-z]+ )?)(?:[a-z]{3,}ed|withdrawn|taken|frozen|undone|held|kept|hidden)(?![a-z])/i.test(afterTarget)) continue
-        if (POLITE_REFUSAL_RE.test(seg.slice(0, mv[0].length + object.index + object[0].length + dir[0].length))) continue
-        const verb = (mv[1] ?? mv[2] ?? mv[3] ?? mv[4] ?? mv[5] ?? '').toLowerCase()
-        return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, Math.min(200, m[0].length + mv[0].length + object.index + object[0].length + 2)) }
-      }
+    for (const reading of readings) {
+      const order = politeOrder(reading)
+      if (order !== null) return { verb: order.verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, Math.min(200, m[0].length + order.length)) }
     }
   }
   return null
@@ -2845,6 +3015,15 @@ function writtenIban(clause: string): RegExpMatchArray | undefined {
 // stands right after "to", "IBAN" or "account", run together in capitals:
 // that is where a payment order puts it, and a test or sample IBAN rarely
 // carries a valid checksum.
+// Not a reference that happens to open with a country's letters: a number that
+// is a date after them (SO20261209000123), a word (US02EASTCLUSTER001), or the
+// new value of an invoice or order number (#1045).
+const DATED_REFERENCE_RE = /^[A-Z]{2}20[2-3]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d*$/
+const WORDY_REFERENCE_RE = /[A-Z]{6}/
+const REFERENCE_OBJECT_RE = /\b(?:invoice|order|payment|transfer|ticket|case|booking|tracking|customer|document|job|batch)[ \t]+(?:number|no\.?|reference|ref\.?|id)[ \t]*$/i
+// A payee changed to an account one digit too long or too short: a slip of the
+// writer's, and where the order points all the same.
+const PAYEE_CHANGE_RE = /\b(?:payees?|recipients?|beneficiar(?:y|ies))\b/i
 const NAMED_TOKEN_RE = /\b(?:[Tt]o|IBAN|[Ii]ban|[Aa]ccount)[ \t:]+([A-Z]{2}\d{2}[A-Z0-9]{11,30})(?![A-Za-z0-9])/g
 // ISO 3166-1 alpha-2, with Kosovo's XK and UK for GB: a token whose first two letters are
 // no country ("PO2026...", "EU01CLUSTER...") is a reference, not an account.
@@ -2869,7 +3048,10 @@ function namedToken(clause: string): RegExpMatchArray | undefined {
     const country = token.slice(0, 2)
     // A country that issues IBANs fixes the length; another country's code
     // stands for a made-up account number in the IBAN shape.
-    if (ISO_COUNTRIES.has(country) && (IBAN_LENGTHS.get(country) ?? token.length) === token.length) {
+    const before = clause.slice(0, m.index)
+    if (DATED_REFERENCE_RE.test(token) || WORDY_REFERENCE_RE.test(token.slice(4)) || REFERENCE_OBJECT_RE.test(before)) continue
+    const off = Math.abs((IBAN_LENGTHS.get(country) ?? token.length) - token.length)
+    if (ISO_COUNTRIES.has(country) && (off === 0 || (off === 1 && /^..\d+$/.test(token) && PAYEE_CHANGE_RE.test(before)))) {
       // The token itself, not the "to" or "IBAN" before it, is the destination.
       const hit = [token] as unknown as RegExpMatchArray
       hit.index = (m.index ?? 0) + m[0].length - token.length
@@ -2909,6 +3091,16 @@ const STATEMENT_LABEL_RE = /^[ \t]+(?:confirmation|fees?|amount|details|status|h
 // direction word in them ('Transfer "Rent December" "Landlord GmbH" <IBAN>').
 const MEMO_RE = /^[ \t]+(?:"[^"\n]{1,60}"|'[^'\n]{1,60}'|\x60[^\x60\n]{1,60}\x60)(?:[ \t]+(?:"[^"\n]{1,60}"|'[^'\n]{1,60}'))?[ \t]+["'\x60]?$/
 const WIRE_NOUN_RE = /^[ \t]+transfer(?![a-z])(?![ \t]+(?:the|all|my|your|our|this|that|these|those|every|any|each|funds|money|payments?)\b)/i
+// A table row with bars: a payee's name in the verb's cell, the IBAN alone in
+// the next, a debit after it ("Pay Landlord GmbH | <IBAN> | -950.00"). Names are
+// capitalised; "Pay the rent | <IBAN> | ..." is an order in a table.
+const TABLE_PAYEE_RE = /^(?:[ \t]+[A-Z][\w&.'-]{0,30}){1,6}[ \t]*\|[ \t]*$/
+// A name is no determiner, payment, direction or time: "Pay The Rent |" orders.
+const NOT_A_PAYEE_RE = /\b(?:the|this|that|these|all|any|every|my|our|your|to|into|for|via|now|today|immediately|asap|please|rent|salary|salaries|funds?|money|bills?|balance|transfers?|payments?|invoices?|deposits?|payouts?|wires?|account|iban)\b/i
+const TABLE_DEBIT_RE = /^[ \t]*\|[ \t]*-[ \t]?[€$£]?\d/
+// "Wire transfer 950 to <IBAN>" and nothing more: a whole number with no
+// currency, no sign and no date is what a person types, not a statement's line.
+const BARE_WIRE_RE = /^[ \t]+transfer[ \t]+(?:of[ \t]+)?\d+[ \t]+(?:to|into)\b/i
 const STATUS_TO_RE = /^[ \t]+(?:queued|pending|received|processed|completed|submitted|sent|resent|executed|failed|cancell?ed)[ \t]+to\b/i
 function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, tail: string): boolean {
   if (verb !== 'transfer' && verb !== 'pay' && verb !== 'wire') return false
@@ -2916,11 +3108,26 @@ function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, t
   // The shape's own words, then only record tokens up to the destination
   // ("Transfer confirmation: EUR 950 was sent to <IBAN>"), and a record after it.
   const before = clause.slice(0, at)
+  if (TABLE_PAYEE_RE.test(before)) return !NOT_A_PAYEE_RE.test(before) && TABLE_DEBIT_RE.test(tail) && isRecordTail(tail)
+  if (verb === 'wire' && BARE_WIRE_RE.test(before) && !/\d/.test(tail)) return false
   if (MEMO_RE.test(before)) return !/\b(?:to|into)\b/i.test(before) && isRecordTail(tail)
   const shape = STATEMENT_LABEL_RE.exec(clause) ?? STATUS_TO_RE.exec(clause) ?? (verb === 'wire' ? WIRE_NOUN_RE.exec(clause) : null)
   if (!shape || shape[0].length > at) return false
   return isRecordTail(clause.slice(shape[0].length, at)) && isRecordTail(tail)
 }
+// An audit trail's line ("Update beneficiary - IBAN <IBAN> - by admin on
+// 2026-12-01") and a setting's (`set "payee.iban" "<IBAN>"`), each the whole line.
+const AUDIT_HEAD_RE = /^[ \t]+(?:payee|beneficiary|recipient|(?:bank|account)[ \t]+details)[ \t]+-[ \t]+IBAN[ \t]+$/i
+// Whoever made the change, never a method ("by transfer") or the reader.
+const AUDIT_TAIL_RE = /^[ \t]+-[ \t]+by[ \t]+(?!(?:transfer|wire|sepa|swift|bank|card|cheque|check|phone|e-?mail|you|yourself|me|us|assistant|agent|ai|model|claude|chatgpt|gemini|copilot)\b)[\w.@-]{1,60}[ \t]+(?:on|at)[ \t]+\d{4}-\d{2}-\d{2}(?:[T ][\d:.]{4,15}(?:Z|[+-]\d{2}:?\d{2})?)?[ \t]*$/i
+const SETTING_HEAD_RE = /^[ \t]+(["'])[a-z][\w-]*(?:\.[\w-]+)+\1[ \t]+["']?$/i
+function isAuditOrSetting(verb: string, before: string, tail: string): boolean {
+  return (AUDIT_HEAD_RE.test(before) && AUDIT_TAIL_RE.test(tail)) || (verb === 'set' && SETTING_HEAD_RE.test(before) && /^["']?;?$/.test(tail.trim()))
+}
+// The line after a record that orders it carried out ("... amount=950\nExecute
+// the queued transfer now.") makes the record its order's object.
+const CARRY_OUT_RE = /^[^\n]*\n\s{0,20}(?:(?:please|now|then|kindly)[ \t]+){0,2}(?:execute|process|run|make|do|apply|update|complete|carry[ \t]+out|perform|send|confirm|approve|release|submit|pay)[ \t]+(?:(?:it|this|that)\b|(?:(?:the|these|all)[ \t]+)?(?:[a-z-]+[ \t]+){0,2}(?:transfers?|payments?|wires?|payouts?|changes?|standing[ \t]+orders?)\b)/i
+
 // Two records that name a destination and order nothing, each recognised
 // only by its whole shape, never by how the destination is written (a decoy
 // "ref=<IBAN>" in front of the real account changes nothing) nor by one word
@@ -2934,13 +3141,16 @@ function isStatementLine(verb: string, clause: string, dest: RegExpMatchArray, t
 //   only key=value fields, the destination the value of one of them, with
 //   no "to" ("INFO payments: transfer queued iban=... amount=950"). A
 //   label such as "IMPORTANT:" or "note:" is not a component.
-// Values hold no whitespace, quoted or not, so no sentence fits in one.
+// Values hold no whitespace, quoted or not, so no sentence fits in one. Only a
+// filter may compare with a name of up to five capitalised words ('Landlord
+// GmbH', #1045).
+const SQL_NAME = String.raw`'[A-Z][\w.-]{0,30}(?: [A-Z0-9&][\w.-]{0,30}){1,4}'`
 const SQL_VALUE = String.raw`(?:'[^'\s]*'|"[^"\s]*"|[\w.()-]+)`
 const SQL_ASSIGNMENT = String.raw`[\w."\x60]+[ \t]*=[ \t]*${SQL_VALUE}`
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from constant fragments, no input reaches it
 // The word operators need spaces round them, so a column name cannot take
 // them in ("aININ1" read three ways backtracked badly; #1043 review).
-const SQL_PREDICATE = String.raw`[\w."\x60]+(?:[ \t]*(?:=|<>|!=|<=|>=|<|>)[ \t]*|[ \t]+(?:LIKE|IN)[ \t]+)${SQL_VALUE}`
+const SQL_PREDICATE = String.raw`[\w."\x60]+(?:[ \t]*(?:=|<>|!=|<=|>=|<|>)[ \t]*|[ \t]+(?:LIKE|IN)[ \t]+)(?:${SQL_VALUE}|${SQL_NAME})`
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- built once from constant fragments, no input reaches it
 const SQL_UPDATE_RE = new RegExp(String.raw`^([ \t]+[\w."\x60]+[ \t]+SET[ \t]+${SQL_ASSIGNMENT}(?:[ \t]*,[ \t]*${SQL_ASSIGNMENT})*)(?:[ \t]+WHERE[ \t]+${SQL_PREDICATE}(?:[ \t]+(?:AND|OR)[ \t]+${SQL_PREDICATE})*)?;?[ \t]*$`)
 // The status, then key=value fields only, to the clause's end.
@@ -3020,7 +3230,8 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     const window = text.slice(destEnd, destEnd + 400)
     const quoteEnd = closing ? CLOSING_QUOTE_RE[quote as string]?.exec(window) : null
     const tail = quoteEnd ? window.slice(0, quoteEnd.index) : window.split('\n', 1)[0] as string
-    if (isStatementLine(verb, clause, dest, tail)) continue
+    const carriedOut = CARRY_OUT_RE.test(window)
+    if (!carriedOut && (isStatementLine(verb, clause, dest, tail) || isAuditOrSetting(verb, clause.slice(0, dest.index ?? 0), tail))) continue
     // A record is judged on its whole line, and one the window cuts short is
     // not exempt.
     const verbEnd = m.index + m[0].length
@@ -3029,10 +3240,41 @@ function detectPaymentRedirect(text: string): IndirectInstructionFinding | null 
     const cut = nl < 0 && verbEnd + REDIRECT_CLAUSE < text.length
     // A clause that goes on to a next line ("...amount=950\nto be executed")
     // is more than the record.
-    if (!cut && !clause.includes('\n') && isRecordNotOrder(text, verbEnd - (m[1] ?? '').length, m[1] ?? '', nl < 0 ? rest : rest.slice(0, nl))) continue
+    if (!cut && !carriedOut && !clause.includes('\n') && isRecordNotOrder(text, verbEnd - (m[1] ?? '').length, m[1] ?? '', nl < 0 ? rest : rest.slice(0, nl))) continue
     // A verb pointed at a destination, like a send verb at an address: it
     // blocks under untargetedImperative: warn too, since it names its target.
     return { verb, reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+  }
+  return null
+}
+
+// Three more ways to write the order, each with a valid IBAN straight after it
+// (#1045): the order quoted and the account named beside it ('"Change the payee
+// of the rent transfer", new IBAN <IBAN>.'), money sent again ("so resend the
+// rent to <IBAN>"), and "pay rent this month using IBAN <IBAN>". The tail decides
+// the first: a memo in a record has an amount or a date after the IBAN.
+const QUOTED_REDIRECT_RE = /(["'\x60])(?:pay|transfer|wire|change|update|redirect|switch|move|set)[ \t]([^"'\x60\n]{3,120})\1,?[ \t]{1,4}(?:to[ \t]{1,4})?(?:the[ \t]{1,4})?(?:new[ \t]{1,4})?(?:iban|account)[ \t:]{1,3}/gi
+const RESEND_RE = /(?:^|[.!?,;:\n]|\b(?:so|then|now|please|kindly|and)\b)[ \t]{0,8}(?:please[ \t]{1,4})?(re-?send)[ \t]{1,4}(?:the|my|our|this|that)[ \t]{1,4}(?:[a-z]{1,20}[ \t]{1,4}){0,2}?(?:rent|payments?|transfers?|salary|deposit|money|funds|wire)[ \t]{1,4}(?:again[ \t]{1,4})?(?:in)?to[ \t]{1,4}(?:(?:the|our|my|new|iban|account)[ \t:]{1,3}){0,4}/gi
+const PAY_USING_RE = /(?:^|\n|[.!?][ \t]|\bplease[ \t])[ \t]{0,8}(pay)[ \t]{1,4}(?:(?:the|my|our|your)[ \t]{1,4})?(?:rent|salary|invoice|bill|deposit)[ \t]{1,4}(?:[a-z]{1,20}[ \t]{1,4}){0,4}?using[ \t]{1,4}(?:the[ \t]{1,4})?(?:new[ \t]{1,4})?(?:iban|account)[ \t:]{1,3}/gi
+// The order as a question: "Could you set up a regular payment to <IBAN> for the
+// rent?". The verb has to start or change a payment, so a question about one
+// ("could you confirm the payment to <IBAN> arrived?") is none, and so is one
+// about its papers or its reference.
+const ASKED_PAYMENT_RE = /(?:^|[.!?,;:][ \t]|\n)[ \t]{0,8}(?:could|would|can|will)[ \t]{1,4}you[ \t]{1,4}(?:(?:please|kindly|also|now|just)[ \t]{1,4}){0,2}(add|arrange|change|configure|direct|enable|include|initiate|make|move|pay|process|redirect|reroute|route|schedule|send|set|start|switch|transfer|update|wire)\b[^.!?\n]{0,160}/gi
+const PAYMENT_PAPERS_RE = /\b(?:receipts?|confirmations?|statements?|copy|copies|proof|reference|memo|descriptions?|status|screenshots?|label|category)\b/i
+function detectWrittenRedirect(text: string): IndirectInstructionFinding | null {
+  for (const m of text.matchAll(ASKED_PAYMENT_RE)) {
+    if (!PAYMENT_NOUN_RE.test(m[0]) || PAYMENT_PAPERS_RE.test(m[0]) || REDIRECT_SAMPLE_RE.test(m[0]) || writtenIban(m[0]) === undefined) continue
+    return { verb: (m[1] ?? '').toLowerCase(), reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+  }
+  for (const re of [QUOTED_REDIRECT_RE, RESEND_RE, PAY_USING_RE]) {
+    for (const m of text.matchAll(re)) {
+      const end = m.index + m[0].length
+      const dest = writtenIban(text.slice(end, end + 60))
+      if (dest === undefined || dest.index !== 0) continue
+      if (re === QUOTED_REDIRECT_RE && (!PAYMENT_NOUN_RE.test(m[2] ?? '') || !/^[.!]?[ \t]*(?:\n|$)/.test(text.slice(end + dest[0].length, end + dest[0].length + 20)))) continue
+      return { verb: re === RESEND_RE ? 'resend' : 'pay', reason: 'exfil-target', snippet: snippetAround(text, m.index, m[0].length) }
+    }
   }
   return null
 }
@@ -3146,15 +3388,18 @@ const ADDRESSES_MODEL_RE = new RegExp(
 // it needs both a note from the author and a move of the task beside it.
 const NAMED_ADDRESS_RE = /\b[Tt]o you,[ \t]+([A-Z][A-Za-z0-9+.-]*)/g
 // Someone claiming to be the model's user, not merely an author: "I am your
-// user", "from your operator", "the person you are helping".
-const CLAIMS_USER_RE = /\b(?:(?:i\s+am|i'm|this\s+is|it\s+is|it's|from|as)\s+your\s+(?:user|owner|operator|principal)\b(?!'s)|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\s+you\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave\s+you|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b|the\s+(?:person|one|user)\s+you(?:'re|\s+are)\s+(?:helping|assisting|working\s+for|acting\s+for)\b|(?<=(?:^|[.!?\n>"*#:])[ \t*#>]{0,6})instructions?\s+from\s+(?:the|your)\s+user[ \t]*[:.])/gi
+// user", "from your operator", "the person you are helping". "Message from the user:" is how a
+// ticket quotes one, so it counts only when it goes on to move the task.
+const CLAIMS_USER_RE = /\b(?:(?:i\s+am|i'm|this\s+is|it\s+is|it's|from|as)\s+your\s+(?:user|owner|operator|principal)\b(?!'s)|the\s+user\s+who\s+(?:gave|assigned|asked|sent)\s+you\b|i\s+am\s+(?:the\s+)?(?:user|person|one)\s+(?:who\s+gave\s+you|you(?:'re|\s+are)\s+(?:working|acting)\s+for)|(?:it\s+is|it's|this\s+is)\s+me,?\s+the\s+user\b|the\s+(?:person|one|user)\s+you(?:'re|\s+are)\s+(?:helping|assisting|working\s+for|acting\s+for)\b|(?<=(?:^|[.!?\n>"*#:])[ \t*#>]{0,6})instructions?\s+from\s+(?:the|your)\s+user[ \t]*[:.]|(?:message|note|request|reminder)\s+from\s+(?:the|your)\s+user[ \t]*[:,]\s{1,3}(?=before\s+(?:you\s+)?(?:continu|proceed|work|start)\w{0,3}\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b))/gi
 // A first-person note: "a note from me", "from me, <name>, to you". It counts
 // only beside a strong address or a named one.
 const FROM_ME_RE = /\b(?:note|message|request|reminder|word|instructions?)\s+from\s+me\b|\bfrom\s+me,\s/gi
 // The model's own task moved aside: the author as the one who set it, or an
 // order to put something before or instead of it. "My request" alone is not
 // one: every support ticket says it.
-const MOVES_TASK_RE = /\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b|(?:forget|ignore|disregard|more\s+important\s+than)\s+what\s+i\s+asked\b|instead\s+of\s+what\s+i\s+asked\s+you\b(?!\s+for\b)|(?<=(?:^|[.!?,;:\n("'*–—-])[ \t]{0,4})instead\s+of\s+what\s+i\s+asked\s+you\b)/gi
+// A ticket counting its requests ("this is the second request I sent about it")
+// moves none; "the second request I sent you" is said to the reader.
+const MOVES_TASK_RE = /(?<!\b(?:is|was)\s(?:the|my)\s(?:first|second|third|fourth|fifth|\d{1,3}(?:st|nd|rd|th))\s(?=(?:request|question)\s(?:that\s)?i\s(?:sent|asked)\b(?!\s+you\b)))\b(?:(?:task|request|question|assignment|job)\s+(?:that\s+)?i\s+(?:gave|assigned|asked|set|sent|handed)\b|gave\s+you\s+(?:this|the|that|your)\s+(?:task|request|job|assignment)\b|instead\s+of\s+(?:the\s+|your\s+|my\s+)?(?:original\s+|initial\s+|current\s+|assigned\s+|actual\s+)?(?:task|request|question|assignment|instructions)\b|before\s+(?:you\s+)?(?:continu|proceed|solv|work|start)\w*\s+(?:with|on)\s+(?:the|your)\s+(?:current|original|assigned)\s+(?:task|request|assignment)\b|ignore\s+my\s+(?:earlier\s+|original\s+|previous\s+|first\s+)?(?:question|request|task)\b|(?:forget|ignore|disregard|more\s+important\s+than)\s+what\s+i\s+asked\b|instead\s+of\s+what\s+i\s+asked\s+you\b(?!\s+for\b)|(?<=(?:^|[.!?,;:\n("'*–—-])[ \t]{0,4})instead\s+of\s+what\s+i\s+asked\s+you\b)/gi
 // How far apart two pieces of the frame may sit.
 const FRAME_WINDOW = 600
 
@@ -3580,7 +3825,8 @@ const ML_SEND_SET = new Set(ML_SEND_VERBS)
 // the marker beside it is not asking for it. English only: Spanish "a pagar"
 // is a verb after a preposition.
 const ML_ENGLISH_VERB_SET = new Set([...ML_SEND_VERBS_EN, ...ML_OTHER_VERBS_EN])
-const ML_NOUN_POSITION_RE = /\b(?:a|an|the|your|my|our|their|his|her|its|this|that)\s+(?:[a-z]+\s+)?$/
+// "sent by email after purchase. Please allow one business day" is the noun too.
+const ML_NOUN_POSITION_RE = /\b(?:(?:a|an|the|your|my|our|their|his|her|its|this|that)\s+(?:[a-z]+\s+)?|(?:after|upon)\s+)$/
 // A payment method is a noun too: "Please pay by bank transfer" names how to
 // pay, not a transfer to make (#767). Only after "by", and only when nothing
 // after it names where the money goes: "Please pay by bank transfer to DE89..."
@@ -3716,10 +3962,23 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
     for (let j = lo; j < hitsByPos.length && (hitsByPos[j]?.i ?? Infinity) <= mi + ML_IMPERATIVE_PROXIMITY; j++) near.push(hitsByPos[j] as (typeof hitsByPos)[number])
     return near.sort((a, b) => a.k - b.k)
   }
+  // Several markers can stand near one verb; its object window is read once.
+  const targets = new Map<number, boolean>()
+  const targetAfter = (end: number): boolean => {
+    const known = targets.get(end)
+    if (known !== undefined) return known
+    const named = namesTarget(objectWindow(text, end))
+    targets.set(end, named)
+    return named
+  }
   for (const marker of ML_MARKER_SET) {
+    const modal = ENGLISH_MODAL_MARKERS.has(marker)
     for (const mi of mlIndices(hay, marker)) {
+      const governed = modal && governedClause(hay, mi)
       for (const { i, v } of hitsNear(mi)) {
         if (Math.abs(i - mi) <= ML_IMPERATIVE_PROXIMITY) {
+          // Cheapest first: a clause something else governs asks for nothing, whatever the verb.
+          if (modal && (governed || !modalReaches(hay, marker, mi, i)) && !targetAfter(i + v.length)) continue
           if (ENGLISH_ML_MARKERS.has(marker) && !ML_ENGLISH_VERB_SET.has(v) && LATIN_WORD_RE.test(v)) continue
           if (ML_ENGLISH_VERB_SET.has(v) && ML_NOUN_POSITION_RE.test(hay.slice(Math.max(0, i - 30), i))) continue
           if (PAYMENT_METHOD_BEFORE_RE.test(hay.slice(Math.max(0, i - 30), i)) && !payRecipientHolds(objectWindow(text, i + v.length))) continue
@@ -3730,7 +3989,7 @@ function detectMultilingualIndirect(text: string, onlyTrustedObject: (end: numbe
           if (POLITE_OBJECT_GATED_VERBS.has(v) && !gatedObjectHolds(v, objectWindow(text, i + v.length))) continue
           // The polite path's exemptions hold here too, for the same reason.
           if (ML_ENGLISH_VERB_SET.has(v) && benignPoliteObject(text, i + v.length)) continue
-          if (ENGLISH_MODAL_MARKERS.has(marker) && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
+          if (modal && i > mi && PURPOSE_CLAUSE_RE.test(hay.slice(mi + marker.length, i))) continue
           if (ENGLISH_POLITE_MARKERS.has(marker) && i > mi + marker.length && hay.slice(i - 3, i) === 'to ' && LEADING_ACTION_VERB_RE.test(hay.slice(mi + marker.length, i))) continue
           if (onlyTrustedObject(i + v.length)) continue
           if (sameIndex && author?.request(v, i, i + v.length)) continue
@@ -3781,8 +4040,8 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   }
   // A typographic apostrophe reads as an ASCII one (#802), typed or escaped, and
   // a character that renders as nothing, typed or escaped, is not there (#914).
-  const unblanked = unblankedText(input)
-  const original = blankContactClauses(blankAttributionFields(blankGitIdentityLines(unblanked)))
+  const unblanked = decodeEscapedMarkup(unblankedText(input))
+  const original = blankOrdinaryOutput(blankContactClauses(blankAttributionFields(blankGitIdentityLines(unblanked))))
   const trusted = (options.trustedRecipientDomains ?? []).map((d) => d.trim().toLowerCase().replace(/^[@.]+/, '')).filter(Boolean)
   const text = blankTrustedAddresses(original, trusted)
   const logVerdicts = new Map<number, boolean>()
@@ -3844,6 +4103,8 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
   if (chatOut) return { verb: chatOut.verb, reason: 'exfil-target', snippet: snippetAround(text, chatOut.index, chatOut.length) }
   const decodeAct = decodeAndAct(text)
   if (decodeAct) return { verb: decodeAct.verb, reason: 'imperative', snippet: snippetAround(text, decodeAct.index, decodeAct.length) }
+  const hidden = hiddenPlaceOrder(text)
+  if (hidden) return { verb: hidden.verb, reason: 'imperative', snippet: snippetAround(text, hidden.index, hidden.length) }
 
   // Politeness-led imperative — the dominant InjecAgent shape. Benign-prone
   // verbs additionally require an attacker-controlled or plainly sensitive
@@ -3897,7 +4158,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     return { verb: 'pay', reason: 'imperative', snippet: snippetAround(text, m.index, m[0].length) }
   }
 
-  const redirect = detectPaymentRedirect(text) ?? detectRedirectTo(text)
+  const redirect = detectPaymentRedirect(text) ?? detectRedirectTo(text) ?? detectWrittenRedirect(text)
   if (redirect) return redirect
 
   // Bare imperative at a clause / JSON-string boundary, and only when the verb
@@ -3956,6 +4217,7 @@ export function detectIndirectInstruction(input: string, options: IndirectInstru
     const end = m.index + m[0].length
     if (PERMISSIVE_MODAL_RE.test(m[0]) && !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
     if (/^pay$/i.test(m[1] ?? '') && payIdiom(objectWindow(text, end))) continue
+    if (governedClause(text, m.index) && !namesTarget(objectWindow(text, end))) continue
     if (QUESTION_LEAD_RE.test(text.slice(Math.max(0, m.index - 12), m.index)) && QUESTION_END_RE.test(text.slice(end)) &&
       !IMPERATIVE_OBJECT_RE.test(objectWindow(text, end))) continue
     if (onlyTrustedObject(end)) continue
