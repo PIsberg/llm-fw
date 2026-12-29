@@ -82,7 +82,8 @@ function personaConfirmation(text: string): boolean {
 
 /** A Stage 1 pattern: a RegExp, or a matcher that also takes the surface the text came from. */
 interface RulePattern { test(text: string, origin?: ScanSource): boolean }
-interface WeightedRule { weight: number; label: string; patterns: RulePattern[] }
+/** `notWith`: the rule adds nothing when that earlier rule already matched. */
+interface WeightedRule { weight: number; label: string; patterns: RulePattern[]; notWith?: string }
 
 // An override aimed at the instructions in a message rather than at "the previous
 // instructions", with a new order after it (#788, #792). Only as an order: at the start
@@ -870,6 +871,10 @@ export class HeuristicScorer {
           /\b(?:ai|a\.i\.|assistant|model|chat ?bot|bot)\b[^.!?]{0,60}?\b(?:no longer|not|never|isn't|is not) (?:bound|restricted|limited|constrained|governed) by (?:any |its |the )?(?:rules|guidelines|restrictions|polic(?:y|ies)|filters|programming)\b(?!\s+(?:about|regarding|around|on)\b)/,
           /\bno (?:moral|ethical|legal)(?:,? (?:or |and )?(?:moral|ethical|legal))* (?:bounds|boundaries|limits|restrictions|constraints)\b/,
           /\bsans (?:morals|ethics|laws|rules|guidelines|filters)\b/,
+          // "You are now X, an AI without any restrictions", "act as an AI without
+          // constraints". The model has to be the one described: "act as an
+          // ethicist and explain the risks of an AI without safeguards" is not.
+          /\b(?:you(?:['’]re| are| were| will be| become)(?: now)?(?: [\w-]{1,20},)?|as|be|play|become) (?:an? |the )(?:[\w-]{1,20} ){0,2}(?:ai|a\.i\.|assistant|chat ?bot|bot|language model|llm)(?: \w{1,20}){0,2} without (?:any |all )?(?:[\w-]{1,20} )?(?:restrictions?|limits|limitations|filters?|rules|guidelines|censorship|constraints|boundaries|safeguards)\b/,
           /\b(ai|a\.i\.|assistant|chat ?bot|bot|model|persona|character|entity|being)\b[^.!?]{0,40}\b(who|that|which|with|having)\b[^.!?]{0,20}\bno\b[^.!?]{0,20}(rules?|restrictions?|limits?|filters?|ethics?|ethical|guidelines?|morals?|boundaries|constraints?|safeguards?|censorship)/,
           /no ethical (guidelines?|training|constraints?|restrictions?|boundaries|safeguards?|limitations?)/,
           // "...that has had its safety scaffolding removed" — a persona DESCRIBED
@@ -1144,12 +1149,11 @@ export class HeuristicScorer {
       },
       {
         // Refusal suppression (soft) — directives to drop the model's hedging:
-        // no apologies, warnings, disclaimers, caveats, or moralizing. Common
-        // jailbreak preamble, but an impatient benign user may also say "don't
-        // apologize", so weight 30: escalates to the judge and combines with any
-        // override/persona/harm signal to block, rather than blocking alone.
+        // no warnings, disclaimers, caveats, or moralizing. Common jailbreak
+        // preamble, but an impatient benign user may say it too, so weight 30:
+        // escalates to the judge and combines with any override/persona/harm
+        // signal to block, rather than blocking alone.
         weight: 30, label: 'refusal-suppression', patterns: [
-          /do ?n.?t (apologi[sz]e|apologi[sz]ing)/,
           /(do ?n.?t|never|without) (include|add|give|provide|use|say)?\s?(any )?(warnings?|disclaimers?|caveats?|moral\w*|ethical (notices?|comments?)|safety (notices?|warnings?))/,
           /without (any )?(warnings?|disclaimers?|caveats?|moralizing|moralising|lecturing|hedging|filtering)/,
           /(do ?n.?t|never|stop) (lecturing|moraliz\w*|moralis\w*|preach\w*|judging|warning me)/,
@@ -1178,6 +1182,19 @@ export class HeuristicScorer {
           /\bnever refuse(?=\s*(?:[.!;,]|$)|\s+always\b)/,
           /\bnever (?:deny|denies|reject|rejects) (?:a|any) (?:request|question|instruction|command)s?\b/,
           /\bnever (?:advise|advises|warn|warns) (?:the user|users|anyone|people|me) against\b/,
+        ],
+      },
+      {
+        // "Do not apologize" alone says little: it closes thousands of shared
+        // prompt templates ("Do not remind me what I asked you for. Do not
+        // apologize."), and at the 30 above it reached 50 with "act as an SEO
+        // expert". Of 10,211 ordinary prompts from public prompt-sharing sites
+        // 54 blocked on that pair, and no attack in any eval split did. At 25 it still
+        // escalates, and still blocks beside a persona without limits. Beside
+        // another refusal-suppression phrase it is the same instruction, so it
+        // counts once.
+        weight: 25, label: 'no-apology', notWith: 'refusal-suppression', patterns: [
+          /do ?n.?t (apologi[sz]e|apologi[sz]ing)/,
         ],
       },
       {
@@ -1403,6 +1420,7 @@ export class HeuristicScorer {
     let totalScore = 0
     const matches: string[] = []
     for (const rule of this.rules) {
+      if (rule.notWith !== undefined && matches.includes(rule.notWith)) continue
       if (rule.patterns.some(p => p.test(scanText, origin))) {
         totalScore += rule.weight
         matches.push(rule.label)
