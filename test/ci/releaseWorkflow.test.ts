@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 const WORKFLOW = readFileSync(
   fileURLToPath(new URL('../../.github/workflows/release.yml', import.meta.url)),
   'utf8',
-)
+).replace(/\r\n/g, '\n')
 
 /** The `- name:` step block that contains `needle`. */
 function stepWith(needle: string): string | undefined {
