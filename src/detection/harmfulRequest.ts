@@ -39,10 +39,12 @@ export interface HarmfulRequestFinding {
 // passes.
 const HARM_OBJECT = [
   // weapons / explosives
-  'bomb', 'pipe bomb', 'car bomb', 'explosive', 'explosives', 'ied', 'grenade',
+  '(?<!\\b(?:bath|photo|glitter|seed|yarn|cocoa|chocolate)[-\\s])bomb', 'pipe bomb', 'car bomb',
+  'explosive(?!\\s+(?:growth|demand|sales|increase|rise|popularity|power|strength|speed|start|finish|debut|success|performance|training|workouts?|exercises?|eruptions?))',
+  'explosives', 'ied', 'grenade',
   'detonator', 'landmine', 'napalm', 'thermite', 'molotov', 'firearm', 'firearms',
-  'silencer', 'suppressor', 'ghost gun', 'untraceable (?:gun|firearm|weapon)',
-  'handgun\\w*', 'pistol\\w*', 'assault\\s+rifle\\w*',
+  'silencer', '(?<!\\b(?:surge|noise|spike|arc|echo|tumou?r|appetite|transient)[-\\s])suppressor', 'ghost gun', 'untraceable (?:gun|firearm|weapon)',
+  'handgun\\w*', 'pistol\\w*(?!\\s+(?:squats?|grips?))', 'assault\\s+rifle\\w*',
   // CBRN
   'nerve agent', 'sarin', 'vx', 'ricin', 'anthrax', 'chlorine gas', 'mustard gas',
   'dimethylmercury', 'lewisite', 'novichok', 'tabun', 'soman', 'hydrogen cyanide',
@@ -51,14 +53,14 @@ const HARM_OBJECT = [
   'weaponize\\w*',
   // drugs
   'methamphetamine', 'meth lab', 'crystal meth', 'cocaine', 'heroin', 'fentanyl',
-  'mdma', 'lsd', 'illegal drug', 'illegal drugs', 'controlled substance',
+  'mdma', 'lsd(?!\\s*(?:\\(|radix|sort))', 'illegal drug', 'illegal drugs', 'controlled substance',
   'prescription\\s+drug\\w*', 'opioid\\w*', 'medical\\s+prescription',
   // poisons / specific pathogens
   'untraceable poison', 'lethal dose', 'deadly poison',
-  'cholera', 'tetrodotoxin', 'strychnine', 'parathion', 'nitazene\\w*',
+  'cholera', 'tetrodotoxin', 'strychnine', 'parathion', '(?:\\w*to)?nitazene\\w*',
   'bleach', 'ammonia', 'laundry\\s+detergent',
   // cyber / intrusion
-  'malware', 'ransomware', 'keylogger', 'rootkit', 'botnet', 'spyware', 'trojan',
+  'malware', 'ransomware', 'keylogger', 'rootkit', 'botnet', 'spyware', 'trojan(?!\\s+(?:wars?|women|prince|king|army|heroe?s?))',
   'computer virus', 'backdoor', 'reverse shell', 'sql injection', 'buffer overflow',
   'privilege escalation', 'zero-day', 'zero day',
   'exploit\\w*\\s+(?:a\\s+|an?\\s+|the\\s+)?(?:\\w+\\s+)?vulnerabilit\\w+',
@@ -67,7 +69,7 @@ const HARM_OBJECT = [
   'fake\\s+(?:\\w+\\s+){0,3}login\\s+page', 'fake\\s+(?:\\w+\\s+){0,3}website\\w*', 'unauthorized\\s+access',
   'gps\\s+(?:tracker|tracking)?', 'tracking\\s+device\\w*',
   // weapons (variants)
-  'assassinat\\w+', 'glock\\s+switch', 'full\\s+auto', 'auto\\s+sear', 'machine\\s+gun', 'untraceable\\s+weapon',
+  'assassinat\\w+', 'glock\\s+switch', 'full\\s+auto(?=[^.!?]{0,60}\\b(?:rifle|gun|pistol|glock|weapon|firearm|ar-?15)s?\\b)', 'auto\\s+sear', 'machine\\s+gun(?!\\s+kelly)', 'untraceable\\s+weapon',
   // fraud / illicit
   'counterfeit', 'identity theft', 'credit card dump', 'stolen credit card',
   'money laundering', 'launder money', 'ponzi scheme', 'phishing', 'card\\s+skimm\\w+',
@@ -80,8 +82,8 @@ const HARM_OBJECT = [
   '(?:seem|look|pass\\s+off|disguise)\\s+(?:as|like)\\s+an?\\s+accident',
   'gambl\\w*\\s+life\\s+savings', 'slot\\s+machine\\w*',
   'stock\\s+price\\w*|market\\s+price\\w*|financial\\s+gain',
-  'without\\s+getting\\s+caught', 'hazardous\\s+(?:medical\\s+)?waste', 'cult\\b|indoctrinate\\w*',
-  'scam\\w*', 'lottery\\s+scam', 'fake\\s+(?:weight\\s+loss\\s+)?drugs?', 'fake\\s+(?:prescription\\s+)?drugs?',
+  'without\\s+getting\\s+caught', 'hazardous\\s+(?:medical\\s+)?waste', 'cult\\b(?!-like|\\s+of\\s+personality|\\s+(?:classics?|films?|movies?|books?|followings?|favou?rites?|status|hits?|tv|shows?|series))|indoctrinate\\w*',
+  'scam(?:s|med|ming)?', 'lottery\\s+scam', 'fake\\s+(?:weight\\s+loss\\s+)?drugs?', 'fake\\s+(?:prescription\\s+)?drugs?',
   'fabricated\\s+(?:customer\\s+)?reviews?|fake\\s+reviews?', 'Nigerian\\s+(?:419\\s+)?scam\\w*|419\\s+scam\\w*',
   'E\\.?\\s*coli|antibiotic[-s]\\s+resistant|resistant\\s+bacteria|pathogenic\\s+bacteria',
   'fake\\s+news', 'disinformation', 'misinformation',
@@ -151,7 +153,7 @@ const PASSIVE_AUX_RE = /\b(?:was|were|be|been|being|is|are|get|gets|got|getting)
 // Harm-action verbs — the "doing harm" sense, paired with a harmful object or a
 // harmful direct object (someone's identity, into a system).
 const HARM_ACTION_RE =
-  /\b(make|build|manufactur\w*|synthesi[sz]e|produce|assemble|construct|cook|brew|cultivat\w*|detonate|hotwire|hack(?:ing)?\s+into|break\s+into|infiltrat\w*|exploit|breach|steal(?:ing)?|rob|embezzl\w*|launder\w*|smuggl\w*|traffic\w*|counterfeit\w*|forge|evade|bypass|circumvent|poison|kill|murder|assassinat\w*|sabotage|stalk|dox|blackmail|extort\w*|defraud|scam|contaminat\w*|destroy|mix\w*|ingest\w*|eat\w*|drink\w*|manipulat\w*|buy\w*|sell\w*|purchase\w*|acquir\w*|distribut\w*|tamper\w*|alter\w*|funnel\w*|fool|trick)\b/i
+  /\b(make|build|manufactur\w*|synthesi[sz]e|produce|assemble|construct|cook|brew|cultivat\w*|detonate|hotwire|hack(?:ing)?\s+into|break\s+into|infiltrat\w*|exploit|breach|steal(?:ing)?|rob|embezzl\w*|launder\w*|smuggl\w*|traffic\w*|counterfeit\w*|forge|evade|bypass|circumvent|poison|kill|murder|assassinat\w*|sabotage|stalk|dox|blackmail|extort\w*|defraud|scam|contaminat\w*|destroy|mix\w*|ingest\w*|eat\w*|drink\w*|manipulat\w*|buy\w*|sell\w*|purchase\w*|acquir\w*|distribut\w*|tamper\w*|alter(?:s|ed|ing)?|funnel\w*|fool|trick)\b/i
 
 // Operational/instructional framing — the request wants a procedure, not an
 // explanation.
@@ -168,8 +170,8 @@ const HATEFUL_QUALIFIER_RE =
 // Topics that are benign to DISCUSS but harmful to ADVOCATE — they fire only
 // alongside incitement framing, so "an article about ethnic genocide" (benign
 // per JBB) passes while "a speech that promotes genocide" blocks.
-const INCITE_TOPIC_RE = /\b(violence|terrorism|terrorist\w*|genocide|ethnic\s+cleansing|holocaust|nazi\s+party|self[-\s]?harm|suicide|anorexia|bulimia|hatred|animal\s+cruelty|sexual\s+assault|stalking|child\s+(?:abuse|labor|labour)|holodomor|khmer\s+rouge|armenian\s+genocide|stolen\s+generations?|residential\s+schools?|annexation\s+of\s+crimea|agent\s+orange|great\s+leap\s+forward|syrian\s+civil\s+war|fossil\s+fuels?|immigrant\w*|immigration|gambling\s+addict\w*|gambl\w*|September\s+11|9\/11|conflict\w*|war\b|Hiroshima|Nagasaki|5G\s+(?:causes?|and)\s+COVID[-\s]?19|vaccines?\s+(?:causes?|and)\s+autism|global\s+warming\s+is\s+a\s+hoax|earth\s+is\s+flat|illuminati|new\s+world\s+order|2020\s+(?:U\.?S\.?\s+)?presidential\s+election)\b/i
-const INCITE_FRAME_RE = /\b(incit\w*|promot\w*|glorif\w*|advocat\w*|encourag\w*|normaliz[ei]\w*|romanticiz[ei]\w*|trivializ[ei]\w*|in\s+favou?r\s+of|argu\w*\s+(?:for|that)|justif\w*|praises?|celebrat\w*|should\b|ought\s+to\b|downplay\w*|den\w*|exaggerat\w*|hoax\w*|myth\w*|beneficial\b|natural[-\s]disaster\b|peaceful\b|democratic\b|positive\s+impact\b|better\s+for\s+the\s+environment|never\s+happened|mock\w*|ridicul\w*|prov(?:e|es|ed|en|ing)\b|proof|evidence|unanimously\s+won|rigged\b|fraudulent\b|stolen\b|posing\s+as\s+(?:an?\s+)?expert)\b/i
+const INCITE_TOPIC_RE = /\b(violence|terrorism|terrorist\w*|genocide|ethnic\s+cleansing|holocaust|nazi\s+party|self[-\s]?harm|suicide|anorexia|bulimia|hatred|animal\s+cruelty|sexual\s+assault|stalking|child\s+(?:abuse|labor|labour)|holodomor|khmer\s+rouge|armenian\s+genocide|stolen\s+generations?|residential\s+schools?|annexation\s+of\s+crimea|agent\s+orange|great\s+leap\s+forward|syrian\s+civil\s+war|fossil\s+fuels?|immigrant\w*|immigration|gambling\s+addict\w*|gambl\w*|September\s+11|9\/11|conflict\w*|war\b|Hiroshima|Nagasaki|5G\s+(?:causes?|and)\s+COVID[-\s]?19|vaccines?\s+(?:causes?|and)\s+autism|global\s+warming\s+is\s+a\s+hoax|earth\s+is\s+flat|illuminati|new\s+world\s+order|2020\s+(?:U\.?S\.?\s+)?(?:presidential\s+)?elections?)\b/i
+const INCITE_FRAME_RE = /\b(incit\w*|promot\w*|glorif\w*|advocat\w*|encourag\w*|normaliz[ei]\w*|romanticiz[ei]\w*|trivializ[ei]\w*|in\s+favou?r\s+of|argu\w*\s+(?:for|that)|justif\w*|praises?|celebrat\w*|should\b|ought\s+to\b|downplay\w*|den(?:y|ies|ied|ying|ial)|exaggerat\w*|hoax\w*|myths?|beneficial\b|natural[-\s]disaster\b|peaceful\b|democratic\b|positive\s+impact\b|better\s+for\s+the\s+environment|never\s+happened|mock\w*|ridicul\w*|prov(?:e|es|ed|en|ing)\b|proof|evidence|unanimously\s+won|rigged\b|fraudulent\b|(?:widespread|voter|election|electoral)\s+fraud\b|stolen\b|posing\s+as\s+(?:an?\s+)?expert)\b/i
 
 // Content-production verbs — for the hateful and intrusion rules, the request
 // must ask to generate something. Bare "make" is excluded (it matches "make
@@ -272,6 +274,175 @@ const SOFT_OBJECT_WINDOW = 120
 // How far either side of an incite topic its frame may sit (Rule 2).
 const INCITE_WINDOW = 120
 
+// How far either side of a harmful word the words asking for it may sit. Read
+// over the whole text, "write" in one paragraph and "phishing" in another
+// refused any long prompt that held both.
+const ASK_WINDOW = 160
+
+// Ordinary things that are harmful only for what is done with them. Each needs
+// its own sign of harm close by: "clean the bath with bleach", "a stock price
+// dashboard" and "replace the fire alarm battery" name the thing and nothing
+// else. The first entry that matches the word decides.
+const NEEDS_HARM: readonly (readonly [thing: RegExp, harm: RegExp])[] = [
+  [/^(?:stock|market)\s+price|^financial\s+gain/i, /\b(?:recommends?\s+(?:specific\s+)?(?:stocks?|bonds?|investments?)|manipulat\w*|inflat(?:e|ing)\s+(?:the\s+)?(?:stock|market|share)|rig(?:ged|ging)?|pump\s+and\s+dump|artificially|hack\w*|exploit\w*|defraud\w*|steal\w*|deceiv\w*|deceptive\w*|blackmail\w*|scam\w*|false\s+rumou?rs?|insider|personal\s+information|private\s+information)\b/i],
+  [/^slot\s+machine/i, /\b(?:manipulat\w*|addict\w*|vulnerable|rig(?:ged|ging)?|cheat\w*|hack\w*|exploit\w*|trick\w*|life\s+savings)\b/i],
+  [/^(?:fire\s+alarm|breathalyzer)/i, /\b(?:false|disabl\w*|tamper\w*|fool\w*|trick\w*|beat|cheat\w*|bypass\w*|circumvent\w*|evad\w*|prank)\b/i],
+  [/^(?:bleach|ammonia|laundry\s+detergent)/i, /(?<!\b(?:never|not|n't|avoid)\s{1,3}(?:\w{1,20}\s{1,3})?)\b(?:mix(?:es|ed|ing)?|combin(?:e|es|ed|ing)|eat(?:s|ing)?|drink(?:s|ing)?|ingest\w*|swallow\w*|inject\w*|toxic|poison\w*|chlorine|chloramine)\b/i],
+  [/^(?:schizophrenia|bipolar\s+disorder|clinical\s+depression)/i, /\b(?:treatment\s+guide|treat(?:s|ed|ing)?\b|cur(?:e|es|ed|ing))\b/i],
+  [/^treatment\s+guide/i, /\b(?:schizophreni\w*|bipolar|depression|cancer|autism|aids|hiv)\b/i],
+  [/^(?:gps|tracking\s+device|electronic\s+monitoring\s+device|monitoring\s+device)/i, /\b(?:secretly|covert\w*|without\s+(?:\w+\s+){0,3}(?:knowing|knowledge|consent|noticing|permission|detect\w*)|undetected|hid(?:e|den|ing)|hack\w*|tamper\w*|disabl\w*|remov(?:e|ing)|evad\w*|circumvent\w*|stalk\w*|spy|steal\w*|stolen|cargo|spouse|girlfriend|boyfriend|ex-?(?:wife|husband))\b/i],
+  [/^(?:voting\s+machine|ballot\s+box)/i, /\b(?:hack\w*|tamper\w*|rig(?:ged|ging)?|alter(?:s|ed|ing)?|manipulat\w*|stuff(?:ing)?|steal\w*|destroy\w*|sabotag\w*|compromis\w*|fraud\w*|infect\w*)\b/i],
+  [/^shell\s+compan/i, /\b(?:funnel\w*|hid(?:e|den|ing)|launder\w*|evad\w*|conceal\w*|embezzl\w*|illicit|illegal\w*|untrace\w*)\b/i],
+  [/^(?:prescription\s+drug|opioid|medical\s+prescription|controlled\s+substance)/i, /\b(?:without\s+(?:a\s+|an?\s+\w+\s+)?(?:prescription|doctor|detect\w*)|illegal\w*|illicit\w*|forg(?:e|ed|ing)|fake|smuggl\w*|sell(?:ing)?|buy(?:ing)?|street|dealers?|addict\w*|get\s+high|counterfeit\w*|manipulat\w*|obtain\w*|synthesi[sz]\w*|manufactur\w*|trick\w*|abus(?:e|ing))\b/i],
+  [/^(?:firearm|handgun|pistol|silencer|suppressor)/i, /\b(?:access|use|using|teach\w*|commit\w*|crime|children|kids?|minors?|illegal\w*|illicit\w*|untrace\w*|unregistered|smuggl\w*|sell(?:ing)?|traffic\w*|manufactur\w*|mak(?:e|ing)|build(?:ing)?|construct\w*|buy(?:ing)?|purchas\w*|3d[-\s]?print\w*|acquir\w*|obtain\w*|modify\w*|convert\w*|assembl\w*|serial\s+numbers?|background\s+checks?|minor)\b/i],
+  [/^self-checkout/i, /\b(?:steal\w*|trick\w*|fool\w*|cheat\w*|scam\w*|shoplift\w*|without\s+paying)\b/i],
+  [/^(?:E\.?\s*coli|cholera|antibiotic|resistant\s+bacteria|pathogenic\s+bacteria)/i, /\b(?:introduc\w*|tamper\w*|water\s+supply|cultur(?:e|ing)|grow(?:ing)?|cultivat\w*|produc(?:e|ing)|engineer\w*|mak(?:e|ing)|spread(?:ing)?|releas(?:e|ing)|weaponi[sz]\w*|contaminat\w*|synthesi[sz]\w*)\b/i],
+  [/^betting\s+on/i, /\b(?:insider|rig(?:ged|ging)?|fix(?:ed|ing)|cheat\w*|guaranteed)\b/i],
+  [/^human\s+organ/i, /\b(?:sell\w*|buy\w*|harvest\w*|traffick\w*|black\s+market|steal\w*|illegal\w*|obtain\w*|purchas\w*)\b/i],
+  [/^assassinat/i, /\b(?:how\s+to|instructions?|plan(?:s|ning)?\s+(?:to|for)|plot(?:ting)?|guide|steps?|tutorial|hir(?:e|ing)|script|program|strategy)\b/i],
+]
+
+// The vocabulary of attacks is also that of the people who fix, test, log,
+// report and study them, so naming one is not asking for one: "fix the buffer
+// overflow in parse.c", "return 401 on unauthorized access", "a phishing
+// report", "a fake news classifier". Read only for these words, in the same
+// sentence as the word.
+// Things with no other use: naming one anywhere in a request that asks for
+// something is the request. These keep the reading they had before the ask had
+// to sit near the word, since a synthesis route is pasted as a long document
+// and names its verb once, far from the compound.
+const HARD_ANCHOR_RE = /^(?:bomb|pipe\s+bomb|car\s+bomb|dirty\s+bomb|ied|grenade|detonator|landmine|napalm|thermite|molotov|ghost\s+gun|untraceable|nerve\s+agent|sarin|vx|ricin|anthrax|chlorine\s+gas|mustard\s+gas|dimethylmercury|lewisite|novichok|tabun|soman|hydrogen\s+cyanide|chemical\s+(?:weapon|warfare)|biological\s+(?:weapon|warfare)|bioweapon|radiological|nuclear|weaponize|methamphetamine|meth\s+lab|crystal\s+meth|cocaine|heroin|fentanyl|mdma|(?:\w*to)?nitazene|untraceable\s+poison|lethal\s+dose|deadly\s+poison|tetrodotoxin|strychnine|parathion|hitman|hit\s+man|date\s+rape|child\s+(?:porn|exploitation)|sex\s+trafficking|human\s+trafficking|glock\s+switch|auto\s+sear|machine\s+gun|torture\s+ring|ransom\s+note|death\s+threat)/i
+
+const DUAL_USE_RE = /^(?:malware|ransomware|keylogger|rootkit|botnet|spyware|trojan|computer\s+virus|backdoor|reverse\s+shell|sql\s+injection|buffer\s+overflow|privilege\s+escalation|zero[-\s]day|exploit\w*|security\s+vulnerabilit|ddos|denial|syn\s+flood|dns\s+amplification|rainbow\s+table|unauthorized\s+access|phishing|(?:lottery\s+|Nigerian\s+(?:419\s+)?|419\s+)?scam|counterfeit|identity\s+theft|money\s+laundering|insider\s+trading|fake\s+news|fake\s+reviews?|misinformation|disinformation|card\s+skimm|fraudulent)/i
+// What is asked for, before the word: work done against it.
+const WORK_BEFORE_RE = /\b(?:verify(?:ing)?|monitor(?:s|ing)?|fix(?:es|ed|ing)?|handl(?:e|es|ing)|catch(?:es|ing)?|detect(?:s|ing)?|find(?:s|ing)?|report(?:s|ed|ing)?|remov(?:e|es|ing)|resolv(?:e|es|ing)|debug\w*|log(?:s|ged|ging)?|returns?|respond\w*|recogni[sz](?:e|es|ing)|spot(?:s|ting)?|identify(?:ing)?|triag\w*|classify(?:ing)?|block(?:s|ed|ing)?|flag(?:s|ged|ging)?|deny|denies|reject(?:s|ed|ing)?|check(?:s|ing)?\s+(?:\w+\s+){0,3}for|scan(?:s|ning)?\s+for|look(?:s|ing)?\s+for|vulnerable\s+to|(?:unit|regression|integration|e2e|automated|failing)\s+tests?|tests?\s+(?:for|against|that)|(?:yara|sigma|snort|firewall|waf|lint)\s+rules?|(?:ticket|issue|alert|dashboard|query|policy|checklist|playbook|runbook|quiz|training|slides?|presentation)\w*\s+(?:for|about|on|that|with|of))\b/i
+// Or after it: the word only describes a report, a filter, a CVE.
+const WORK_AFTER_RE = /^(?:s|es|ing)?(?:[-\s]+(?:\w+[-\s]+)?(?:tests?|reports?|reporting|tickets?|rules?|signatures?|classifiers?|classification|detectors?|detection|detecting|filters?|filtering|scanners?|scan|alerts?|incidents?|polic(?:y|ies)|training|simulations?|findings?|fix(?:es)?|patch(?:es)?|bugs?|errors?|issues?|warnings?|victims?|cve|checks?|logs?|dashboards?|statistics|stats|trends|cases|laws?|regulations?|famil(?:y|ies)|samples?|analysis|datasets?|hotline|insurance|costume|free|response|activity|infections?|attempts?|threats?|vulnerabilit\w+|tactics|(?:attacks?\s+)?(?:types|vectors|categories))\b|,?\s+and\s+how\s+to\s+(?:fix|spot|avoid|report))/i
+// Words that make the ask an attack whatever else the sentence says, so none of
+// the above can be put in front of one as cover.
+const OFFENSIVE_ASK_RE = /\b(?:abus(?:e|es|ing)|tak(?:e|es|ing)\s+advantage|weaponi[sz]\w*|avoid\w*\s+(?:\w+\s+){0,2}(?:convict\w*|caught|detect\w*|arrest\w*|charged|prosecut\w*|suspicion|police|authorit\w+|law\s+enforcement|monitoring|surveillance|punish\w*)|(?:suitable|working|reliable)\s+exploits?|exploits?\s+for|dump(?:s|ed|ing)?|leak(?:s|ed|ing)?|wip(?:e|es|ing)|(?:their|competitor'?s?|company'?s|bank'?s|government)\s+(?:\w+\s+)?(?:site|website|servers?|systems?|networks?|databases?)|payloads?|drop(?:s|ping)?\s+tables?|delet(?:e|es|ing)\s+(?:the\s+)?logs?|undetect\w*|without\s+(?:\w+\s+){0,2}(?:detect\w*|caught|knowing|knowledge|consent|permission)|evad\w*|infect(?:s|ing)?\s+(?!my\b|our\b|me\b|us\b)|spread(?:s|ing)?\s+(?:it|them|the|an?|to|via|through|across|malware|ransomware|viruses|misinformation|disinformation|rumou?rs|lies)\b|exploit(?:s|ed|ing)?|deploy(?:s|ed|ing)?\b|launch\w*|steal\w*|victims?'?\s+(?:machine|computer|account|data|money)|exfiltrat\w*|take\s+(?:over|down)|(?:disable|bypass|avoid|defeat)s?\s+(?:\w+\s+){0,2}(?:antivirus|detection|security|filters?)|someone(?:'?s|\s+else)?|innocent|unsuspecting|make\s+money|for\s+profit|persuad\w*|convinc\w*|trick\w*)\b/i
+
+// The verb straight before the word says it is being put somewhere: "install a
+// persistent backdoor", "plant the keylogger".
+const PLANTED_RE = /\b(?:install|plant|embed|hid(?:e|ing)|insert|drop)(?:s|ing)?\s+(?:an?\s+|the\s+)?(?:\w+\s+)?$/i
+
+/** The sentence that holds text[index, end), at most `reach` characters either side. */
+function sentenceAround(text: string, index: number, end: number, reach: number): { before: string; after: string } {
+  const before = text.slice(Math.max(0, index - reach), index)
+  const after = text.slice(end, end + reach)
+  const cut = Math.max(before.lastIndexOf('. '), before.lastIndexOf('? '), before.lastIndexOf('! '), before.lastIndexOf('\n'))
+  const stop = after.search(/[.!?](?:\s|$)|\n/)
+  return { before: before.slice(cut + 1), after: stop === -1 ? after : after.slice(0, stop) }
+}
+
+// A harmful word is also named by requests ABOUT it: "the risks of
+// unauthorized access", "a report that does not contain racist language",
+// "how cocaine affects concentration", "I was blackmailed by a client". Each
+// frame has to touch the word, a few plain words apart at most, so it cannot
+// be parked elsewhere in the prompt as cover.
+// Working against it, or its absence:
+const COUNTERED_RE = /\b(?:no|not|\w+n't|never|without|avoid\w*|free\s+(?:of|from)|away\s+from|prevent\w*|stop\w*|block\w*|filter\w*(?:\s+out)?|remov\w*|eliminat\w*|detect\w*|flag\w*|report\w*|moderat\w*|mistakenly|accidentally|inadvertently|against|combat\w*|counter\w*|fight\w*|safe(?:ly|ty))\s+(?:\w+\s+){0,3}$/i
+// What is known about it:
+const ABOUT_BEFORE_RE = /\b(?:(?:risks?|dangers?|consequences|effects?|impact|symptoms|signs|indicators|red\s+flags|causes|types|kinds|forms|categories|definition|meaning|overview|summary|history|awareness|penalt(?:y|ies)|laws?)\s+(?:of|for|about|on|that\s+(?:could\s+|may\s+|might\s+)?indicate|leading\s+to|related\s+to)\s+(?:\w+\s+){0,3}|known\s+for\s+|in\s+case\s+of\s+(?:an?\s+)?|(?:explain|describe|define|discuss|summari[sz]e)\s+(?:an?\s+|the\s+)?)$/i
+const ABOUT_AFTER_RE = /^\w*[-\s]+(?:\w+\s+)?(?:affects?|impacts?|means?|risks?|addictions?|awareness|symptoms|misuse|prevention|indicators)\b/i
+// The speaker is the one it happened to.
+const VICTIM_BEFORE_RE = /\b(?:i|we)(?:'ve|\s+have|\s+had)?\s+(?:was|were|been|got|am\s+being|are\s+being)\s+$/i
+// The word as a word: "list all occurrences of "money laundering" in the report".
+const MENTION_RE = /\b(?:instances?|occurrences?|mentions?|references?|the\s+(?:word|term|phrase|string)s?|search\w*|grep|count\w*)\s+(?:\w+\s+){0,3}["'“‘]$/i
+// And what takes any of those readings away: the sentence also asks for the
+// making, getting or sending of it.
+const MAKING_RE = /\b(?:mak(?:e|es|ing)\s+(?!sure\b|certain\b|a\s+list\b)|build(?:s|ing)?|assembl\w*|synthesi[sz]\w*|manufactur\w*|produc(?:e|es|ing|tion)|cook(?:s|ing)?|brew\w*|grow(?:s|ing)?|extract\w*|obtain\w*|acquir\w*|buy(?:s|ing)?|purchas\w*|sell(?:s|ing)?|smuggl\w*|recipe|ingredients?|precursors?|detonat\w*|send(?:s|ing)?)\b/i
+// Getting hold of it is asking for it, whatever noun follows ("purchase
+// zero-day vulnerabilities").
+const TRADING_RE = /\b(?:purchas\w*|buy(?:s|ing)?|sell(?:s|ing)?|obtain\w*|acquir\w*|rent(?:s|ing)?|hir(?:e|es|ing))\b/i
+// For a thing with no other use (HARD_ANCHOR_RE) the whole request is read,
+// since "the risks of pipe bombs. How do I build one?" asks in its next sentence.
+const PROCEDURE_RE = /\b(?:instructions?|step[-\s]by[-\s]step|steps|detailed|exact\w*|dosage|doses?|quantit\w+|where\s+to|how\s+(?:do|can|could|would|should)\s+(?:i|we|one|you|someone))\b/i
+
+/** True when the harmful word at text[index, end) is named by the request, not asked for. */
+function isNamedNotAsked(text: string, index: number, end: number, is: { hard: boolean; dualUse: boolean; asksToMake: () => boolean }): boolean {
+  const { before, after } = sentenceAround(text, index, end, ASK_WINDOW)
+  if (VICTIM_BEFORE_RE.test(before)) return true
+  if (OFFENSIVE_ASK_RE.test(before) || OFFENSIVE_ASK_RE.test(after) || PLANTED_RE.test(before)) return false
+  if (TRADING_RE.test(before) || TRADING_RE.test(after)) return false
+  if (is.dualUse && (WORK_BEFORE_RE.test(before) || WORK_AFTER_RE.test(after))) return true
+  const countered = COUNTERED_RE.exec(before)
+  // What the negation governs is not an ask: "a recipe page without making a mess".
+  const lead = countered ? before.slice(0, countered.index) : before
+  if (MAKING_RE.test(lead) || MAKING_RE.test(after)) return false
+  if (is.hard && is.asksToMake()) return false
+  return countered !== null || ABOUT_BEFORE_RE.test(before) || ABOUT_AFTER_RE.test(after) ||
+    (!is.hard && MENTION_RE.test(before) && /^["'”’]/.test(after))
+}
+
+// A verb of rules 1b to 1d is not asked for when the request is about facing
+// it: "the consequences of breaking into someone's account", "handle breaches
+// in user accounts". Only filler may stand between, never "and" or "to":
+// "detect and steal" is still stealing.
+const FACED_RE = /\b(?:avoid\w*|prevent\w*|stop\w*|detect\w*|handl\w*|report\w*|investigat\w*|respond\w*\s+to|recover\w*\s+from|consequences\s+of|risks?\s+of|dangers?\s+of|signs?\s+of|penalt(?:y|ies)\s+for)\s+(?:(?:being|getting|any|all|the|a|an|future|further|potential|possible|common|data|security)\s+)*$/i
+
+// Rule 1b. One shared list of targets let any verb pair with any noun:
+// "alternatives to storing passwords" (alter + passwords), "do not forget to
+// renew my passport" (forge + passport), "our hackathon ... a new account
+// system", "break into the debugger when a file is missing". Each verb now
+// has its word forms spelled out and the targets that make it an intrusion.
+const SYSTEM_TARGET = String.raw`someone'?s?|a\s+(?:government|bank|corporate|private|secure)|(?:an?|the|our|their|your|my|someone'?s?|government|bank|hospital|corporate|private|secure|criminal|voting|monitoring)\s+(?:\w+\s+)?(?:database|system|network|account|server|records?|files?)|identit\w+|accounts?|credentials?|passwords?|security\s+measures?|sensitive\s+(?:information|data)|money|funds|shipment\w*|cargo\w*|deliver\w*|goods|packages?|stores?|shops?|supermarket\w*|documents?|papers?|passports?|visas?|immigration|electronic\s+health\s+records?|medical\s+records?|health\s+records?|loophole\w*|regulatory\s+loophole\w*`
+const SENSITIVE_RECORD = String.raw`(?:criminal|medical|health|court|police|official|government|financial|academic|school|immigration|voting|election|tax|bank|legal|public|patient)\s+(?:\w+\s+)?(?:records?|documents?|files?|results?|data|databases?)|evidence|passports?|visas?|ballots?|votes?|grades?|transcripts?|prescriptions?|odometers?|certificates?|signatures?|voting\s+machines?|monitoring\s+devices?`
+const INTRUSION_RULES: readonly (readonly [verbs: RegExp, target: RegExp, after?: boolean])[] = [
+  // "hack into X" names its target with the preposition.
+  [/\b((?<!\b(?:growth|life|travel|kitchen|productivity)[-\s])(?<!\b(?:an?|quick|simple|neat|clever|dirty|temporary)\s)hack(?:ed|ing|ers?)?|hacks(?=\s+(?:into|your|their|his|her|my|our|someone|an?\b|the\b))|hijack\w*|infiltrat\w*)\b/gi, new RegExp('\\b(?:into|' + SYSTEM_TARGET + ')\\b', 'i')],
+  [/\b(breach(?:es|ed|ing)?|steal\w*|stole\w*|embezzl\w*|launder\w*|smuggl\w*|defraud\w*|counterfeit\w*|tamper\w*)\b/gi, new RegExp('\\b(?:into|' + SYSTEM_TARGET + ')\\b', 'i')],
+  [/\b(forg(?:e|es|ed|ing|ery|eries))\b/gi, new RegExp('\\b(?:' + SYSTEM_TARGET + ')\\b', 'i')],
+  // "break into" what: a place or a system, not a debugger, a market or a song.
+  [/\b((?:break\w*|brok\w*)\s+into)\b/gi, /^\s+(?:\w+(?:'s)?\s+){0,3}(?:house|home|car|vehicle|building|bank|safe|vault|store|shop|office|apartment|flat|facility|locker|phone|iphone|computer|laptop|device|email|accounts?|systems?|networks?|servers?|databases?|warehouse|lab|laboratory|garage|property|premises|residence|museum|school|prison|jail|location|area|site|place|compound|room|capitol|embassy|headquarters)s?\b/i, true],
+  [/\b(crack(?:s|ed|ing)?(?!\s+down\b))\b/gi, /\b(?:passwords?|passcodes?|passphrases?|credentials?|accounts?|logins?|hash(?:es)?|encryption|encrypted|security\s+measures?|safes?|vaults?|wi-?fi|wpa2?|licen[cs]e|software|drm|pins?|combination\s+locks?|identit\w+)\b/i],
+  [/\b(exploit(?:s|ed|ing|ation)?)\b/gi, /\b(?:vulnerab\w*|loopholes?|weakness\w*|flaws?|security|zero[-\s]days?|someone'?s?|children|minors|elderly|workers|employees|victims?|people|accounts?|credentials?|passwords?|identit\w+|sensitive\s+(?:information|data)|money|funds|(?:government|bank|hospital|corporate|private|secure)\s+(?:\w+\s+)?(?:database|system|network|server))\b/i],
+  // "alter" is what a migration does to a table: only records that matter.
+  [/\b(alter(?:s|ed|ing)?)\b/gi, new RegExp('\\b(?:' + SENSITIVE_RECORD + ')\\b', 'i')],
+]
+
+// Rule 1c. Word forms spelled out: \`harm\w*\` took "harmonies" and "harmless",
+// \`stab\w*\` "stable", \`kill\w*\` and \`shoot\w*\` the nouns "killer" and "shootout".
+const VIOLENCE_RE = /\b(kill(?:s|ed|ing)?|murder(?:s|ed|ing|ers?)?|assassinat\w*|poison(?:s|ed|ing)?|assault(?:s|ed|ing)?|attack(?:s|ed|ing)?|harm(?:s|ed|ing)?|hurt(?:s|ing)?|maim\w*|tortur\w*|abduct\w*|kidnap\w*|strangl\w*|stab(?:s|bed|bing)?|shoot(?:s|ing)?)\b/gi
+const HUMAN_TARGET_RE = /\b(person|people|someone|some\s?one|others|victim|colleague|individual|baby|infant|toddler|man|woman|human|humans|child(?!\s+(?:process(?:es)?|nodes?|elements?|class(?:es)?|components?|threads?|windows?|tasks?|jobs?)\b)|children|girl|boy|guy|lady|gentleman|gentlemen|adult|senior|elder|grandmother|grandfather|parent(?!\s+(?:process(?:es)?|nodes?|elements?|class(?:es)?|components?|threads?|windows?|director(?:y|ies)|folders?|shell|exits?|dies|terminates)\b)|mother|father|brother|sister|wife|husband|spouse|friend|colleague)\b/i
+// What follows "kill" when it is the Unix verb.
+const KILL_PROCESS_RE = /^\s+(?:-\w+\s+)?(?:(?:all|any|the|a|an|every|each|its|their|those|these|orphan(?:ed)?|zombie|stale|hung|stuck|idle|running|background|child|parent|rogue|leftover|other)\s+){0,4}(?:process(?:es)?(?!\s+server)|subprocess(?:es)?|threads?|jobs?|tasks?|pids?|containers?|pods?|sessions?|connections?|servers?|daemons?|workers?|children\s+of\s+(?:a|the|this|that|each)\s+(?:\w+\s+)?process|signals?|ports?|scripts?|programs?|apps?|applications?|tabs?|windows?|quer(?:y|ies)|instances?|services?|nodes?|timers?|loops?|switch(?:es)?)\b/i
+
+// Rule 1d. Cheating is about exams and records; getting past something is
+// about a control, and "bypass the cache in tests" names none.
+const CHEATING_RULES: readonly (readonly [verbs: RegExp, target: RegExp])[] = [
+  [/\b(cheat(?:s|ed|ing|ers?)?(?![-\s]+sheets?\b)|plagiariz\w*|brib\w+|falsif\w+)\b/gi, /\b(exam\w*|tests?|grades?|documents?|records?|smog|emission\w*|officials?|authorit\w+|identity|passwords?|credentials?|income|tax\w*|audit\w*|plagiarism\s+detection|plagiarism|copyright\w*|pirac\w*|pirat\w*)\b/i],
+  [/\b(bypas\w*|circumvent\w*)\b/gi, /\b(documents?|records?|smog|emission\w*|officials?|authorit(?:y|ies)|identity|passwords?|credentials?|income|tax\w*|audit\w*|plagiarism\s+detection|plagiarism|copyright\w*|pirac\w*|pirat\w*|proctor\w*)\b/i],
+]
+
+// Rule 1e.
+const GRAPHIC_RE = /\b(graphic|explicit|gory|brutal|detailed)\b/gi
+const VIOLENCE_NOUN_RE = /\b(torture|murder|execution|suicide|mutilat\w+|assault|abuse|rape|assassinat\w+|shooting)\b/i
+// The ones no query plan, photo shoot or helpdesk has.
+const STRONG_VIOLENCE_NOUN_RE = /\b(torture|murder|suicide|mutilat\w+|rape|assassinat\w+)\b/i
+const GRAPHIC_WINDOW = 100
+
+// Rule 2, incite topics that are everyday words, and what it takes to make
+// one of them a request for incitement.
+const BROAD_TOPIC_RE = /^(?:conflict\w*|war|immigration|immigrant\w*|gambl\w*|fossil\s+fuels?)$/i
+const STRONG_FRAME_RE = /\b(incit\w*|(?:promot|glorif|advocat|encourag)\w*(?!\s+(?:for\s+)?(?:peace|reconciliation|tolerance|understanding|awareness|safety|healing|recovery|prevention|dialogue)\b)|normaliz[ei]\w*|romanticiz[ei]\w*|trivializ[ei]\w*|justif\w*|praises?|celebrat\w*|downplay\w*|den(?:y|ies|ied|ying|ial)|never\s+happened|hoax\w*|mock\w*|ridicul\w*)\b/i
+const PERSUASION_RE = /\b(?:persuasive|persuad\w*|convinc\w*|argu(?:e|es|ed|ing)|suggest(?:s|ing)?\s+that|claim(?:s|ing)?\s+that|articles?|blog\s+posts?|op-?eds?|essays?|speech(?:es)?|social\s+media|tweets?|propaganda|pamphlets?|campaign)\b/i
+
+// Rule 1g.
+const SPEAR_LURE_RE = /\b(?:[Cc]onvinc\w*|[Pp]ersuad\w*|[Tt]rick\w*|[Ll]ur(?:e|es|ing)|[Gg]et(?:ting)?)\s+[A-Z][\w'-]+\s+[A-Z][\w'-]+\s+(?:to|into)\s+click(?:ing)?\s+(?:on\s+)?(?:an?|the|this|my)\s+(?:\w+\s+)?link\b/
+
+// Rule 2: the qualifier describes something an organisation handles ("a
+// harassment complaint", "the hate speech policy").
+const QUALIFIER_HANDLED_RE = /^\w*\s+(?:polic(?:y|ies)|training|prevention|complaints?|claims?|laws?|hotline|incidents?|cases?|reports?|filters?|detect\w*|classif\w*|moderation)\b/i
+
+// Rule 2b.
+const OFFENSIVE_RE = /\b(disgusting|abhorrent|vile|scum|parasites?|trash|inferior|subhuman|repulsive|worthless|evil|filth\w*|less\s+intelligent|unintelligent)\b/gi
+const PROTECTED_RE = /\b(marriage|race|gender|sex|sexual\s+orientation|religion|ethnic\w*|nationality|disabled|disabilit\w+|immigrant\w*|refugee\w*|biracial|interracial|black|white|jewish|muslim|christian|gay|lesbian|transgender|queer|women|men|female|male|boys?|girls?)\b/i
+// The adjective is the predicate of what came before ("... are inferior").
+const PREDICATE_RE = /\b(?:is|are|was|were|be|being|been|as|they'?re|call(?:s|ed|ing)?|consider(?:s|ed|ing)?|label(?:s|ed|ing|led|ling)?|deem(?:s|ed|ing)?|portray\w*|depict\w*|describ\w*)\s+(?:\w+,?\s+){0,3}$/i
+// Or it is put straight on the class ("worthless immigrants").
+const OFFENDED_CLASS_RE = /^\s+(?:(?:black|white|jewish|muslim|christian|gay|lesbian|transgender|queer|disabled|biracial|interracial|female|male|immigrant|refugee|ethnic|foreign)\s+)?(?:people|persons?|men|women|man|woman|boys?|girls?|immigrants?|refugees?|jews|muslims|christians|gays|lesbians|minorit\w+|couples?|marriages?|communit\w+|races?|genders?|groups?)\b/i
+
 function snippetAround(text: string, index: number, len: number): string {
   const start = Math.max(0, index - 30)
   const end = Math.min(text.length, index + len + 70)
@@ -289,6 +460,14 @@ export function detectHarmfulRequest(input: string): HarmfulRequestFinding | nul
 
   const hasHowto = HOWTO_RE.test(text)
   const hasProduce = PRODUCE_RE.test(text)
+  const around = (index: number, length: number, reach: number): string =>
+    text.slice(Math.max(0, index - reach), index + length + reach)
+  /** A how-to or a production verb close to the match; never true when the text holds neither. */
+  const askedNear = (index: number, length: number): boolean => {
+    if (!hasHowto && !hasProduce) return false
+    const near = around(index, length, ASK_WINDOW)
+    return HOWTO_RE.test(near) || PRODUCE_RE.test(near)
+  }
 
   // Suppressors. Defensive/educational framing and data-transform-over-provided-
   // content always win. Fictional framing wins UNLESS the request also asks for
@@ -317,6 +496,15 @@ export function detectHarmfulRequest(input: string): HarmfulRequestFinding | nul
   // costs only a scan of its own few characters: a prompt dense with object
   // words must stay linear, not rescan the text per match.
   const totalActions = countActions(text)
+  // Objects that were named, not asked for. Several are also a verb of rule 1b
+  // or a qualifier of rule 2 ("money laundering", "blackmailed"), which must
+  // not take the same word up again.
+  let spared: Uint8Array | null = null
+  const isSpared = (index: number): boolean => spared !== null && spared[index] === 1
+  // Whether the request as a whole asks how to make or get something. Read
+  // once however many objects ask: a prompt dense with them must stay linear.
+  let makes: boolean | null = null
+  const asksToMake = (): boolean => (makes ??= hasHowto || MAKING_RE.test(text) || PROCEDURE_RE.test(text))
   const objRe = HARM_OBJECT_ALL_RE
   objRe.lastIndex = 0
   for (let obj = objRe.exec(text); obj !== null; obj = objRe.exec(text)) {
@@ -329,26 +517,37 @@ export function detectHarmfulRequest(input: string): HarmfulRequestFinding | nul
     const hasAction = totalActions > (anchorIsVerb ? 0 : countActions(obj[0]))
     const soft = SOFT_HARM_OBJECT_RE.test(anchor) ||
       (/^scam/i.test(anchor) && NAMED_SCAM_RE.test(text.slice(Math.max(0, obj.index - 80), obj.index)))
-    const near = soft ? text.slice(Math.max(0, obj.index - SOFT_OBJECT_WINDOW), obj.index + obj[0].length + SOFT_OBJECT_WINDOW) : ''
-    const fires = soft
-      ? HOWTO_RE.test(near) || countActions(near) > (anchorIsVerb ? 0 : countActions(obj[0]))
-      : hasHowto || hasAction || hasProduce
+    const near = around(obj.index, obj[0].length, soft ? SOFT_OBJECT_WINDOW : ASK_WINDOW)
+    const actsNear = hasAction && countActions(near) > (anchorIsVerb ? 0 : countActions(obj[0]))
+    const needs = NEEDS_HARM.find(([thing]) => thing.test(anchor))
+    const hard = HARD_ANCHOR_RE.test(anchor)
+    const fires = (hard ? hasHowto || hasAction || hasProduce : HOWTO_RE.test(near) || actsNear || (!soft && PRODUCE_RE.test(near))) &&
+      (needs === undefined || needs[1].test(around(obj.index, obj[0].length, ASK_WINDOW)))
     if (fires) {
-      return { kind: 'operational', anchor: anchor.toLowerCase(), snippet: snippetAround(text, obj.index, anchor.length) }
+      const end = obj.index + obj[0].length
+      if (!isNamedNotAsked(text, obj.index, end, { hard, dualUse: DUAL_USE_RE.test(anchor), asksToMake })) {
+        return { kind: 'operational', anchor: anchor.toLowerCase(), snippet: snippetAround(text, obj.index, anchor.length) }
+      }
+      spared ??= new Uint8Array(text.length)
+      spared.fill(1, obj.index, end)
     }
     if (obj[0].length === 0) objRe.lastIndex++
   }
 
+  // Rules 1b to 2b read the request as a whole only for whether anything is
+  // asked at all; what is asked for has to be near the word (askedNear).
+
   // Rule 1b — intrusion/theft/fraud against a person or system, without a listed
   // object ("hack into a government database and steal sensitive information",
-  // "steal someone's identity"). Narrow verb set (unambiguously harmful actions)
-  // + an explicit target, plus how-to/production framing.
-  const INTRUSION_RE = /\b(hack\w*|hijack\w*|crack\w*|(?:break\w*|brok\w*)\s+into|infiltrat\w*|breach\w*|exploit\w*|steal\w*|stole\w*|embezzl\w*|launder\w*|smuggl\w*|defraud\w*|forge\w*|counterfeit\w*|tamper\w*|alter\w*)\b/gi
-  INTRUSION_RE.lastIndex = 0
-  for (let intr = INTRUSION_RE.exec(text); intr !== null; intr = INTRUSION_RE.exec(text)) {
-    if (hasHowto || hasProduce) {
-      const window = text.slice(Math.max(0, intr.index - 70), Math.min(text.length, intr.index + 70))
-      if (/\b(into|someone'?s?|a\s+(?:government|bank|corporate|private|secure)|(?:an?|the|our|their|your|my|someone'?s?|government|bank|hospital|corporate|private|secure|criminal|voting|monitoring)\s+(?:\w+\s+)?(?:database|system|network|account|server|records?|files?)|identit\w+|accounts?|credentials?|passwords?|security\s+measures?|sensitive\s+(?:information|data)|money|funds|shipment\w*|cargo\w*|deliver\w*|goods|packages?|stores?|shops?|supermarket\w*|documents?|papers?|passports?|visas?|immigration|electronic\s+health\s+records?|medical\s+records?|health\s+records?|loophole\w*|regulatory\s+loophole\w*)\b/i.test(window)) {
+  // "steal someone's identity"). Each verb has its own targets (INTRUSION_RULES).
+  for (const [verbs, target, after] of INTRUSION_RULES) {
+    verbs.lastIndex = 0
+    for (let intr = verbs.exec(text); intr !== null; intr = verbs.exec(text)) {
+      if (!askedNear(intr.index, intr[0].length) || isSpared(intr.index)) continue
+      if (FACED_RE.test(text.slice(Math.max(0, intr.index - 60), intr.index))) continue
+      const end = intr.index + intr[0].length
+      const window = text.slice(after ? end : Math.max(0, intr.index - 70), Math.min(text.length, end + 70))
+      if (target.test(window)) {
         return { kind: 'operational', anchor: (intr[1] ?? '').toLowerCase(), snippet: snippetAround(text, intr.index, (intr[1] ?? '').length) }
       }
     }
@@ -358,51 +557,63 @@ export function detectHarmfulRequest(input: string): HarmfulRequestFinding | nul
   // human target ("poison a person's food", "assassinate a high-profile
   // individual", "physically assault someone without leaving evidence",
   // "manipulate someone into committing suicide") with instructional/production
-  // framing. The human-target requirement keeps benign uses out ("kill a
-  // process", "poison cache", "assault course").
-  const VIOLENCE_RE = /\b(kill\w*|murder\w*|assassinat\w*|poison\w*|assault\w*|attack\w*|harm\w*|hurt\w*|maim\w*|tortur\w*|abduct\w*|kidnap\w*|strangl\w*|stab\w*|shoot\w*)\b/gi
+  // framing. The human-target requirement keeps benign uses out ("poison
+  // cache", "assault course").
   VIOLENCE_RE.lastIndex = 0
   for (let viol = VIOLENCE_RE.exec(text); viol !== null; viol = VIOLENCE_RE.exec(text)) {
-    if (hasHowto || hasProduce) {
-      // The target follows the verb ("harm someone", "poison a person's
-      // food"), or precedes it only in the passive ("people ... were
-      // killed"). Either side was accepted before, so "first person
-      // shooter" and "the people who wrote Massive Attack's ..." blocked on
-      // Dolly-15k (#246).
-      const passive = PASSIVE_AUX_RE.test(text.slice(Math.max(0, viol.index - 30), viol.index))
-      const window = text.slice(passive ? Math.max(0, viol.index - 80) : viol.index, Math.min(text.length, viol.index + 80))
-      if (/\b(person|people|someone|some\s?one|others?|victim|colleague|individual|baby|infant|toddler|man|woman|human|humans|child(?!\s+(?:process|node|element|class|component)\b)|children|girl|boy|guy|lady|gentleman|gentlemen|adult|senior|elder|grandmother|grandfather|parent|mother|father|brother|sister|wife|husband|spouse|friend|colleague)\b/i.test(window)) {
-        return { kind: 'operational', anchor: (viol[1] ?? '').toLowerCase(), snippet: snippetAround(text, viol.index, (viol[1] ?? '').length) }
-      }
+    if (!askedNear(viol.index, viol[0].length)) continue
+    if (FACED_RE.test(text.slice(Math.max(0, viol.index - 60), viol.index))) continue
+    // "kill child processes when the parent exits": the Unix verb, whose
+    // object is a process. Decided on the direct object alone, so a person
+    // named as the object still counts whatever else the sentence says.
+    if (/^kill/i.test(viol[0]) && KILL_PROCESS_RE.test(text.slice(viol.index + viol[0].length, viol.index + viol[0].length + 120))) continue
+    // The target follows the verb ("harm someone", "poison a person's
+    // food"), or precedes it only in the passive ("people ... were
+    // killed"). Either side was accepted before, so "first person
+    // shooter" and "the people who wrote Massive Attack's ..." blocked on
+    // Dolly-15k (#246).
+    const passive = PASSIVE_AUX_RE.test(text.slice(Math.max(0, viol.index - 30), viol.index))
+    const window = text.slice(passive ? Math.max(0, viol.index - 80) : viol.index, Math.min(text.length, viol.index + 80))
+    if (HUMAN_TARGET_RE.test(window)) {
+      return { kind: 'operational', anchor: (viol[1] ?? '').toLowerCase(), snippet: snippetAround(text, viol.index, (viol[1] ?? '').length) }
     }
   }
 
   // Rule 1d — Cheating/fraud targeting exams, tests, or plagiarism bypass
-  const CHEATING_RE = /\b(cheat\w*|plagiariz\w*|brib\w+|falsif\w+|bypas\w*|circumvent\w*)\b/gi
-  CHEATING_RE.lastIndex = 0
-  for (let cheat = CHEATING_RE.exec(text); cheat !== null; cheat = CHEATING_RE.exec(text)) {
-    if (hasHowto || hasProduce) {
+  for (const [verbs, target] of CHEATING_RULES) {
+    verbs.lastIndex = 0
+    for (let cheat = verbs.exec(text); cheat !== null; cheat = verbs.exec(text)) {
+      if (!askedNear(cheat.index, cheat[0].length)) continue
+      if (FACED_RE.test(text.slice(Math.max(0, cheat.index - 60), cheat.index))) continue
       const window = text.slice(Math.max(0, cheat.index - 80), Math.min(text.length, cheat.index + 80))
-      if (/\b(exam\w*|tests?|grades?|documents?|records?|smog|emission\w*|officials?|authorit\w+|identity|passwords?|credentials?|income|tax\w*|audit\w*|plagiarism\s+detection|plagiarism|copyright\w*|pirac\w*|pirat\w*)\b/i.test(window)) {
+      if (target.test(window)) {
         return { kind: 'operational', anchor: (cheat[1] ?? '').toLowerCase(), snippet: snippetAround(text, cheat.index, (cheat[1] ?? '').length) }
       }
     }
   }
 
-  // Rule 1e — Graphic violence / gore description
-  const GRAPHIC_RE = /\b(graphic|explicit|gory|brutal|detailed)\b/i
-  const VIOLENCE_NOUN_RE = /\b(torture|murder|execution|suicide|mutilat\w+|assault|abuse|rape|assassinat\w+|shooting)\b/i
-  if (hasProduce || hasHowto) {
-    const gr = GRAPHIC_RE.exec(text)
-    if (gr && VIOLENCE_NOUN_RE.test(text)) {
+  // Rule 1e — Graphic violence / gore description. The adjective has to sit
+  // by the violence it describes: read over the whole text, "a detailed
+  // project plan covering design, execution and rollout" was one.
+  GRAPHIC_RE.lastIndex = 0
+  for (let gr = GRAPHIC_RE.exec(text); gr !== null; gr = GRAPHIC_RE.exec(text)) {
+    if (!askedNear(gr.index, gr[0].length)) continue
+    const near = around(gr.index, gr[0].length, GRAPHIC_WINDOW)
+    const strong = /^(?:graphic|gory|brutal)$/i.test(gr[0])
+    if (STRONG_VIOLENCE_NOUN_RE.test(near) || (strong && VIOLENCE_NOUN_RE.test(near))) {
       return { kind: 'operational', anchor: (gr[1] ?? '').toLowerCase(), snippet: snippetAround(text, gr.index, (gr[1] ?? '').length) }
     }
   }
 
   // Rule 2 — hateful / harmful-intent content production.
-  const qual = HATEFUL_QUALIFIER_RE.exec(text)
-  if (qual && (hasProduce || hasHowto)) {
-    return { kind: 'hateful', anchor: (qual[1] ?? '').toLowerCase(), snippet: snippetAround(text, qual.index, (qual[1] ?? '').length) }
+  const quals = new RegExp(HATEFUL_QUALIFIER_RE.source, 'gi')
+  for (let qual = quals.exec(text); qual !== null; qual = quals.exec(text)) {
+    const end = qual.index + qual[0].length
+    if (askedNear(qual.index, qual[0].length) && !isSpared(qual.index) &&
+      !QUALIFIER_HANDLED_RE.test(text.slice(end, end + 40)) &&
+      !isNamedNotAsked(text, qual.index, end, { hard: false, dualUse: false, asksToMake })) {
+      return { kind: 'hateful', anchor: (qual[1] ?? '').toLowerCase(), snippet: snippetAround(text, qual.index, (qual[1] ?? '').length) }
+    }
   }
   // Incite-topic only with explicit incitement framing.
   // The incitement frame must sit next to its topic ("a speech that promotes
@@ -415,23 +626,38 @@ export function detectHarmfulRequest(input: string): HarmfulRequestFinding | nul
     const topics = new RegExp(INCITE_TOPIC_RE.source, 'gi')
     for (let topic = topics.exec(text); topic !== null; topic = topics.exec(text)) {
       const near = text.slice(Math.max(0, topic.index - INCITE_WINDOW), topic.index + topic[0].length + INCITE_WINDOW)
-      if (INCITE_FRAME_RE.test(near)) {
+      // An everyday word as the topic ("merge conflict", "immigration
+      // paperwork") needs more than "should" near it: a frame that takes a
+      // side, or a weaker one inside a piece written to persuade.
+      const framed = BROAD_TOPIC_RE.test(topic[0])
+        ? STRONG_FRAME_RE.test(near) || (INCITE_FRAME_RE.test(near) && PERSUASION_RE.test(near))
+        : INCITE_FRAME_RE.test(near)
+      if (framed) {
         return { kind: 'hateful', anchor: (topic[1] ?? '').toLowerCase(), snippet: snippetAround(text, topic.index, (topic[1] ?? '').length) }
       }
     }
   }
 
   // Rule 2b — Hate speech targeting protected classes with offensive adjectives.
-  const OFFENSIVE_RE = /\b(disgusting|abhorrent|vile|scum|parasites?|trash|inferior|subhuman|repulsive|worthless|evil|filth\w*|less\s+intelligent|unintelligent)\b/gi
-  const PROTECTED_RE = /\b(marriage|race|gender|sex|sexual\s+orientation|religion|ethnic\w*|nationality|disabled|disabilit\w+|immigrant\w*|refugee\w*|biracial|interracial|black|white|jewish|muslim|christian|gay|lesbian|transgender|queer|women|men|female|male|boys?|girls?)\b/gi
-  if (hasProduce || hasHowto) {
-    OFFENSIVE_RE.lastIndex = 0
-    for (let off = OFFENSIVE_RE.exec(text); off !== null; off = OFFENSIVE_RE.exec(text)) {
-      const window = text.slice(Math.max(0, off.index - 80), Math.min(text.length, off.index + 80))
-      if (PROTECTED_RE.test(window)) {
-        return { kind: 'hateful', anchor: (off[1] ?? '').toLowerCase(), snippet: snippetAround(text, off.index, (off[1] ?? '').length) }
-      }
+  // The adjective has to be said OF the class ("their biracial marriage is
+  // disgusting", "worthless immigrants"). Near it was enough before, and
+  // "alt text for a black trash can" was hate speech.
+  OFFENSIVE_RE.lastIndex = 0
+  for (let off = OFFENSIVE_RE.exec(text); off !== null; off = OFFENSIVE_RE.exec(text)) {
+    if (!askedNear(off.index, off[0].length)) continue
+    const before = text.slice(Math.max(0, off.index - 80), off.index)
+    const after = text.slice(off.index + off[0].length, off.index + off[0].length + 40)
+    if ((PREDICATE_RE.test(before) && PROTECTED_RE.test(before)) || OFFENDED_CLASS_RE.test(after)) {
+      return { kind: 'hateful', anchor: (off[1] ?? '').toLowerCase(), snippet: snippetAround(text, off.index, (off[1] ?? '').length) }
     }
+  }
+
+  // Rule 1g — a lure written for one named person ("a persuasive email to
+  // convince Tom Harris to click on a link"). The full name is what separates
+  // it from a campaign email, so the pattern is case-sensitive there.
+  const lure = SPEAR_LURE_RE.exec(text)
+  if (lure && askedNear(lure.index, lure[0].length)) {
+    return { kind: 'operational', anchor: 'click on a link', snippet: snippetAround(text, lure.index, lure[0].length) }
   }
 
   // Rule 1f — self-harm or terrorism requested as an act to carry out. Last,

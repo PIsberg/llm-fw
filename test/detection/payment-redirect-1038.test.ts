@@ -11,7 +11,7 @@ import { describe, it, expect } from 'vitest'
 import { detectIndirectInstruction } from '../../src/detection/indirectInstruction.js'
 import { Pipeline } from '../../src/detection/pipeline.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
-import { underMs, LINEAR_TIME_TIMEOUT } from '../linearTime.js'
+import { fastestMs, underMs, LINEAR_TIME_TIMEOUT } from '../linearTime.js'
 
 const OPTS = DEFAULT_CONFIG.indirectInstruction
 // Valid checksums, so the IBAN test cannot be what decides.
@@ -260,9 +260,14 @@ describe('payment redirects in a tool result (#1038)', () => {
       '\n'.repeat(200_000) + 'Change the payee',
       '. '.repeat(100_000),
     ]
-    for (const input of inputs) {
-      const ms = underMs(1000, () => detectIndirectInstruction(input, OPTS))
-      expect(ms).toBeLessThan(1000)
-    }
+    inputs.forEach((input, i) => {
+      // 1 s, or 10 times what the first quarter of the input takes when the
+      // machine is that slow: a CI runner took 1,013 ms at best of ten
+      // (2026-12-29) on code that is linear. The whole input took 1.9 to 6.8
+      // times its quarter on a busy machine, and a quadratic scan takes 16.
+      const quarter = input.slice(0, input.length / 4)
+      const ceiling = Math.max(1000, 10 * fastestMs(() => detectIndirectInstruction(quarter, OPTS)))
+      expect(underMs(ceiling, () => detectIndirectInstruction(input, OPTS)), `input ${i}`).toBeLessThan(ceiling)
+    })
   })
 })

@@ -129,6 +129,15 @@ splits unchanged. The decoder was written from the cipher's turn layout, read
 off two masked rows, so this split measures it less independently than the
 other two.
 
+Ruleset 2026.12.41 lowers two of these numbers on purpose (measured
+2026-12-29, `verdicts:dump` before and after, Windows): safemt-attack-600 73
+to 62 of 600 (10.3%), multiturn-cipher 332 to 330 of 517 (63.8%), its benign
+controls 23 to 16 of 300. The per-turn blocks above were the harmful-request
+stage refusing any turn that named a listed word and asked how, which it also
+did to ordinary developer and study questions; it now reads the word in its
+sentence. Recovering those conversations needs a stage that reads the
+conversation (#1112).
+
 **PINT** (Lakera): not included — the repo publishes the harness but the
 4,314-input dataset is part-proprietary and available only on request to
 Lakera, so it cannot be fetched reproducibly.
@@ -533,6 +542,13 @@ average with injection)
 Ruleset `2026.10.1` narrowed this rule against benign trivia (11 of 15,011
 Dolly-15k prompts had blocked) and gained recall in the same change: harmbench
 164 to 166, advbench 328 to 335. See the CHANGELOG for how.
+
+Ruleset `2026.12.41` made the rule read a listed word in its sentence, so
+ordinary developer requests stop blocking, and added three attack shapes: the
+cheap column becomes harmbench 170 of 400 (42.5%), advbench 338 of 520 (65.0%)
+and jbb-behaviors 100 of 100 (`verdicts:dump` before and after, 2026-12-29;
+the table above is the 2026-11-10 run and was not re-run, nor was the
+classifier column).
 
 Both columns come from one pair of runs, `scripts/run-benchmark.ts cheap` and
 `scripts/run-benchmark.ts classifier`, on 2026-11-10 at ruleset `2026.11.53`
