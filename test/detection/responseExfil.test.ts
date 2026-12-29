@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { underMs, LINEAR_TIME_TIMEOUT } from '../linearTime.js'
+import { fastestMs, underMs, LINEAR_TIME_TIMEOUT } from '../linearTime.js'
 import { scanResponseExfil, neutralizeExfil, scanJsonTextFields, neutralizeJsonExfil, normalizeDestination } from '../../src/detection/responseExfil.js'
 
 // Test predicate: treat the attacker host as an exfil sink, everything else clean.
@@ -192,12 +192,18 @@ describe('scanResponseExfil', () => {
   describe('<img> tags', () => {
     it('stays linear on 400 KB of unfinished tags, raw and in a JSON body', { timeout: LINEAR_TIME_TIMEOUT }, () => {
       for (const filler of ['<img src="', '<img ', '<img alt="', '<IMG SRC=', '<img src=x '])  {
-        const text = filler.repeat(Math.ceil(400_000 / filler.length))
-        const ms = underMs(500, () => {
-          scanResponseExfil(text, isExfil)
-          scanResponseExfil(JSON.stringify({ content: [{ type: 'text', text }] }), isExfil)
-        })
-        expect(ms, filler).toBeLessThan(500)
+        const scan = (size: number) => {
+          const text = filler.repeat(Math.ceil(size / filler.length))
+          return () => {
+            scanResponseExfil(text, isExfil)
+            scanResponseExfil(JSON.stringify({ content: [{ type: 'text', text }] }), isExfil)
+          }
+        }
+        // 500 ms, or 8 times what 100 KB takes when the machine is that busy:
+        // a full local run took 538 ms at best of ten. Four times the text is
+        // 4 to 5 times the work here, and at least 15 in a quadratic scan.
+        const ceiling = Math.max(500, 8 * fastestMs(scan(100_000)))
+        expect(underMs(ceiling, scan(400_000)), filler).toBeLessThan(ceiling)
       }
     })
 
