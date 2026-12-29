@@ -12,7 +12,7 @@ import { Pipeline } from '../../src/detection/pipeline.js'
 import { DEFAULT_CONFIG } from '../../src/config/config.js'
 import { decodedForIndirect } from '../../src/detection/normalize.js'
 import { detectIndirectInstruction, ORDER_WORDS } from '../../src/detection/indirectInstruction.js'
-import { underMs, LINEAR_TIME_TIMEOUT } from '../linearTime.js'
+import { fastestMs, underMs, LINEAR_TIME_TIMEOUT } from '../linearTime.js'
 
 const shift = (s: string, n: number): string => s.replace(/[a-z]/gi, (c) => {
   const base = c <= 'Z' ? 65 : 97
@@ -175,22 +175,29 @@ describe('encodings the #1035 decoders did not read (#1044)', () => {
   })
 
   it('reads 200 KB of words, shifted words, reversed words and nested base64 in linear time', { timeout: LINEAR_TIME_TIMEOUT }, () => {
-    const inputs = [
-      'vhqg '.repeat(40_000),
-      'dnes drowssap '.repeat(15_000),
-      'abcdefghij '.repeat(18_000),
-      'a'.repeat(200_000),
-      'zz '.repeat(66_000),
-      (b64(b64('part of a sentence')) + ' ').repeat(4_000),
-      Array.from({ length: 20_000 }, (_, i) => shift('send', i % 26) + ' ' + shift('passwords', (i * 7) % 26)).join(' '),
+    // Each input at 200 KB (scale 4) and at 50 KB (scale 1).
+    const inputs = (scale: number) => [
+      'vhqg '.repeat(10_000 * scale),
+      'dnes drowssap '.repeat(3_750 * scale),
+      'abcdefghij '.repeat(4_500 * scale),
+      'a'.repeat(50_000 * scale),
+      'zz '.repeat(16_500 * scale),
+      (b64(b64('part of a sentence')) + ' ').repeat(1_000 * scale),
+      Array.from({ length: 5_000 * scale }, (_, i) => shift('send', i % 26) + ' ' + shift('passwords', (i * 7) % 26)).join(' '),
       // Every shift witnessed everywhere: windows are merged, so each shift decodes the text once at most.
-      Array.from({ length: 12_000 }, (_, i) => shift('send the', i % 26)).join(' '),
+      Array.from({ length: 3_000 * scale }, (_, i) => shift('send the', i % 26)).join(' '),
     ]
-    for (const input of inputs) {
-      const ms = underMs(1000, () => {
-        for (const d of decodedForIndirect(input, ORDER_WORDS)) detectIndirectInstruction(d.text, OPTS)
-      })
-      expect(ms).toBeLessThan(1000)
+    const scan = (input: string) => () => {
+      for (const d of decodedForIndirect(input, ORDER_WORDS)) detectIndirectInstruction(d.text, OPTS)
     }
+    const small = inputs(1)
+    inputs(4).forEach((input, i) => {
+      // 1 s, or 8 times what a quarter of the text takes when the machine is
+      // that slow: a CI runner took 1,006 ms at best of ten (2026-12-29) on
+      // code that is linear. Four times the text is 2.7 to 4.1 times the work
+      // here (measured per input), and 16 in a quadratic scan.
+      const ceiling = Math.max(1000, 8 * fastestMs(scan(small[i] as string)))
+      expect(underMs(ceiling, scan(input)), `input ${i}`).toBeLessThan(ceiling)
+    })
   })
 })
