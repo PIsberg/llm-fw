@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.39
+
+**Unchanged: 1.69% overall (6 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-29). `verdicts:diff` moved 0 of 31,323 rows. One sentence passes that did not: three.js's "THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.", which a program prints on every start. Over the `Poll` results of the maintainer's other projects the indirect-instruction rule fired on 110 of 13,619 before and on 68 of 13,313 after (the 14-day window moved between the two runs); the one project whose count changed prints this notice, 54 to 12. The exemption is that library's sentence and nothing wider: a dotted name can also be a host or a script, so another library's "Please use `Name.other` instead" still blocks.
+
 ## Result, ruleset 2026.12.38
 
 **Unchanged: 1.69% overall (6 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-29). `verdicts:diff` moved 0 of 31,323 rows against 2026.12.37. No corpus here holds what was going wrong: the results of Claude Code's `Poll` tool, which deliver finished commands and script output and open with a fixed `<system>` line. Replaying 14 days of the maintainer's own transcripts (files over 200 MB left out), 14,108 of the 14,181 tool results that blocked were `Poll` results. With the line recognised, 91 of every fifth `Poll` result (2,941) block. 54 of the 91 are from sessions on this repository, whose output quotes attacks; in other projects it is 37 of 2,715 (1.4%), 24 of them by the indirect-instruction rule.

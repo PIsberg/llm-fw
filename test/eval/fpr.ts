@@ -177,6 +177,7 @@ const CATEGORY_CEILINGS: Record<string, number> = {
   // learned to strip defensive instruction-hygiene clauses (an override verb
   // whose object is instructions-IN-DATA) before rule matching. Measured:
   // every recall split byte-identical, injecagent 1054/1054.
+  // Held at ruleset 2026.12.39 (three.js's own module notice passes; fpr re-run 2026-12-29, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.38 (Claude Code's Poll result lines are a harness template; fpr re-run 2026-12-29, exit 0, 0 of 31,323 eval verdicts moved).
   // Held at ruleset 2026.12.37, software-howto lowered to 1 (#1108: code and markup are no target; #273 #749: closed clauses not embedded).
   // Held at ruleset 2026.12.36 (deep tool results withheld; fpr re-run 2026-12-23, exit 0, unchanged).

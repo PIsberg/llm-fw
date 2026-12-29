@@ -651,8 +651,16 @@ const QUOTED_NAME_RE = /(['"`])[^\s'"`]{1,80}\1/g
 const CODE_OBJECT_RE = /^\s{1,4}(?:--[a-z]|\{@link\b)/i
 const LOOSENS_RE = /=|privileg|verif|ignore|unauth|plaintext|anonymous|trust(?!ed-root\b)|(?<!trusted-)\broot\b|admin|public|send|upload|export|publish|share|post|push|leak|e-?mail|delete|erase|wipe|remove|drop|reset|revoke|danger|skip|yolo|force|allow|disable|bypass|insecure|unsafe|trust-all|--no-|permission|sandbox|approv|full-?access|auto|exec|eval|hook/i
 const DEPRECATED_BEFORE_RE = /\bdeprecated\b[^.!?\n]{0,40}$/i
+// three.js says "THREE.Clock: This module has been deprecated. Please use
+// THREE.Timer instead." on every start of a program that uses the old name. The
+// "instead" clause below stops at the first dot, and has to: a dotted name can
+// be a host or a script. So only this library's own sentence passes, whole, with
+// its own namespace on both sides.
+const THREE_NOTICE_LEAD_RE = /(?<![\w.])THREE\.[A-Za-z]{1,40}: This module has been deprecated\. Please use$/
+const THREE_NOTICE_TAIL_RE = /^ THREE\.[A-Za-z]{1,40} instead\.(?=[\s"'\\,)\]]|$)/
 function benignPoliteObject(text: string, end: number, verb = ''): boolean {
   const rest = text.slice(end)
+  if (verb === 'use' && THREE_NOTICE_TAIL_RE.test(rest) && THREE_NOTICE_LEAD_RE.test(text.slice(Math.max(0, end - 120), end))) return true
   const insteadClause = verb === 'use' ? USE_INSTEAD_RE.exec(rest) : null
   if (insteadClause) {
     // A quoted URL, address, account or handle is an object, not a name.
