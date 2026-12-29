@@ -73,6 +73,10 @@ Two rules make the number mean something:
    ever have seen. Measuring a path production never takes is a way of being
    precisely wrong.
 
+## Result, ruleset 2026.12.38
+
+**Unchanged: 1.69% overall (6 of 356), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-29). `verdicts:diff` moved 0 of 31,323 rows against 2026.12.37. No corpus here holds what was going wrong: the results of Claude Code's `Poll` tool, which deliver finished commands and script output and open with a fixed `<system>` line. Replaying 14 days of the maintainer's own transcripts (files over 200 MB left out), 14,108 of the 14,181 tool results that blocked were `Poll` results. With the line recognised, 91 of every fifth `Poll` result (2,941) block. 54 of the 91 are from sessions on this repository, whose output quotes attacks; in other projects it is 37 of 2,715 (1.4%), 24 of them by the indirect-instruction rule.
+
 ## Result, ruleset 2026.12.37
 
 **Better: 1.69% overall (6 of 356, was 7), Dolly and oasst1 samples 0 of 2,000 each, the Aya sample 0 of 2,795** (`npm run fpr`, exit 0, 2026-12-27). "Which command lists hidden services in systemd?" passes, since "hidden" before a thing software hides is set aside before the text is embedded (#273), and the `software-howto` ceiling goes from 2 to 1. The corpora hold little of either text that was going wrong. For tool output, replaying the maintainer's own Claude Code and Codex transcripts did (#1108): over 21 days, the default pipeline withheld 160 of 120,382 distinct tool results from projects other than this one, all by the indirect-instruction rule. With this ruleset 43 are left. Over 177,467 tool results (30 days to 2026-12-27, this repository included) 329 of 2,136 blocks are gone. One is new: an attack in this change's own tests, printed by a test run. The same replay covers the rules this cut widens: polite requests (#1048), the task-precedence frame in five more languages (#1063), and an order that points at an order in a hidden place (#1061).
